@@ -578,6 +578,23 @@ function buildPlayerList(room) {
   return list;
 }
 
+// Lobby browser — list open (not-yet-started) rooms
+app.get('/api/rooms', (req, res) => {
+  const list = [];
+  rooms.forEach((room, roomId) => {
+    if (room.gameInProgress) return;
+    list.push({
+      roomId: roomId,
+      hostName: room.playerNames.get(room.hostId) || 'Host',
+      playerCount: room.players.size + (room.aiSlots ? room.aiSlots.length : 0),
+      maxPlayers: room.settings.maxPlayers || 8,
+      mapName: room.settings.mapName || 'Random',
+      mode: 'FFA'
+    });
+  });
+  res.json(list);
+});
+
 io.on('connection', (socket) => {
   let currentRoom = null;
 
@@ -595,7 +612,7 @@ io.on('connection', (socket) => {
     var hostName = (settings && typeof settings.playerName === 'string') ? settings.playerName.substring(0, 30) : 'Host';
     playerNames.set(socket.id, hostName);
     readyState.set(socket.id, true); // host is always ready
-    rooms.set(roomId, { hostId: socket.id, players: new Set([socket.id]), settings: sanitized, playerNames: playerNames, readyState: readyState, aiSlots: [], teamAssignments: new Map() });
+    rooms.set(roomId, { hostId: socket.id, players: new Set([socket.id]), settings: sanitized, playerNames: playerNames, readyState: readyState, aiSlots: [], teamAssignments: new Map(), gameInProgress: false });
     socket.join(roomId);
     currentRoom = roomId;
     io.to(roomId).emit('playerList', buildPlayerList(rooms.get(roomId)));
@@ -730,6 +747,7 @@ io.on('connection', (socket) => {
       if (id !== room.hostId && !room.readyState.get(id)) allReady = false;
     });
     if (!allReady) return typeof ack === 'function' && ack({ ok: false, error: 'Not all players are ready' });
+    room.gameInProgress = true;
     io.to(rid).emit('gameStarted', { players: buildPlayerList(room), settings: room.settings });
     typeof ack === 'function' && ack({ ok: true });
   });

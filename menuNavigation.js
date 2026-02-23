@@ -110,23 +110,93 @@ function bindUI() {
   var joinRoomSubmit = document.getElementById('joinRoomSubmit');
   var backFromStartGame = document.getElementById('backFromStartGame');
 
+  // ── Lobby Browser ──
+  var _lobbyPollTimer = null;
+
+  function lobbyBrowserFetch() {
+    fetch('/api/rooms').then(function (r) { return r.json(); }).then(function (lobbies) {
+      lobbyBrowserRender(lobbies);
+    }).catch(function () {
+      lobbyBrowserRender([]);
+    });
+  }
+
+  function lobbyBrowserRender(lobbies) {
+    var list = document.getElementById('lobbyBrowserList');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!lobbies || lobbies.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'lobby-browser-empty';
+      empty.textContent = 'No open lobbies found';
+      list.appendChild(empty);
+      return;
+    }
+    lobbies.forEach(function (lobby) {
+      var row = document.createElement('div');
+      row.className = 'lobby-browser-row';
+      row.innerHTML =
+        '<div class="lobby-row-left">' +
+          '<div class="lobby-row-host">' + escapeHtml(lobby.hostName) + '</div>' +
+          '<div class="lobby-row-details">' +
+            '<span>' + escapeHtml(lobby.mapName) + '</span>' +
+            '<span class="lobby-row-mode">' + escapeHtml(lobby.mode) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="lobby-row-players">' + lobby.playerCount + '/' + lobby.maxPlayers + '</div>';
+      row.addEventListener('click', function () {
+        var errEl = document.getElementById('joinRoomError');
+        if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+        window.lobbyJoinRoom(lobby.roomId, function (err) {
+          if (err && errEl) {
+            errEl.textContent = err;
+            errEl.classList.remove('hidden');
+          }
+        });
+      });
+      list.appendChild(row);
+    });
+  }
+
+  function escapeHtml(str) {
+    var d = document.createElement('div');
+    d.textContent = str || '';
+    return d.innerHTML;
+  }
+
+  function lobbyBrowserStartPolling() {
+    lobbyBrowserStopPolling();
+    lobbyBrowserFetch();
+    _lobbyPollTimer = setInterval(lobbyBrowserFetch, 3000);
+  }
+
+  function lobbyBrowserStopPolling() {
+    if (_lobbyPollTimer) {
+      clearInterval(_lobbyPollTimer);
+      _lobbyPollTimer = null;
+    }
+  }
+
   if (gotoStartGame) gotoStartGame.addEventListener('click', function () {
     showOnlyMenu('startGameMenu');
-    // Reset join room section when entering
-    var joinSection = document.getElementById('joinRoomSection');
-    if (joinSection) joinSection.classList.add('hidden');
+    // Reset lobby browser section when entering
+    var browserSection = document.getElementById('lobbyBrowserSection');
+    if (browserSection) browserSection.classList.add('hidden');
+    lobbyBrowserStopPolling();
   });
   if (gotoHostGame) gotoHostGame.addEventListener('click', function () {
     showOnlyMenu('gameSetupMenu');
+    lobbyBrowserStopPolling();
     initGameSetup();
   });
   if (gotoJoinGame) gotoJoinGame.addEventListener('click', function () {
-    var joinSection = document.getElementById('joinRoomSection');
-    if (joinSection) {
-      joinSection.classList.toggle('hidden');
-      if (!joinSection.classList.contains('hidden')) {
-        var codeInput = document.getElementById('joinRoomCode');
-        if (codeInput) codeInput.focus();
+    var browserSection = document.getElementById('lobbyBrowserSection');
+    if (browserSection) {
+      browserSection.classList.toggle('hidden');
+      if (!browserSection.classList.contains('hidden')) {
+        lobbyBrowserStartPolling();
+      } else {
+        lobbyBrowserStopPolling();
       }
     }
     // Clear any previous error
@@ -134,7 +204,11 @@ function bindUI() {
     if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
   });
 
-  // Join room submit
+  // Refresh button
+  var lobbyRefreshBtn = document.getElementById('lobbyRefreshBtn');
+  if (lobbyRefreshBtn) lobbyRefreshBtn.addEventListener('click', lobbyBrowserFetch);
+
+  // Join room submit (manual code entry)
   function submitJoinRoom() {
     var codeInput = document.getElementById('joinRoomCode');
     var errEl = document.getElementById('joinRoomError');
@@ -167,6 +241,7 @@ function bindUI() {
   }
 
   if (backFromStartGame) backFromStartGame.addEventListener('click', function () {
+    lobbyBrowserStopPolling();
     showOnlyMenu('mainMenu');
   });
 

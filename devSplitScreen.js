@@ -92,6 +92,7 @@
       document.addEventListener('mousemove', onDocMouseMove);
       document.addEventListener('mousedown', onDocMouseDown);
       document.addEventListener('mouseup', onDocMouseUp);
+      document.addEventListener('contextmenu', onDocContextMenu);
 
       // Pointer lock change + error handlers
       document.addEventListener('pointerlockchange', onPointerLockChange);
@@ -136,6 +137,7 @@
     document.removeEventListener('mousemove', onDocMouseMove);
     document.removeEventListener('mousedown', onDocMouseDown);
     document.removeEventListener('mouseup', onDocMouseUp);
+    document.removeEventListener('contextmenu', onDocContextMenu);
     document.removeEventListener('pointerlockchange', onPointerLockChange);
     document.removeEventListener('pointerlockerror', onPointerLockError);
     window.removeEventListener('message', onIframeMessage);
@@ -314,12 +316,18 @@
 
   function onDocMouseDown(e) {
     if (!_state || !_state.locked) return;
-    if (e.button === 0) forwardToActive({ type: 'svMouseDown' });
+    e.preventDefault();
+    forwardToActive({ type: 'svMouseDown', button: e.button });
   }
 
   function onDocMouseUp(e) {
     if (!_state || !_state.locked) return;
-    if (e.button === 0) forwardToActive({ type: 'svMouseUp' });
+    forwardToActive({ type: 'svMouseUp', button: e.button });
+  }
+
+  function onDocContextMenu(e) {
+    if (!_state || !_state.locked) return;
+    e.preventDefault();
   }
 
   // ------- Pointer lock change -------

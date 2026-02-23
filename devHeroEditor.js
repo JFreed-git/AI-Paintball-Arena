@@ -29,6 +29,21 @@
   // Stash abilities/passives so icon edits round-trip on save
   var _stashedPassives = [];
   var _stashedAbilities = [];
+  // Stash weapon modifiers (dynamic card-based, like passives)
+  var _stashedWeaponModifiers = [];
+  var _weaponModifierMeta = {
+    meleeOnly:       { name: 'Melee Only',        params: [] },
+    lockOnTracking:  { name: 'Lock-On Tracking',  params: ['coneAngle', 'maxRange', 'turnRate'] },
+    burstFire:       { name: 'Burst Fire',         params: ['count', 'delayMs'] },
+    manaCostPerShot: { name: 'Mana Cost/Shot',     params: ['cost'] },
+    multiPellet:     { name: 'Multi-Pellet',       params: ['count'] }
+  };
+  var _weaponModifierDefaults = {
+    lockOnTracking:  { coneAngle: 15, maxRange: 60, turnRate: 3.0 },
+    burstFire:       { count: 3, delayMs: 80 },
+    manaCostPerShot: { cost: 1 },
+    multiPellet:     { count: 1 }
+  };
   // Stash mana config so it round-trips on save
   var _stashedMana = null;
 
@@ -37,9 +52,14 @@
   var _currentSubview = null;       // null | 'weapon' | 'ability' | 'model'
   var _currentAbilityIndex = -1;
 
-  // Toggle gun/scope/tracer fields based on meleeOnly checkbox
+  // Check if meleeOnly modifier is present in stashed modifiers
+  function _hasMeleeOnlyModifier() {
+    return _stashedWeaponModifiers.some(function(m) { return m.id === 'meleeOnly'; });
+  }
+
+  // Toggle gun/scope/tracer fields based on meleeOnly modifier
   function toggleMeleeOnlyFields() {
-    var isMeleeOnly = document.getElementById('heMeleeOnly').checked;
+    var isMeleeOnly = _hasMeleeOnlyModifier();
     var gunFields = document.getElementById('heGunFields');
     var scopeSection = document.getElementById('heScopeSection');
     var tracerField = document.getElementById('heTracerField');
@@ -48,55 +68,6 @@
     if (scopeSection) scopeSection.style.display = isMeleeOnly ? 'none' : '';
     if (tracerField) tracerField.style.display = isMeleeOnly ? 'none' : '';
     if (meleeHeader) meleeHeader.textContent = isMeleeOnly ? 'Weapon (Melee)' : 'Melee';
-  }
-
-  // Toggle lock-on fields based on enabled checkbox
-  function _toggleLockOnFields() {
-    var enabled = document.getElementById('heLockOnEnabled');
-    var fields = document.getElementById('heLockOnFields');
-    if (enabled && fields) fields.style.display = enabled.checked ? '' : 'none';
-    if (enabled && enabled.checked) _drawLockOnConeVis();
-  }
-
-  // Draw cone angle visualization on the small canvas
-  function _drawLockOnConeVis() {
-    var canvas = document.getElementById('heLockOnConeVis');
-    if (!canvas) return;
-    var ctx = canvas.getContext('2d');
-    var w = canvas.width, h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    var angleDeg = parseFloat(document.getElementById('heLockOnConeAngle').value) || 15;
-    var angleRad = angleDeg * Math.PI / 180;
-    var cx = w / 2, cy = h - 4;
-    var len = h - 8;
-
-    // Draw cone wedge
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    var leftAngle = -Math.PI / 2 - angleRad;
-    var rightAngle = -Math.PI / 2 + angleRad;
-    ctx.arc(cx, cy, len, leftAngle, rightAngle);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(136, 85, 255, 0.3)';
-    ctx.fill();
-    ctx.strokeStyle = '#8855ff';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Center aim line
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx, cy - len);
-    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Angle label
-    ctx.fillStyle = '#ccc';
-    ctx.font = '9px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(angleDeg + '\u00B0', cx, 10);
   }
 
   // Hitbox segment state (now includes offsetX, offsetZ, shape, radius)
@@ -1673,12 +1644,9 @@
       spreadRad: parseFloat(document.getElementById('heSpreadRad').value) || 0,
       sprintSpreadRad: parseFloat(document.getElementById('heSprintSpreadRad').value) || 0.012,
       maxRange: parseInt(document.getElementById('heMaxRange').value) || 200,
-      pellets: parseInt(document.getElementById('hePellets').value) || 1,
       projectileSpeed: parseFloat(document.getElementById('heProjectileSpeed').value) || 0,
       projectileGravity: parseFloat(document.getElementById('heProjectileGravity').value) || 0,
-      manaCostPerShot: parseInt(document.getElementById('heManaCostPerShot').value) || 0,
       splashRadius: 0,
-      meleeOnly: document.getElementById('heMeleeOnly').checked,
       meleeDamage: parseInt(document.getElementById('heMeleeDamage').value) || 30,
       meleeRange: parseFloat(document.getElementById('heMeleeRange').value) || 2.5,
       meleeCooldownMs: parseInt(document.getElementById('heMeleeCooldownMs').value) || 600,
@@ -1699,15 +1667,12 @@
     if (fpOffset) weaponConfig.fpOffset = fpOffset;
     if (fpRotation) weaponConfig.fpRotation = fpRotation;
 
-    // Lock-On config
-    var lockOnEnabledEl = document.getElementById('heLockOnEnabled');
-    if (lockOnEnabledEl && lockOnEnabledEl.checked) {
-      weaponConfig.lockOn = {
-        coneAngle: parseFloat(document.getElementById('heLockOnConeAngle').value) || 15,
-        maxRange: parseInt(document.getElementById('heLockOnMaxRange').value) || 100,
-        turnRate: parseFloat(document.getElementById('heLockOnTurnRate').value) || 3.0
-      };
-    }
+    // Use stashed weapon modifiers directly (edited via hub cards)
+    var weaponModifiers = _stashedWeaponModifiers.map(function(m) {
+      var out = { id: m.id };
+      if (m.params && Object.keys(m.params).length > 0) out.params = m.params;
+      return out;
+    });
 
     var config = {
       id: document.getElementById('heId').value || 'custom_hero',
@@ -1745,6 +1710,7 @@
 
       modelType: 'standard',
       weapon: weaponConfig,
+      weaponModifiers: weaponModifiers,
       passives: _stashedPassives,
       abilities: _stashedAbilities
     };
@@ -1890,12 +1856,22 @@
     document.getElementById('heSpreadRad').value = (typeof w.spreadRad === 'number') ? w.spreadRad : 0;
     document.getElementById('heSprintSpreadRad').value = (typeof w.sprintSpreadRad === 'number') ? w.sprintSpreadRad : 0.012;
     document.getElementById('heMaxRange').value = w.maxRange || 200;
-    document.getElementById('hePellets').value = w.pellets || 1;
     document.getElementById('heProjectileSpeed').value = (typeof w.projectileSpeed === 'number') ? w.projectileSpeed : 120;
     document.getElementById('heProjectileGravity').value = (typeof w.projectileGravity === 'number') ? w.projectileGravity : 0;
-    document.getElementById('heManaCostPerShot').value = (typeof w.manaCostPerShot === 'number') ? w.manaCostPerShot : 0;
 
-    document.getElementById('heMeleeOnly').checked = !!w.meleeOnly;
+    // Stash weapon modifiers (with backward compat migration from weapon-level properties)
+    if (hero.weaponModifiers && hero.weaponModifiers.length > 0) {
+      _stashedWeaponModifiers = hero.weaponModifiers.map(function(m) {
+        return { id: m.id, params: m.params ? JSON.parse(JSON.stringify(m.params)) : {} };
+      });
+    } else {
+      // Backward compat: migrate old weapon-level properties
+      _stashedWeaponModifiers = [];
+      if (w.meleeOnly) _stashedWeaponModifiers.push({ id: 'meleeOnly', params: {} });
+      if (w.lockOn) _stashedWeaponModifiers.push({ id: 'lockOnTracking', params: JSON.parse(JSON.stringify(w.lockOn)) });
+      if (typeof w.manaCostPerShot === 'number' && w.manaCostPerShot > 0) _stashedWeaponModifiers.push({ id: 'manaCostPerShot', params: { cost: w.manaCostPerShot } });
+      if (w.pellets && w.pellets > 1) _stashedWeaponModifiers.push({ id: 'multiPellet', params: { count: w.pellets } });
+    }
     toggleMeleeOnlyFields();
     document.getElementById('heMeleeDamage').value = (typeof w.meleeDamage === 'number') ? w.meleeDamage : 30;
     document.getElementById('heMeleeRange').value = (typeof w.meleeRange === 'number') ? w.meleeRange : 2.5;
@@ -1927,22 +1903,6 @@
     for (var fk in fpFields) {
       var el = document.getElementById(fk);
       if (el && typeof fpFields[fk] === 'number') el.value = fpFields[fk];
-    }
-
-    // Lock-On fields
-    var lockOn = w.lockOn || null;
-    var lockOnEnabledEl = document.getElementById('heLockOnEnabled');
-    if (lockOnEnabledEl) {
-      lockOnEnabledEl.checked = !!lockOn;
-      _toggleLockOnFields();
-      if (lockOn) {
-        var lockFields = { 'heLockOnConeAngle': lockOn.coneAngle, 'heLockOnMaxRange': lockOn.maxRange, 'heLockOnTurnRate': lockOn.turnRate };
-        for (var lk in lockFields) {
-          var el = document.getElementById(lk);
-          if (el && typeof lockFields[lk] === 'number') el.value = lockFields[lk];
-        }
-        _drawLockOnConeVis();
-      }
     }
 
     // Stash mana config
@@ -2393,24 +2353,6 @@
         content.classList.toggle('collapsed');
       });
     });
-
-    // Toggle gun/scope/tracer fields when meleeOnly checkbox changes
-    var meleeOnlyCb = document.getElementById('heMeleeOnly');
-    if (meleeOnlyCb) {
-      meleeOnlyCb.addEventListener('change', function () { toggleMeleeOnlyFields(); });
-    }
-
-    // Toggle lock-on fields when enabled checkbox changes
-    var lockOnCb = document.getElementById('heLockOnEnabled');
-    if (lockOnCb) {
-      lockOnCb.addEventListener('change', function () { _toggleLockOnFields(); });
-    }
-    // Redraw cone vis when angle changes
-    var lockOnAngleEl = document.getElementById('heLockOnConeAngle');
-    if (lockOnAngleEl) {
-      lockOnAngleEl.addEventListener('input', function () { _drawLockOnConeVis(); });
-    }
-    _toggleLockOnFields();
 
     // Live preview on any input change
     var inputIds = ['heColor', 'heModelType', 'heTracerColor'];
@@ -3615,9 +3557,10 @@
 
     // Weapon card
     html += '<div class="hero-hub-section-title">WEAPON</div>';
-    var weaponTitle = w.meleeOnly ? 'Melee Weapon' : (w.modelType || 'Rifle');
+    var _hubMelee = _hasMeleeOnlyModifier();
+    var weaponTitle = _hubMelee ? 'Melee Weapon' : (w.modelType || 'Rifle');
     var weaponDetail = '';
-    if (w.meleeOnly) {
+    if (_hubMelee) {
       weaponDetail = (w.meleeDamage || 30) + ' dmg &middot; ' + (w.meleeCooldownMs || 600) + 'ms cd &middot; ' + (w.meleeRange || 2.5) + 'm range';
     } else {
       weaponDetail = (w.damage || 20) + ' dmg &middot; ' + (w.cooldownMs || 166) + 'ms cd &middot; ' + (w.magSize === 0 ? '&infin;' : (w.magSize || 6)) + ' mag';
@@ -3630,6 +3573,49 @@
     html += '</div>';
     html += '<div class="hero-hub-card-arrow">&rsaquo;</div>';
     html += '</div>';
+
+    // Weapon Modifiers
+    html += '<div class="hero-hub-section-title">WEAPON MODIFIERS</div>';
+    if (_stashedWeaponModifiers.length > 0) {
+      for (var wmi = 0; wmi < _stashedWeaponModifiers.length; wmi++) {
+        var wmod = _stashedWeaponModifiers[wmi];
+        var wmMeta = _weaponModifierMeta[wmod.id] || { name: wmod.id, params: [] };
+        var wmParamSummary = '';
+        if (wmMeta.params.length > 0 && wmod.params) {
+          var wmParts = [];
+          for (var wpi = 0; wpi < wmMeta.params.length; wpi++) {
+            var wpk = wmMeta.params[wpi];
+            if (wmod.params[wpk] !== undefined) wmParts.push(wpk + ': ' + wmod.params[wpk]);
+          }
+          wmParamSummary = wmParts.join(' &middot; ');
+        } else {
+          wmParamSummary = 'modifier';
+        }
+        html += '<div class="hero-hub-card hub-wmod-card" data-wmod-index="' + wmi + '">';
+        html += '<div class="hero-hub-card-icon" style="font-size:14px;color:#c4a;">&#9881;</div>';
+        html += '<div class="hero-hub-card-info">';
+        html += '<div class="hero-hub-card-title">' + escapeHtml(wmMeta.name) + '</div>';
+        html += '<div class="hero-hub-card-detail">' + wmParamSummary + '</div>';
+        html += '</div>';
+        html += '<div class="hero-hub-card-arrow">&rsaquo;</div>';
+        html += '</div>';
+      }
+    }
+    // Add modifier dropdown
+    var availableModIds = Object.keys(_weaponModifierMeta).filter(function(mid) {
+      return !_stashedWeaponModifiers.some(function(m) { return m.id === mid; });
+    });
+    if (availableModIds.length > 0) {
+      html += '<div style="margin-top:6px;display:flex;gap:6px;align-items:center;">';
+      html += '<select id="hubAddWmodSelect" style="flex:1;padding:4px 6px;background:#1a1a2e;color:#ccc;border:1px solid #444;border-radius:4px;font-size:12px;">';
+      for (var ami = 0; ami < availableModIds.length; ami++) {
+        var amid = availableModIds[ami];
+        html += '<option value="' + amid + '">' + escapeHtml(_weaponModifierMeta[amid].name) + '</option>';
+      }
+      html += '</select>';
+      html += '<button class="dev-btn-secondary" id="hubAddWmodBtn" style="padding:4px 10px;font-size:12px;">+ Add</button>';
+      html += '</div>';
+    }
 
     // Abilities
     var abilities = _stashedAbilities || [];
@@ -3734,6 +3720,31 @@
       passiveCards[pc].addEventListener('click', function () {
         var idx = parseInt(this.getAttribute('data-passive-index'));
         openPassiveSubview(idx);
+      });
+    }
+
+    // Weapon modifier cards
+    var wmodCards = container.querySelectorAll('.hub-wmod-card');
+    for (var wmc = 0; wmc < wmodCards.length; wmc++) {
+      wmodCards[wmc].addEventListener('click', function () {
+        var idx = parseInt(this.getAttribute('data-wmod-index'));
+        openWeaponModifierSubview(idx);
+      });
+    }
+
+    // Add weapon modifier button
+    var addWmodBtn = document.getElementById('hubAddWmodBtn');
+    if (addWmodBtn) {
+      addWmodBtn.addEventListener('click', function () {
+        var select = document.getElementById('hubAddWmodSelect');
+        if (!select) return;
+        var modId = select.value;
+        var newMod = { id: modId, params: {} };
+        var defaults = _weaponModifierDefaults[modId];
+        if (defaults) newMod.params = JSON.parse(JSON.stringify(defaults));
+        _stashedWeaponModifiers.push(newMod);
+        toggleMeleeOnlyFields();
+        renderHeroHub();
       });
     }
 
@@ -3851,6 +3862,7 @@
 
     // Show only weapon-related form sections
     showFormSectionsForGroup(['weapon']);
+    toggleMeleeOnlyFields();
 
     // Hide editor list (hero select dropdown) and form action buttons
     var editorList = document.getElementById('heroEditorList');
@@ -4314,6 +4326,132 @@
     }
   }
 
+  // ========================
+  // WEAPON MODIFIER SUBVIEW
+  // ========================
+
+  function openWeaponModifierSubview(index) {
+    syncHubFieldsToForm();
+    _currentSubview = 'weaponModifier';
+
+    // Hide hub (return to panel)
+    var hubView = document.getElementById('heroHubView');
+    var panel = document.getElementById('panelHeroEditor');
+    if (hubView) {
+      hubView.classList.add('hidden');
+      hubView.classList.remove('viewport-mode');
+      if (panel) panel.appendChild(hubView);
+    }
+
+    // Don't show editorView — modifier subview goes directly to viewport
+    var editorView = document.getElementById('heroEditorView');
+    if (editorView) editorView.classList.add('hidden');
+
+    // Reuse the ability subview container
+    var abilitySubview = document.getElementById('heroAbilitySubview');
+    var viewport = document.getElementById('devViewport');
+    if (abilitySubview && viewport) {
+      viewport.appendChild(abilitySubview);
+      abilitySubview.classList.remove('hidden');
+      abilitySubview.classList.add('viewport-mode');
+    }
+
+    // No sidebar expansion, no right panel, no toolbar
+    var rightPanel = document.getElementById('devRightPanel');
+    if (rightPanel) rightPanel.classList.add('hidden');
+    var rightExpandTab = document.getElementById('devRightPanelExpand');
+    if (rightExpandTab) rightExpandTab.classList.add('hidden');
+    var heToolbar = document.getElementById('heViewportToolbar');
+    if (heToolbar) heToolbar.classList.add('hidden');
+
+    renderWeaponModifierSubviewContent(index);
+  }
+
+  function renderWeaponModifierSubviewContent(index) {
+    var container = document.getElementById('heroAbilitySubviewContent');
+    if (!container) return;
+
+    var mod = _stashedWeaponModifiers[index];
+    if (!mod) { container.innerHTML = '<div style="color:#888;">Modifier not found.</div>'; return; }
+
+    var meta = _weaponModifierMeta[mod.id] || { name: mod.id, params: [] };
+
+    var html = '';
+
+    // Back button
+    html += '<div class="hero-hub-header">';
+    html += '<button class="gallery-back-btn" id="wmodBackToHub">&larr; Back to Hub</button>';
+    html += '</div>';
+
+    html += '<div class="hero-ability-detail">';
+
+    // Header
+    html += '<div class="hero-ability-detail-header">';
+    html += '<span class="hero-ability-detail-name">' + escapeHtml(meta.name) + '</span>';
+    html += '<span class="hero-ability-detail-key-badge" style="background:#2a1a3e;color:#c4a;">Modifier</span>';
+    html += '</div>';
+
+    // Params section
+    if (meta.params.length > 0) {
+      html += '<div class="ability-edit-section">';
+      html += '<div class="ability-edit-section-title">PARAMS</div>';
+      if (!mod.params) mod.params = {};
+      for (var pi = 0; pi < meta.params.length; pi++) {
+        var pk = meta.params[pi];
+        var pv = mod.params[pk];
+        if (pv === undefined) {
+          // Use default if available
+          var defs = _weaponModifierDefaults[mod.id];
+          pv = defs ? (defs[pk] !== undefined ? defs[pk] : 0) : 0;
+          mod.params[pk] = pv;
+        }
+        html += '<div class="ability-param-row">';
+        html += '<label>' + escapeHtml(pk) + '</label>';
+        html += '<input type="number" class="wmod-param-input" data-param-key="' + escapeAttr(pk) + '" value="' + escapeAttr(String(pv)) + '" step="any">';
+        html += '</div>';
+      }
+      html += '</div>';
+    } else {
+      html += '<div class="ability-edit-section">';
+      html += '<div style="color:#666;font-size:12px;">This modifier has no configurable parameters.</div>';
+      html += '</div>';
+    }
+
+    // Remove button
+    html += '<div style="margin-top:20px;">';
+    html += '<button class="dev-btn-danger" id="wmodRemoveBtn" style="width:100%;">Remove Modifier</button>';
+    html += '</div>';
+
+    html += '</div>'; // /.hero-ability-detail
+
+    container.innerHTML = html;
+
+    // Wire back button
+    var backBtn = document.getElementById('wmodBackToHub');
+    if (backBtn) backBtn.addEventListener('click', function () { backToHub(); });
+
+    // Wire param inputs
+    var paramInputs = container.querySelectorAll('.wmod-param-input');
+    for (var pi2 = 0; pi2 < paramInputs.length; pi2++) {
+      paramInputs[pi2].addEventListener('change', function () {
+        var key = this.getAttribute('data-param-key');
+        if (!_stashedWeaponModifiers[index]) return;
+        if (!_stashedWeaponModifiers[index].params) _stashedWeaponModifiers[index].params = {};
+        _stashedWeaponModifiers[index].params[key] = parseFloat(this.value) || 0;
+      });
+    }
+
+    // Wire remove button
+    var removeBtn = document.getElementById('wmodRemoveBtn');
+    if (removeBtn) {
+      removeBtn.addEventListener('click', function () {
+        _stashedWeaponModifiers.splice(index, 1);
+        toggleMeleeOnlyFields();
+        backToHub();
+      });
+    }
+  }
+
   function openModelSubview() {
     syncHubFieldsToForm();
     _currentSubview = 'model';
@@ -4557,7 +4695,8 @@
       if (hero.weapon) {
         var wepBadge = document.createElement('span');
         wepBadge.className = 'gallery-badge';
-        wepBadge.textContent = hero.weapon.meleeOnly ? 'Melee' : 'Ranged';
+        var _isMelee = hero.weapon.meleeOnly || (hero.weaponModifiers && hero.weaponModifiers.some(function(m) { return m.id === 'meleeOnly'; }));
+        wepBadge.textContent = _isMelee ? 'Melee' : 'Ranged';
         meta.appendChild(wepBadge);
       }
 

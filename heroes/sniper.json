@@ -41,7 +41,6 @@
     "projectileSpeed": 0,
     "projectileGravity": 0,
     "splashRadius": 0,
-    "meleeOnly": false,
     "meleeDamage": 30,
     "meleeRange": 2.5,
     "meleeCooldownMs": 600,
@@ -73,6 +72,7 @@
       "z": 0
     }
   },
+  "weaponModifiers": [],
   "passives": [],
   "abilities": [],
   "bodyParts": [

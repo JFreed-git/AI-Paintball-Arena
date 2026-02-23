@@ -42,7 +42,6 @@
     "projectileSpeed": 120,
     "projectileGravity": 0,
     "splashRadius": 0,
-    "meleeOnly": true,
     "meleeDamage": 75,
     "meleeRange": 7,
     "meleeCooldownMs": 600,
@@ -69,6 +68,9 @@
       "z": -0.3
     }
   },
+  "weaponModifiers": [
+    { "id": "meleeOnly" }
+  ],
   "passives": [
     { "id": "doubleJump" }
   ],

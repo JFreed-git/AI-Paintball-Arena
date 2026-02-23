@@ -301,6 +301,7 @@
     p.input = {
       moveX: 0, moveZ: 0, sprint: false, jump: false,
       fireDown: false, reloadPressed: false, meleeDown: false,
+      secondaryDown: false, ability1: false, ability2: false,
       forward: new THREE.Vector3(0, 0, -1)
     };
     p.yaw = 0;
@@ -1138,14 +1139,26 @@
             var shotOrigin = getPlayerOrigin(id);
             shotOrigin.add(getPlayerDirection(id).multiplyScalar(0.2)).add(new THREE.Vector3(0, -0.05, 0));
             if (w.projectileSpeed && w.projectileSpeed > 0) {
-              socket.emit('shot', {
+              var shotData = {
                 o: [shotOrigin.x, shotOrigin.y, shotOrigin.z],
                 d: pelletResult.dir ? [pelletResult.dir.x, pelletResult.dir.y, pelletResult.dir.z] : [0, 0, -1],
                 c: tracerColor,
                 s: w.projectileSpeed,
                 g: w.projectileGravity || 0,
                 w: w.modelType
-              });
+              };
+              // Include lock-on target player ID for client-side visual tracking
+              if (pelletResult.lockOnTarget) {
+                var pids = Object.keys(state.players);
+                for (var li = 0; li < pids.length; li++) {
+                  if (state.players[pids[li]] && state.players[pids[li]].entity === pelletResult.lockOnTarget) {
+                    shotData.lt = pids[li];
+                    shotData.ltr = pelletResult.lockOnTurnRate || 0;
+                    break;
+                  }
+                }
+              }
+              socket.emit('shot', shotData);
             } else if (pelletResult && pelletResult.point) {
               socket.emit('shot', {
                 o: [shotOrigin.x, shotOrigin.y, shotOrigin.z],
@@ -1225,6 +1238,7 @@
         entry.entity.input.meleeDown = enabledLocal && !!localInput.meleePressed;
         entry.entity.input.secondaryDown = enabledLocal && !!localInput.secondaryDown;
         entry.entity.input.ability1 = enabledLocal && !!localInput.ability1;
+        entry.entity.input.ability2 = enabledLocal && !!localInput.ability2;
         if (enabledLocal && localInput.reloadPressed) entry.entity.input.reloadPressed = true;
 
         // Meditate freeze: block movement BEFORE physics so player can't slide
@@ -1276,10 +1290,21 @@
         entry.entity.input.moveX = activeRound ? (ri.moveX || 0) : 0;
         entry.entity.input.moveZ = activeRound ? (ri.moveZ || 0) : 0;
         entry.entity.input.sprint = activeRound && !!ri.sprint;
-        if (activeRound && (ri.jump || pending.jump)) entry.entity.input.jump = true;
+        entry.entity.input.jump = activeRound && !!(ri.jump || pending.jump);
         entry.entity.input.fireDown = activeRound && !!ri.fireDown;
-        if (activeRound && (ri.meleeDown || pending.melee)) entry.entity.input.meleeDown = true;
-        if (activeRound && (ri.reloadPressed || pending.reload)) entry.entity.input.reloadPressed = true;
+        entry.entity.input.meleeDown = activeRound && !!(ri.meleeDown || pending.melee);
+        entry.entity.input.reloadPressed = activeRound && !!(ri.reloadPressed || pending.reload);
+        entry.entity.input.ability1 = activeRound && !!(ri.ability1 || pending.ability1);
+        entry.entity.input.ability2 = activeRound && !!(ri.ability2 || pending.ability2);
+        entry.entity.input.secondaryDown = activeRound && !!ri.secondaryDown;
+
+        // Meditate freeze: block movement for remote players too
+        if (entry.entity._meditating) {
+          entry.entity.input.moveX = 0;
+          entry.entity.input.moveZ = 0;
+          entry.entity.input.sprint = false;
+          entry.entity.input.jump = false;
+        }
 
         if (ri.forward && Array.isArray(ri.forward) && ri.forward.length === 3) {
           entry.entity.input.forward = new THREE.Vector3(ri.forward[0], ri.forward[1], ri.forward[2]);
@@ -1301,7 +1326,7 @@
         var prevGroundedRemote = entry.entity.grounded;
         updateFullPhysics(
           entry.entity,
-          { worldMoveDir: moveDir, sprint: entry.entity.input.sprint, jump: entry.entity.input.jump },
+          { worldMoveDir: moveDir, sprint: entry.entity.input.sprint, jump: entry.entity.input.jump, jumpHeld: !!ri.jumpHeld },
           { colliders: state.arena.colliders, solids: state.arena.solids },
           dt
         );
@@ -1332,6 +1357,8 @@
           state._remoteInputPending[id].jump = false;
           state._remoteInputPending[id].reload = false;
           state._remoteInputPending[id].melee = false;
+          state._remoteInputPending[id].ability1 = false;
+          state._remoteInputPending[id].ability2 = false;
         }
       }
     }
@@ -1366,6 +1393,60 @@
       }
     }
     state._prevSecondaryDown = _localSecondaryDown;
+
+    // Ability input activation for remote (client) players on host
+    if (state.isHost) {
+      if (!state._remoteSecondaryPrev) state._remoteSecondaryPrev = {};
+      for (var i = 0; i < ids.length; i++) {
+        var rid = ids[i];
+        if (rid === state.localId) continue;
+        var re = state.players[rid];
+        if (!re || !re.entity || !re.entity.abilityManager || re.isAI) continue;
+        var ri = re.entity.input;
+        var remSecDown = !!ri.secondaryDown;
+        var remSecJust = remSecDown && !state._remoteSecondaryPrev[rid];
+        state._remoteSecondaryPrev[rid] = remSecDown;
+        var rabState = re.entity.abilityManager.getHUDState();
+        for (var ai = 0; ai < rabState.length; ai++) {
+          var rKey = rabState[ai].key;
+          var rActive = rKey === 'secondaryDown' ? remSecJust : ri[rKey];
+          if (rActive) {
+            re.entity.abilityManager.activate(rabState[ai].id);
+          }
+        }
+      }
+    }
+
+    // Phase 1d: Death sweep — catch kills from ability damage (abilities call takeDamage
+    // but don't handle death/respawn like handleShooting/handleMelee do)
+    if (state.isHost && state.match.roundActive) {
+      for (var i = 0; i < ids.length; i++) {
+        var did = ids[i];
+        var dEntry = state.players[did];
+        if (!dEntry || !dEntry.entity) continue;
+        // Entity marked dead by takeDamage() but state entry still alive = missed death
+        if (!dEntry.entity.alive && dEntry.alive) {
+          dEntry.alive = false;
+          dEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
+          // Attribute kill: find killer by matching _lastDamagedByEntity
+          var killerId = null;
+          var killerEntity = dEntry.entity._lastDamagedByEntity;
+          if (killerEntity) {
+            for (var ki = 0; ki < ids.length; ki++) {
+              var kEntry = state.players[ids[ki]];
+              if (kEntry && kEntry.entity === killerEntity) { killerId = ids[ki]; break; }
+            }
+            delete dEntry.entity._lastDamagedByEntity;
+          }
+          if (killerId) {
+            if (killerId === state.localId && typeof playGameSound === 'function') playGameSound('elimination');
+            if (did === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
+            recordKill(killerId, did, 'ability');
+          }
+          if (did === state.localId) updateHUDForLocalPlayer();
+        }
+      }
+    }
 
     // Scope/ADS for local player: if hero has weapon.scope and no ability consumed secondaryDown
     state._scopeResult = { adsActive: false, spreadMultiplier: 1.0 };
@@ -1483,6 +1564,8 @@
         pos: [entry.entity.position.x, entry.entity.position.y, entry.entity.position.z],
         feetY: entry.entity.feetY,
         grounded: entry.entity.grounded,
+        vVel: entry.entity.verticalVelocity || 0,
+        airJumps: entry.entity._airJumpsUsed || 0,
         health: entry.entity.health,
         alive: entry.alive,
         yaw: entry.entity._hitboxYaw,
@@ -1523,11 +1606,25 @@
     p.input.jump = enabled && !!rawInput.jump;
     p.input.fireDown = enabled && !!rawInput.fireDown;
     p.input.meleeDown = enabled && !!rawInput.meleePressed;
+    p.input.secondaryDown = enabled && !!rawInput.secondaryDown;
+    p.input.ability1 = enabled && !!rawInput.ability1;
+    p.input.ability2 = enabled && !!rawInput.ability2;
     if (enabled && rawInput.reloadPressed) p.input.reloadPressed = true;
     // Melee-only weapons: left-click triggers melee swing, not fire
     if (p.weapon && p.weapon.meleeOnly && p.input.fireDown) {
       p.input.meleeDown = true;
       p.input.fireDown = false;
+    }
+
+    // Meditate freeze: block movement + combat BEFORE physics (client-side prediction)
+    if (p._meditating) {
+      p.input.moveX = 0;
+      p.input.moveZ = 0;
+      p.input.sprint = false;
+      p.input.jump = false;
+      p.input.fireDown = false;
+      p.input.secondaryDown = false;
+      p.input.meleeDown = false;
     }
 
     // Hide respawn hero prompt on first movement (500ms grace period for stale input)
@@ -1645,10 +1742,14 @@
         moveZ: p.input.moveZ,
         sprint: p.input.sprint,
         jump: enabled && !!rawInput.jump,
+        jumpHeld: enabled && !!rawInput.jumpHeld,
         fireDown: p.input.fireDown,
         reloadPressed: enabled && !!rawInput.reloadPressed,
         meleeDown: meleeIntent,
-        forward: [dir.x, dir.y, dir.z]
+        forward: [dir.x, dir.y, dir.z],
+        ability1: enabled && !!rawInput.ability1,
+        ability2: enabled && !!rawInput.ability2,
+        secondaryDown: enabled && !!rawInput.secondaryDown
       };
       // Include precise aim data with melee so host can use client's exact position/direction
       if (meleeIntent) {
@@ -1659,15 +1760,21 @@
     }
 
     // Ability update + input activation + HUD for local player
+    if (state._clientPrevSecondaryDown === undefined) state._clientPrevSecondaryDown = false;
     if (p.abilityManager) {
       p.abilityManager.update(dt * 1000);
       if (enabled) {
+        var _cSecDown = !!rawInput.secondaryDown;
+        var _cSecJust = _cSecDown && !state._clientPrevSecondaryDown;
         var abState = p.abilityManager.getHUDState();
         for (var ai = 0; ai < abState.length; ai++) {
-          if (rawInput[abState[ai].key]) {
+          var abKey = abState[ai].key;
+          var abActive = abKey === 'secondaryDown' ? _cSecJust : rawInput[abKey];
+          if (abActive) {
             p.abilityManager.activate(abState[ai].id);
           }
         }
+        state._clientPrevSecondaryDown = _cSecDown;
       }
       if (typeof window.updateAbilityHUD === 'function') {
         window.updateAbilityHUD(p.abilityManager.getHUDState());
@@ -1679,15 +1786,12 @@
       }
     }
 
-    // Meditate freeze: block all input during meditate (client-side prediction)
-    if (p._meditating) {
-      p.input.moveX = 0;
-      p.input.moveZ = 0;
-      p.input.sprint = false;
-      p.input.jump = false;
-      p.input.fireDown = false;
-      p.input.secondaryDown = false;
-      p.input.meleeDown = false;
+    // Sync predicted position after abilities (teleport can move the player)
+    if (entry.alive) {
+      _predictedPos = p.position.clone();
+      _predictedFeetY = p.feetY;
+      _predictedVVel = p.verticalVelocity;
+      _predictedGrounded = p.grounded;
     }
 
     // Scope/ADS for client player
@@ -1762,19 +1866,29 @@
           if (sp.grappled || distSq > SNAP_THRESHOLD_SQ) {
             _predictedPos.copy(serverPos);
             _predictedFeetY = sp.feetY;
-            _predictedVVel = 0;
+            _predictedVVel = sp.vVel || 0;
             _predictedGrounded = sp.grounded;
             localEntry.entity.position.copy(serverPos);
             localEntry.entity.feetY = sp.feetY;
+          } else if (distSq < 0.01) {
+            // Negligible discrepancy (< 0.1 units) — skip position lerp to prevent micro-jitter
+            _predictedGrounded = sp.grounded;
+            _predictedVVel += ((sp.vVel || 0) - _predictedVVel) * 0.15;
+            if (sp.grounded && _predictedVVel < 0) _predictedVVel = 0;
           } else {
-            // Smooth reconcile XZ; Y is driven by feetY via physics
+            // Smooth reconcile XZ; when grounded let physics ground detection handle feetY
             _predictedPos.x += (serverPos.x - _predictedPos.x) * 0.1;
             _predictedPos.z += (serverPos.z - _predictedPos.z) * 0.1;
-            _predictedFeetY += (sp.feetY - _predictedFeetY) * 0.15;
+            if (!_predictedGrounded) {
+              _predictedFeetY += (sp.feetY - _predictedFeetY) * 0.15;
+            }
             _predictedPos.y = _predictedFeetY + EYE_HEIGHT;
             _predictedGrounded = sp.grounded;
+            _predictedVVel += ((sp.vVel || 0) - _predictedVVel) * 0.15;
             if (sp.grounded && _predictedVVel < 0) _predictedVVel = 0;
           }
+          // Sync air jump count so client prediction stays aligned
+          if (sp.airJumps !== undefined) localEntry.entity._airJumpsUsed = sp.airJumps;
         } else if (sp.pos) {
           _predictedPos = new THREE.Vector3(sp.pos[0], sp.pos[1], sp.pos[2]);
           _predictedFeetY = sp.feetY;
@@ -1962,7 +2076,7 @@
     socket.on('input', function (payload) {
       if (!state || !state.isHost || !payload || !payload.clientId) return;
       var cid = payload.clientId;
-      if (!state._remoteInputPending[cid]) state._remoteInputPending[cid] = { jump: false, reload: false, melee: false };
+      if (!state._remoteInputPending[cid]) state._remoteInputPending[cid] = { jump: false, reload: false, melee: false, ability1: false, ability2: false };
       if (payload.jump) state._remoteInputPending[cid].jump = true;
       if (payload.reloadPressed) state._remoteInputPending[cid].reload = true;
       if (payload.meleeDown) {
@@ -1971,6 +2085,8 @@
         if (payload.meleeOrigin) state._remoteInputPending[cid].meleeOrigin = payload.meleeOrigin;
         if (payload.meleeDir) state._remoteInputPending[cid].meleeDir = payload.meleeDir;
       }
+      if (payload.ability1) state._remoteInputPending[cid].ability1 = true;
+      if (payload.ability2) state._remoteInputPending[cid].ability2 = true;
       state._remoteInputs[cid] = payload;
     });
 
@@ -2031,14 +2147,20 @@
         var d = new THREE.Vector3(data.d[0], data.d[1], data.d[2]);
         var vel = d.clone().multiplyScalar(data.s);
         if (typeof spawnVisualProjectile === 'function') {
-          spawnVisualProjectile({
+          var vpOpts = {
             position: o,
             velocity: vel,
             gravity: data.g || 0,
             tracerColor: data.c || 0x66aaff,
             maxRange: 200,
             solids: (state && state.arena) ? state.arena.solids : []
-          });
+          };
+          // Resolve lock-on target entity for visual tracking
+          if (data.lt && data.ltr && state.players[data.lt] && state.players[data.lt].entity) {
+            vpOpts.lockOnTarget = state.players[data.lt].entity;
+            vpOpts.lockOnTurnRate = data.ltr;
+          }
+          spawnVisualProjectile(vpOpts);
         }
       } else if (data.e) {
         // Hitscan tracer
@@ -2209,7 +2331,7 @@
     state.match.scores[clientId] = { kills: 0, deaths: 0 };
     state._meleeSwingState[clientId] = { swinging: false, swingEnd: 0 };
     state._remoteInputs[clientId] = {};
-    state._remoteInputPending[clientId] = { jump: false, reload: false, melee: false };
+    state._remoteInputPending[clientId] = { jump: false, reload: false, melee: false, ability1: false, ability2: false };
     // Apply team outline
     if (team > 0 && typeof p.setTeamOutline === 'function') {
       p.setTeamOutline(getTeamColor(team));

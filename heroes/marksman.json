@@ -30,17 +30,21 @@
   ],
   "modelType": "standard",
   "weapon": {
-    "cooldownMs": 130,
-    "magSize": 10,
+    "cooldownMs": 700,
+    "magSize": 30,
     "reloadTimeSec": 2.5,
-    "damage": 15,
+    "damage": 12,
     "spreadRad": 0,
     "sprintSpreadRad": 0.02,
     "maxRange": 200,
-    "pellets": 1,
     "projectileSpeed": 140,
     "projectileGravity": 0,
     "splashRadius": 0,
+    "meleeDamage": 30,
+    "meleeRange": 2.5,
+    "meleeCooldownMs": 600,
+    "meleeSwingMs": 350,
+    "meleeUseHitMultiplier": true,
     "scope": {
       "type": "scope",
       "zoomFOV": 35,
@@ -65,12 +69,25 @@
       "x": 0.05,
       "y": -0.15,
       "z": 0
-    },
-    "burst": {
-      "count": 3,
-      "delayMs": 80
     }
   },
+  "weaponModifiers": [
+    {
+      "id": "burstFire",
+      "params": {
+        "count": 3,
+        "delayMs": 80
+      }
+    },
+    {
+      "id": "lockOnTracking",
+      "params": {
+        "coneAngle": 15,
+        "maxRange": 60,
+        "turnRate": 20
+      }
+    }
+  ],
   "passives": [],
   "abilities": [
     {

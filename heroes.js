@@ -39,6 +39,9 @@
  *     modelType:     string    — key into a hero model builder (future)
  *     weapon:        object    — weapon config passed to new Weapon(hero.weapon)
  *
+ *     weaponModifiers: array   — weapon behavior overrides [{id, params?}]
+ *                                Applied after weapon creation via AbilityManager.applyWeaponModifiers().
+ *                                IDs: meleeOnly, lockOnTracking, burstFire, manaCostPerShot, multiPellet.
  *     passives:      array     — passive ability definitions (checked by game systems)
  *     abilities:     array     — active ability definitions (managed by abilities.js)
  *   }
@@ -87,7 +90,6 @@
         spreadRad: 0,
         sprintSpreadRad: 0.012,
         maxRange: 200,
-        pellets: 1,
         projectileSpeed: 120,
         projectileGravity: 0,
         splashRadius: 0,
@@ -112,6 +114,9 @@
         meleeUseHitMultiplier: true,
         abilities: []
       },
+
+      // Weapon modifiers (behavioral overrides applied after weapon creation)
+      weaponModifiers: [],
 
       // Visual body parts (custom 3D model pieces)
       bodyParts: [
@@ -178,6 +183,9 @@
         meleeUseHitMultiplier: true,
         abilities: []
       },
+
+      // Weapon modifiers (behavioral overrides applied after weapon creation)
+      weaponModifiers: [],
 
       bodyParts: [
         { name: "head", shape: "sphere", radius: 0.275, offsetX: 0, offsetY: 1.6, offsetZ: 0, rotationX: 0, rotationY: 0, rotationZ: 0 },
@@ -248,6 +256,18 @@
     // Apply weapon
     player.weapon = new Weapon(hero.weapon);
     player.weapon.reset();
+
+    // Apply weapon modifiers (new system — modifiers stored in hero.weaponModifiers[])
+    if (hero.weaponModifiers && hero.weaponModifiers.length && typeof AbilityManager !== 'undefined') {
+      AbilityManager.applyWeaponModifiers(player, hero.weaponModifiers);
+    }
+
+    // Backward compat: migrate old weapon-level modifier properties (pre-weaponModifiers JSON)
+    var w = hero.weapon;
+    if (w.meleeOnly) player.weapon.meleeOnly = true;
+    if (w.lockOn) player.weapon.lockOn = w.lockOn;
+    if (w.burst) player.weapon.burst = w.burst;
+    if (w.manaCostPerShot) player.weapon.manaCostPerShot = w.manaCostPerShot;
 
     // Apply character stats
     player.maxHealth = hero.maxHealth;

@@ -24,6 +24,14 @@ When `bundle.min.js` exists in the project root (created by `node build.js`), th
 
 All names use sanitization (`a-zA-Z0-9_-`, max 50 chars). Binary file uploads use base64-encoded JSON body (`{ data: "base64..." }`).
 
+### Rooms (Lobby Browser)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/rooms` | List open lobbies (rooms where `gameInProgress === false`). Returns `[{ roomId, hostName, playerCount, maxPlayers, mapName, mode }]` |
+
+Used by the client-side lobby browser to auto-discover joinable games. Polled every 3 seconds while the Join Game panel is open.
+
 ### Maps
 
 | Method | Endpoint | Description |

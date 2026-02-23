@@ -303,6 +303,146 @@ body {
     border-color: #00ff88;
 }
 
+/* Lobby Browser */
+#lobbyBrowserSection {
+    margin-top: 12px;
+    width: 100%;
+    max-width: 400px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.lobby-browser-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-size: 14px;
+    color: #ccc;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.lobby-refresh-btn {
+    background: none;
+    border: 1px solid #444;
+    color: #ccc;
+    font-size: 18px;
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: border-color 0.15s, color 0.15s;
+}
+.lobby-refresh-btn:hover {
+    border-color: #00ff88;
+    color: #00ff88;
+}
+
+.lobby-browser-list {
+    max-height: 180px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.lobby-browser-empty {
+    text-align: center;
+    color: #666;
+    font-size: 13px;
+    padding: 18px 0;
+}
+
+.lobby-browser-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: #1a1a2e;
+    border: 1px solid #333;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+}
+.lobby-browser-row:hover {
+    border-color: #00ff88;
+    background: #1f1f35;
+}
+
+.lobby-row-left {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.lobby-row-host {
+    font-size: 14px;
+    color: #fff;
+}
+.lobby-row-details {
+    font-size: 12px;
+    color: #888;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.lobby-row-mode {
+    background: #00ff8822;
+    color: #00ff88;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+.lobby-row-players {
+    font-size: 13px;
+    color: #aaa;
+    white-space: nowrap;
+}
+
+.lobby-browser-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 0;
+    font-size: 12px;
+    color: #555;
+}
+.lobby-browser-divider::before,
+.lobby-browser-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: #333;
+}
+
+.lobby-browser-code-row {
+    display: flex;
+    gap: 8px;
+}
+.lobby-browser-code-row input[type="text"] {
+    flex: 1;
+    padding: 8px 10px;
+    background: #222;
+    color: #fff;
+    border: 1px solid #444;
+    border-radius: 6px;
+    outline: none;
+    font-size: 14px;
+}
+.lobby-browser-code-row input[type="text"]:focus {
+    border-color: #00ff88;
+}
+.lobby-browser-code-row button {
+    padding: 8px 16px;
+    white-space: nowrap;
+}
+
 .lobby-header {
     text-align: center;
     margin-bottom: 16px;

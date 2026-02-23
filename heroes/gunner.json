@@ -49,11 +49,9 @@
     "spreadRad": 0.1,
     "sprintSpreadRad": 10,
     "maxRange": 200,
-    "pellets": 1,
     "projectileSpeed": 120,
     "projectileGravity": 0,
     "splashRadius": 0,
-    "meleeOnly": false,
     "meleeDamage": 30,
     "meleeRange": 2.5,
     "meleeCooldownMs": 600,
@@ -80,8 +78,11 @@
       "z": 0
     }
   },
+  "weaponModifiers": [],
   "passives": [
-    { "id": "sprintLockout" }
+    {
+      "id": "sprintLockout"
+    }
   ],
   "abilities": [],
   "bodyParts": [

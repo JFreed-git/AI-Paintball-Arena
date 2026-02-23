@@ -33,21 +33,13 @@
     "cooldownMs": 100,
     "magSize": 0,
     "reloadTimeSec": 2,
-    "damage": 8,
+    "damage": 1,
     "spreadRad": 0,
     "sprintSpreadRad": 0.02,
     "maxRange": 150,
-    "pellets": 1,
-    "projectileSpeed": 80,
+    "projectileSpeed": 40,
     "projectileGravity": 0,
-    "manaCostPerShot": 1,
-    "lockOn": {
-      "coneAngle": 15,
-      "maxRange": 100,
-      "turnRate": 3.0
-    },
     "splashRadius": 0,
-    "meleeOnly": false,
     "meleeDamage": 20,
     "meleeRange": 2,
     "meleeCooldownMs": 600,
@@ -74,6 +66,22 @@
       "z": 0
     }
   },
+  "weaponModifiers": [
+    {
+      "id": "lockOnTracking",
+      "params": {
+        "coneAngle": 5,
+        "maxRange": 100,
+        "turnRate": 20
+      }
+    },
+    {
+      "id": "manaCostPerShot",
+      "params": {
+        "cost": 1
+      }
+    }
+  ],
   "passives": [
     {
       "id": "manaRegen"
@@ -84,11 +92,11 @@
       "id": "teleport",
       "name": "Teleport",
       "key": "ability1",
-      "cooldownMs": 15000,
+      "cooldownMs": 0,
       "duration": 60000,
       "params": {
         "maxRange": 25,
-        "manaCost": 75,
+        "manaCost": 50,
         "snapTolerance": 1.5
       }
     },

@@ -558,7 +558,7 @@
           lockOnTurnRate: weapon.lockOn ? (weapon.lockOn.turnRate || 3.0) : 0
         });
 
-        var projResult = { hit: false, dir: projDir };
+        var projResult = { hit: false, dir: projDir, lockOnTarget: lockOnTarget, lockOnTurnRate: weapon.lockOn ? (weapon.lockOn.turnRate || 3.0) : 0 };
         projResults.push(projResult);
 
         if (onPelletFired) {
@@ -731,7 +731,9 @@
       targetEntities: [],
       onHit: null,
       origin: opts.position.clone(),
-      visualOnly: true
+      visualOnly: true,
+      lockOnTarget: opts.lockOnTarget || null,
+      lockOnTurnRate: opts.lockOnTurnRate || 0
     });
   }
 

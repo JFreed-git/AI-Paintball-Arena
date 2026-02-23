@@ -78,16 +78,18 @@
                 <button id="gotoHostGame">Host Game</button>
                 <button id="gotoJoinGame" class="secondary">Join Game</button>
             </div>
-            <div id="joinRoomSection" class="hidden">
-                <div class="field">
-                    <label>Room Code
-                        <input type="text" id="joinRoomCode" placeholder="Enter room code" maxlength="10" />
-                    </label>
+            <div id="lobbyBrowserSection" class="hidden">
+                <div class="lobby-browser-header">
+                    <span>Open Lobbies</span>
+                    <button id="lobbyRefreshBtn" class="lobby-refresh-btn" title="Refresh">&#x21bb;</button>
                 </div>
-                <div id="joinRoomError" class="join-error hidden"></div>
-                <div class="actions">
+                <div id="lobbyBrowserList" class="lobby-browser-list"></div>
+                <div class="lobby-browser-divider"><span>or enter a room code</span></div>
+                <div class="lobby-browser-code-row">
+                    <input type="text" id="joinRoomCode" placeholder="Room code" maxlength="10" />
                     <button id="joinRoomSubmit">Join</button>
                 </div>
+                <div id="joinRoomError" class="join-error hidden"></div>
             </div>
             <div class="actions" style="margin-top: 12px;">
                 <button id="backFromStartGame" class="secondary">Back</button>

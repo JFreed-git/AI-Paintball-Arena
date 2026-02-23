@@ -180,6 +180,29 @@ Abilities are defined in the hero JSON under `abilities[]` and `passives[]`:
 - `duration` controls how long the effect stays active (0 or absent = instant, no `onTick`/`onEnd`)
 - `params` is passed through to effect callbacks
 
+### Weapon Modifiers (`weaponModifiers[]`)
+
+Weapon modifiers are hero-specific behavioral overrides that change how the weapon fires. They are separate from passives (which change how the hero plays) and abilities (which are active cooldown skills). Modifiers live in the hero JSON under `weaponModifiers[]` and are applied during `applyHeroToPlayer()` after weapon creation via `AbilityManager.applyWeaponModifiers()`.
+
+```json
+"weaponModifiers": [
+  { "id": "lockOnTracking", "params": { "coneAngle": 15, "maxRange": 100, "turnRate": 3.0 } },
+  { "id": "manaCostPerShot", "params": { "cost": 1 } }
+]
+```
+
+Each modifier has an `id` and optional `params`. Handlers are registered statically via `AbilityManager.registerWeaponModifier(id, applyFn)` in `abilities.js`.
+
+| Modifier ID | Used By | Weapon Property Set | Description |
+|-------------|---------|-------------------|-------------|
+| `meleeOnly` | Slicer | `weapon.meleeOnly = true` | Left-click triggers melee swing instead of firing |
+| `lockOnTracking` | Mage | `weapon.lockOn = {coneAngle, maxRange, turnRate}` | Projectiles track nearest enemy in aim cone |
+| `burstFire` | Marksman | `weapon.burst = {count, delayMs}` | Multiple shots per trigger pull |
+| `manaCostPerShot` | Mage | `weapon.manaCostPerShot = cost` | Gates firing on mana instead of ammo |
+| `multiPellet` | Brawler | `weapon.pellets = count` | Multiple pellets per shot (default is 1) |
+
+**Backward compat:** `applyHeroToPlayer()` also checks for these properties directly on `hero.weapon` (old JSON format) and applies them if present, so unmigrated hero files still work.
+
 ## Weapon System
 
 `weapon.js` defines the `Weapon` class with these fields:
@@ -192,12 +215,14 @@ Abilities are defined in the hero JSON under `abilities[]` and `passives[]`:
 - `spreadRad` (0) — base spread cone radius
 - `sprintSpreadRad` (0.012) — spread while sprinting
 - `maxRange` (200) — max effective range
-- `pellets` (1) — pellets per shot (shotgun = 8)
+- `pellets` (1) — pellets per shot (shotgun = 8). *Set by `multiPellet` weapon modifier.*
 - `projectileSpeed` (null) — null = hitscan, number = projectile m/s
 - `projectileGravity` (0) — projectile drop rate
 - `splashRadius` (0) — 0 = no splash
-- `manaCostPerShot` (0) — mana consumed per shot (0 = no mana cost)
-- `lockOn` (null) — lock-on config `{ coneAngle, maxRange, turnRate }` or null
+- `manaCostPerShot` (0) — mana consumed per shot (0 = no mana cost). *Set by `manaCostPerShot` weapon modifier.*
+- `lockOn` (null) — lock-on config `{ coneAngle, maxRange, turnRate }` or null. *Set by `lockOnTracking` weapon modifier.*
+- `burst` (undefined) — burst fire config `{ count, delayMs }`. *Set by `burstFire` weapon modifier.*
+- `meleeOnly` (false) — left-click triggers melee instead of firing. *Set by `meleeOnly` weapon modifier.*
 - `scope` ({type, zoomFOV, overlay, spreadMultiplier}) — ADS config
 - `modelType` ('default') — key into weaponModels.js
 - `crosshair` ({style, baseSpreadPx, sprintSpreadPx, color}) — crosshair appearance
@@ -212,7 +237,7 @@ Abilities are defined in the hero JSON under `abilities[]` and `passives[]`:
 
 ### Hero Application Flow
 
-`applyHeroToPlayer(player, heroId)` from `heroes.js` is the single entry point. It sets: weapon, maxHealth, health, walkSpeed, sprintSpeed, _jumpVelocity, mesh color, weapon model, hitbox segments, bodyParts, abilities (via abilityManager), and mana (via `abilityManager.initMana()`). For camera-attached players, also passes `fpOffset`/`fpRotation` to `setFirstPersonWeapon()`.
+`applyHeroToPlayer(player, heroId)` from `heroes.js` is the single entry point. It sets: weapon, weapon modifiers (via `AbilityManager.applyWeaponModifiers()`), maxHealth, health, walkSpeed, sprintSpeed, _jumpVelocity, mesh color, weapon model, hitbox segments, bodyParts, abilities (via abilityManager), and mana (via `abilityManager.initMana()`). For camera-attached players, also passes `fpOffset`/`fpRotation` to `setFirstPersonWeapon()`.
 
 ### Body Parts System
 

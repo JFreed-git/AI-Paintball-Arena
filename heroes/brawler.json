@@ -40,7 +40,6 @@
     "spreadRad": 0.1,
     "sprintSpreadRad": 0.2,
     "maxRange": 60,
-    "pellets": 8,
     "projectileSpeed": 120,
     "projectileGravity": 0,
     "splashRadius": 0,
@@ -75,6 +74,9 @@
       "z": 0
     }
   },
+  "weaponModifiers": [
+    { "id": "multiPellet", "params": { "count": 8 } }
+  ],
   "passives": [],
   "abilities": [
     {

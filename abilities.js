@@ -8,6 +8,7 @@
  *
  * EXPORTS (window):
  *   AbilityManager — constructor for per-player ability tracking
+ *     Static: registerEffect(), registerWeaponModifier(), applyWeaponModifiers()
  *
  * DEPENDENCIES: None (standalone — timing and input are passed in via update())
  */
@@ -319,6 +320,63 @@
   AbilityManager.prototype.resetManaRegenDelay = function () {
     this._manaRegenTimer = this._manaRegenDelay;
   };
+
+  // ─── Static: Weapon Modifier Registry ────────────────────────────
+  // Weapon modifiers change how the weapon fires (e.g. meleeOnly, lockOn, burst).
+  // Separate from passives (gameplay behaviors) and abilities (active cooldown skills).
+  // Registered once at load time; applied during applyHeroToPlayer() after weapon creation.
+
+  var _weaponModifierRegistry = {};
+
+  /**
+   * Register a weapon modifier handler (static/module-level).
+   * @param {string} modifierId - the modifier id (e.g. 'meleeOnly', 'lockOnTracking')
+   * @param {Function} applyFn - function(weapon, params) that mutates the weapon
+   */
+  AbilityManager.registerWeaponModifier = function (modifierId, applyFn) {
+    _weaponModifierRegistry[modifierId] = applyFn;
+  };
+
+  /**
+   * Apply weapon modifiers to a player's weapon.
+   * Called from applyHeroToPlayer() after weapon creation.
+   * @param {Object} player - the player whose weapon to modify
+   * @param {Array} modifiers - [{id, params?}]
+   */
+  AbilityManager.applyWeaponModifiers = function (player, modifiers) {
+    if (!modifiers || !player || !player.weapon) return;
+    for (var i = 0; i < modifiers.length; i++) {
+      var mod = modifiers[i];
+      var fn = _weaponModifierRegistry[mod.id];
+      if (fn) fn(player.weapon, mod.params || {});
+    }
+  };
+
+  // ─── Weapon Modifier Handlers ──────────────────────────────────
+
+  AbilityManager.registerWeaponModifier('meleeOnly', function (weapon) {
+    weapon.meleeOnly = true;
+  });
+
+  AbilityManager.registerWeaponModifier('lockOnTracking', function (weapon, params) {
+    weapon.lockOn = {
+      coneAngle: params.coneAngle || 15,
+      maxRange: params.maxRange || 60,
+      turnRate: params.turnRate || 3.0
+    };
+  });
+
+  AbilityManager.registerWeaponModifier('burstFire', function (weapon, params) {
+    weapon.burst = { count: params.count || 3, delayMs: params.delayMs || 80 };
+  });
+
+  AbilityManager.registerWeaponModifier('manaCostPerShot', function (weapon, params) {
+    weapon.manaCostPerShot = params.cost || 1;
+  });
+
+  AbilityManager.registerWeaponModifier('multiPellet', function (weapon, params) {
+    weapon.pellets = params.count || 1;
+  });
 
   window.AbilityManager = AbilityManager;
 
@@ -648,7 +706,12 @@
       var euler = new THREE.Euler(window.camera.rotation.x, window.camera.rotation.y, 0, 'YXZ');
       var q = new THREE.Quaternion().setFromEuler(euler);
       return new THREE.Vector3(0, 0, -1).applyQuaternion(q).normalize();
-    } else if (player._meshGroup) {
+    }
+    // Remote player: use forward vector from input (includes pitch from client's camera)
+    if (player.input && player.input.forward && player.input.forward.isVector3) {
+      return player.input.forward.clone().normalize();
+    }
+    if (player._meshGroup) {
       return new THREE.Vector3(0, 0, -1).applyQuaternion(player._meshGroup.quaternion).normalize();
     }
     return new THREE.Vector3(0, 0, -1);
@@ -1117,8 +1180,11 @@
       }
     }
 
-    // Deal damage to first hit
-    if (bestHit && typeof bestHit.takeDamage === 'function' && damage > 0) {
+    // Deal damage to first hit (host-authoritative: only host applies damage)
+    var ffaState = window.getFFAState ? window.getFFAState() : null;
+    var isNonHostClient = ffaState && !ffaState.isHost;
+    if (!isNonHostClient && bestHit && typeof bestHit.takeDamage === 'function' && damage > 0) {
+      bestHit._lastDamagedByEntity = player; // for kill attribution in death sweep
       bestHit.takeDamage(damage);
     }
 

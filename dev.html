@@ -94,30 +94,13 @@
                             <div class="dev-field"><label>Spread (rad)</label><input type="number" id="heSpreadRad" value="0" step="0.005" min="0" /></div>
                             <div class="dev-field"><label>Sprint Spread</label><input type="number" id="heSprintSpreadRad" value="0.012" step="0.005" min="0" /></div>
                             <div class="dev-field"><label>Max Range</label><input type="number" id="heMaxRange" value="200" min="1" /></div>
-                            <div class="dev-field"><label>Pellets</label><input type="number" id="hePellets" value="1" min="1" /></div>
                             <div class="dev-field"><label>Projectile Speed</label><input type="number" id="heProjectileSpeed" value="120" step="10" min="0" /></div>
                             <div class="dev-field"><label>Proj. Gravity</label><input type="number" id="heProjectileGravity" value="0" step="1" min="0" /></div>
-                            <div class="dev-field"><label>Mana Cost/Shot</label><input type="number" id="heManaCostPerShot" value="0" step="1" min="0" /></div>
-                        </div>
-                    </div>
-
-                    <h4 class="dev-section-header" data-hub-group="weapon">Lock-On</h4>
-                    <div class="dev-section-content">
-                        <div class="dev-field"><label>Enabled</label><input type="checkbox" id="heLockOnEnabled" /></div>
-                        <div id="heLockOnFields">
-                            <div class="dev-field">
-                                <label>Cone Angle (&deg;)</label>
-                                <input type="number" id="heLockOnConeAngle" value="15" step="1" min="1" max="90" />
-                                <canvas id="heLockOnConeVis" width="60" height="40" style="margin-left:8px;vertical-align:middle;border-radius:4px;background:#111;"></canvas>
-                            </div>
-                            <div class="dev-field"><label>Max Range</label><input type="number" id="heLockOnMaxRange" value="100" min="1" /></div>
-                            <div class="dev-field"><label>Turn Rate</label><input type="number" id="heLockOnTurnRate" value="3.0" step="0.1" min="0.1" /></div>
                         </div>
                     </div>
 
                     <h4 class="dev-section-header" id="heMeleeHeader" data-hub-group="melee">Melee</h4>
                     <div class="dev-section-content">
-                        <div class="dev-field"><label>Melee-Only (Sword)</label><input type="checkbox" id="heMeleeOnly" /></div>
                         <div class="dev-field"><label>Damage</label><input type="number" id="heMeleeDamage" value="30" min="0" /></div>
                         <div class="dev-field"><label>Range (m)</label><input type="number" id="heMeleeRange" value="2.5" step="0.1" min="0" /></div>
                         <div class="dev-field"><label>Cooldown (ms)</label><input type="number" id="heMeleeCooldownMs" value="600" min="0" /></div>
