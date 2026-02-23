@@ -67,6 +67,14 @@
     this.sprintSpeed = opts.sprintSpeed || 8.5;
     this.radius = opts.radius || 0.5;
 
+    // --- Sprint Stamina ---
+    this.sprintStamina = (typeof opts.sprintStamina === 'number') ? opts.sprintStamina : 100;
+    this.staminaDrain = (typeof opts.staminaDrain === 'number') ? opts.staminaDrain : 10;
+    this.staminaRegen = (typeof opts.staminaRegen === 'number') ? opts.staminaRegen : 15;
+    this.staminaRegenDelay = (typeof opts.staminaRegenDelay === 'number') ? opts.staminaRegenDelay : 0;
+    this._currentStamina = this.sprintStamina;
+    this._staminaRegenTimer = 0;
+
     // --- Health ---
     this.maxHealth = opts.maxHealth || 100;
     this.health = this.maxHealth;
@@ -686,6 +694,8 @@
     this.feetY = GROUND_Y;
     this.verticalVelocity = 0;
     this.grounded = true;
+    this._currentStamina = this.sprintStamina;
+    this._staminaRegenTimer = 0;
 
     if (spawnPos) {
       this.position.set(spawnPos.x, GROUND_Y + EYE_HEIGHT, spawnPos.z);

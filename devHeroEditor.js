@@ -1685,6 +1685,10 @@
       walkSpeed: parseFloat(document.getElementById('heWalkSpeed').value) || 0,
       sprintSpeed: parseFloat(document.getElementById('heSprintSpeed').value) || 0,
       jumpVelocity: parseFloat(document.getElementById('heJumpVelocity').value) || 0,
+      sprintStamina: parseFloat(document.getElementById('heSprintStamina').value) || 0,
+      staminaDrain: parseFloat(document.getElementById('heStaminaDrain').value) || 0,
+      staminaRegen: parseFloat(document.getElementById('heStaminaRegen').value) || 0,
+      staminaRegenDelay: parseFloat(document.getElementById('heStaminaRegenDelay').value) || 0,
 
       hitbox: _hitboxSegments.map(function (seg) {
         var shape = seg.shape || 'box';
@@ -1773,6 +1777,10 @@
     document.getElementById('heWalkSpeed').value = hero.walkSpeed != null ? hero.walkSpeed : 0;
     document.getElementById('heSprintSpeed').value = hero.sprintSpeed != null ? hero.sprintSpeed : 0;
     document.getElementById('heJumpVelocity').value = hero.jumpVelocity != null ? hero.jumpVelocity : 0;
+    document.getElementById('heSprintStamina').value = hero.sprintStamina || 0;
+    document.getElementById('heStaminaDrain').value = hero.staminaDrain || 0;
+    document.getElementById('heStaminaRegen').value = hero.staminaRegen || 0;
+    document.getElementById('heStaminaRegenDelay').value = hero.staminaRegenDelay || 0;
 
     // Load hitbox segments
     if (Array.isArray(hero.hitbox) && hero.hitbox.length > 0) {
@@ -3541,13 +3549,17 @@
 
     // Stats row — show deltas with effective values for baseline heroes
     var usesBaseline = !!hero._usesBaseline;
-    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5 };
+    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, staminaDrain: 10, staminaRegen: 15, staminaRegenDelay: 0 };
     html += '<div class="hero-hub-stats">';
     var stats = [
       { label: 'HP', id: 'hubHP', value: hero.maxHealth || 100, step: 1, isMovement: false },
       { label: 'Walk', id: 'hubWalk', value: hero.walkSpeed != null ? hero.walkSpeed : 4.5, step: 0.1, isMovement: true, baseVal: bl.walkSpeed },
       { label: 'Sprint', id: 'hubSprint', value: hero.sprintSpeed != null ? hero.sprintSpeed : 8.5, step: 0.1, isMovement: true, baseVal: bl.sprintSpeed },
-      { label: 'Jump', id: 'hubJump', value: hero.jumpVelocity != null ? hero.jumpVelocity : 8.5, step: 0.5, isMovement: true, baseVal: bl.jumpVelocity }
+      { label: 'Jump', id: 'hubJump', value: hero.jumpVelocity != null ? hero.jumpVelocity : 8.5, step: 0.5, isMovement: true, baseVal: bl.jumpVelocity },
+      { label: 'Stamina', id: 'hubStamina', value: hero.sprintStamina || 0, step: 1, isMovement: true, baseVal: bl.sprintStamina || 100 },
+      { label: 'Drain/s', id: 'hubStaminaDrain', value: hero.staminaDrain || 0, step: 0.5, isMovement: true, baseVal: bl.staminaDrain || 10 },
+      { label: 'Regen/s', id: 'hubStaminaRegen', value: hero.staminaRegen || 0, step: 0.5, isMovement: true, baseVal: bl.staminaRegen || 15 },
+      { label: 'Regen Delay', id: 'hubStaminaRegenDelay', value: hero.staminaRegenDelay || 0, step: 0.1, isMovement: true, baseVal: bl.staminaRegenDelay || 0 }
     ];
     for (var i = 0; i < stats.length; i++) {
       var s = stats[i];
@@ -3798,6 +3810,10 @@
     var walkEl = document.getElementById('hubWalk');
     var sprintEl = document.getElementById('hubSprint');
     var jumpEl = document.getElementById('hubJump');
+    var staminaEl = document.getElementById('hubStamina');
+    var stDrainEl = document.getElementById('hubStaminaDrain');
+    var stRegenEl = document.getElementById('hubStaminaRegen');
+    var stDelayEl = document.getElementById('hubStaminaRegenDelay');
 
     if (nameEl) document.getElementById('heName').value = nameEl.value;
     if (descEl) document.getElementById('heDesc').value = descEl.value;
@@ -3806,6 +3822,10 @@
     if (walkEl) document.getElementById('heWalkSpeed').value = walkEl.value;
     if (sprintEl) document.getElementById('heSprintSpeed').value = sprintEl.value;
     if (jumpEl) document.getElementById('heJumpVelocity').value = jumpEl.value;
+    if (staminaEl) document.getElementById('heSprintStamina').value = staminaEl.value;
+    if (stDrainEl) document.getElementById('heStaminaDrain').value = stDrainEl.value;
+    if (stRegenEl) document.getElementById('heStaminaRegen').value = stRegenEl.value;
+    if (stDelayEl) document.getElementById('heStaminaRegenDelay').value = stDelayEl.value;
   }
 
   function hubSave() {
@@ -4673,7 +4693,7 @@
     grid.innerHTML = '';
 
     // Global Baseline card — always first
-    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100 };
+    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100, staminaDrain: 10, staminaRegen: 15, staminaRegenDelay: 0 };
     var globalCard = document.createElement('div');
     globalCard.className = 'gallery-card gallery-card-global';
 
@@ -4911,7 +4931,7 @@
     var container = document.getElementById('heroHubContent');
     if (!container) return;
 
-    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100 };
+    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100, staminaDrain: 10, staminaRegen: 15, staminaRegenDelay: 0 };
     var html = '';
 
     // Header
@@ -4938,7 +4958,10 @@
       { label: 'Walk Speed', id: 'globalWalk', value: bl.walkSpeed, step: 0.1 },
       { label: 'Sprint Speed', id: 'globalSprint', value: bl.sprintSpeed, step: 0.1 },
       { label: 'Jump Velocity', id: 'globalJump', value: bl.jumpVelocity, step: 0.5 },
-      { label: 'Sprint Stamina', id: 'globalStamina', value: bl.sprintStamina || 100, step: 1 }
+      { label: 'Sprint Stamina', id: 'globalStamina', value: bl.sprintStamina || 100, step: 1 },
+      { label: 'Stamina Drain/s', id: 'globalStaminaDrain', value: bl.staminaDrain || 10, step: 0.5 },
+      { label: 'Stamina Regen/s', id: 'globalStaminaRegen', value: bl.staminaRegen || 15, step: 0.5 },
+      { label: 'Regen Delay (s)', id: 'globalStaminaRegenDelay', value: bl.staminaRegenDelay || 0, step: 0.1 }
     ];
     for (var i = 0; i < stats.length; i++) {
       var s = stats[i];
@@ -4966,7 +4989,10 @@
         walkSpeed: parseFloat(document.getElementById('globalWalk').value) || 4.5,
         sprintSpeed: parseFloat(document.getElementById('globalSprint').value) || 8.5,
         jumpVelocity: parseFloat(document.getElementById('globalJump').value) || 8.5,
-        sprintStamina: parseFloat(document.getElementById('globalStamina').value) || 100
+        sprintStamina: parseFloat(document.getElementById('globalStamina').value) || 100,
+        staminaDrain: parseFloat(document.getElementById('globalStaminaDrain').value) || 10,
+        staminaRegen: parseFloat(document.getElementById('globalStaminaRegen').value) || 15,
+        staminaRegenDelay: parseFloat(document.getElementById('globalStaminaRegenDelay').value) || 0
       };
 
       var saveP;
@@ -4993,7 +5019,7 @@
     });
 
     // Live preview update on input change
-    var inputIds = ['globalWalk', 'globalSprint', 'globalJump', 'globalStamina'];
+    var inputIds = ['globalWalk', 'globalSprint', 'globalJump', 'globalStamina', 'globalStaminaDrain', 'globalStaminaRegen', 'globalStaminaRegenDelay'];
     inputIds.forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.addEventListener('input', function () {

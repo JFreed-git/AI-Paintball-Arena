@@ -12,9 +12,9 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `audio.js` | Web Audio sound engine: synthesis for kept events (ui_click, countdown, death, respawn), file-based playback for hero sounds via `hero_sounds.json`, spatial audio |
 | `weapon.js` | `Weapon` class — static stats + mutable state, `reset()` for rounds |
 | `weaponModels.js` | `WEAPON_MODEL_REGISTRY` — model type keys → `THREE.Group` builders; GLTF/GLB model loading via `loadCustomWeaponModelsFromServer()` |
-| `physics.js` | 3D movement engine: gravity, jumping, ground detection, AABB + cylindrical collision |
+| `physics.js` | 3D movement engine: gravity, jumping, sprint stamina, ground detection, AABB + cylindrical collision |
 | `crosshair.js` | Crosshair rendering (cross/circle styles), spread, sprint spread, scope/ADS system (`updateScopeADS`, `resetScopeADS`) |
-| `hud.js` | Shared HUD: reload state machine, health bar, ammo display, mana bar (`updateManaHUD`), ability cooldown HUD (`updateAbilityHUD`), `ABILITY_ICONS` SVG registry |
+| `hud.js` | Shared HUD: reload state machine, health bar, ammo display, stamina bar (`sharedUpdateStaminaUI`), mana bar (`updateManaHUD`), ability cooldown HUD (`updateAbilityHUD`), `ABILITY_ICONS` SVG registry |
 | `roundFlow.js` | Round banners and 3-2-1-GO countdown sequence |
 | `heroes.js` | Hero registry, `applyHeroToPlayer()`, `loadHeroesFromServer()` |
 | `abilities.js` | `AbilityManager` — cooldown tracking, ability activation, effect registry with `onActivate`/`onTick`/`onEnd` lifecycle, mana system. 6 registered effects: dash, grappleHook, unlimitedAmmo, teleport, piercingBlast, meditate |

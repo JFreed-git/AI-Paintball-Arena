@@ -9,7 +9,7 @@
  *   sharedUpdateHealthBar(fillEl, current, max)
  *   sharedUpdateAmmoDisplay(ammoEl, current, magSize)
  *   sharedSetReloadingUI(isReloading, reloadIndicatorEl)
- *   sharedSetSprintUI(sprinting, sprintIndicatorEl)
+ *   sharedUpdateStaminaUI(currentStamina, maxStamina, isSprinting, containerEl, fillEl)
  *   sharedHandleReload(weapon, now)
  *   sharedStartReload(weapon, now)
  *   sharedCanShoot(weapon, now, cooldownMs)
@@ -110,11 +110,15 @@
   };
 
   /**
-   * Toggle sprint indicator visibility.
+   * Update sprint stamina bar. Shows when sprinting or stamina < max; hides when full and idle.
    */
-  window.sharedSetSprintUI = function (sprinting, sprintIndicatorEl) {
-    if (sprintIndicatorEl) {
-      sprintIndicatorEl.classList.toggle('hidden', !sprinting);
+  window.sharedUpdateStaminaUI = function (currentStamina, maxStamina, isSprinting, containerEl, fillEl) {
+    if (!containerEl || !fillEl) return;
+    var show = isSprinting || currentStamina < maxStamina;
+    containerEl.classList.toggle('hidden', !show);
+    if (show) {
+      var pct = Math.max(0, Math.min(100, (currentStamina / Math.max(1, maxStamina)) * 100));
+      fillEl.style.width = pct + '%';
     }
   };
 

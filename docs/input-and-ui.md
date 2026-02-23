@@ -100,7 +100,7 @@ weapon.scope = {
 | Health bar | `healthFill` | Width % based on current/max health |
 | Ammo display | `ammoDisplay` | "current/magSize" or infinity symbol for magSize 0 |
 | Reload indicator | `reloadIndicator` | Shown during reload, dims crosshair |
-| Sprint indicator | `sprintIndicator` | "SPRINTING" text while sprinting |
+| Stamina bar | `staminaBarContainer` / `staminaFill` | White bar above health bar; drains while sprinting, regens when idle |
 | Melee cooldown | `meleeCooldown` | SVG circular timer showing melee cooldown progress |
 | Weapon name | `weaponNameDisplay` | Hero/weapon name (training range) |
 
@@ -164,6 +164,6 @@ ESC during gameplay opens `#settingsOverlay` instead of immediately exiting. Man
 |------|------|
 | `input.js` | Keyboard/mouse input, pointer lock, remappable keymaps, split-view forwarding |
 | `crosshair.js` | Crosshair rendering, spread calculation, scope/ADS system |
-| `hud.js` | Health/ammo/reload/sprint/mana/ability HUD, weapon state machine, ability icon registry |
+| `hud.js` | Health/ammo/reload/stamina/mana/ability HUD, weapon state machine, ability icon registry |
 | `menuNavigation.js` | Menu toggle, settings persistence, game setup UI, lobby UI |
 | `menuRenderer.js` | JSON config → DOM menu rendering, custom menu loading |

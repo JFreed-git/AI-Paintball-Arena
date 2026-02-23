@@ -129,7 +129,8 @@
       healthFill: document.getElementById('healthFill'),
       ammoDisplay: document.getElementById('ammoDisplay'),
       reloadIndicator: document.getElementById('reloadIndicator'),
-      sprintIndicator: document.getElementById('sprintIndicator'),
+      staminaBarContainer: document.getElementById('staminaBarContainer'),
+      staminaFill: document.getElementById('staminaFill'),
       weaponNameDisplay: document.getElementById('weaponNameDisplay'),
       meleeCooldown: document.getElementById('meleeCooldown'),
     };
@@ -403,7 +404,6 @@
     }
 
     sharedSetCrosshairBySprint(!!input.sprint, state.player.weapon.spreadRad, state.player.weapon.sprintSpreadRad);
-    sharedSetSprintUI(!!input.sprint, state.hud.sprintIndicator);
 
     // Player physics
     var prevGrounded = state.player.grounded;
@@ -416,6 +416,9 @@
     state.player._hitboxYaw = camera.rotation.y;
     state.player._syncMeshPosition();
     state.player.syncCameraFromPlayer();
+
+    // Stamina HUD (after physics so _currentStamina is up to date)
+    sharedUpdateStaminaUI(state.player._currentStamina, state.player.sprintStamina, !!input.sprint, state.hud.staminaBarContainer, state.hud.staminaFill);
 
     // Movement sounds
     if (typeof playGameSound === 'function') {

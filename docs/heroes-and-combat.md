@@ -29,7 +29,10 @@ Movement stats (walkSpeed, sprintSpeed, jumpVelocity) use a **baseline + delta**
   "walkSpeed": 4.5,
   "sprintSpeed": 8.5,
   "jumpVelocity": 8.5,
-  "sprintStamina": 100
+  "sprintStamina": 100,
+  "staminaDrain": 10,
+  "staminaRegen": 15,
+  "staminaRegenDelay": 0
 }
 ```
 
@@ -37,8 +40,12 @@ Each hero stores **delta values** relative to the baseline and sets `"_usesBasel
 
 **Resolution flow:**
 - `heroes.js` loads the baseline into `window.HERO_BASELINE` at startup (via `loadHeroesFromServer()` or the dev workbench's `loadAllHeroes()`)
-- `applyHeroToPlayer()` checks `hero._usesBaseline` — if true, computes `baseline + delta` for walkSpeed, sprintSpeed, and jumpVelocity; otherwise uses absolute values (backward compat)
+- `applyHeroToPlayer()` checks `hero._usesBaseline` — if true, computes `baseline + delta` for walkSpeed, sprintSpeed, jumpVelocity, sprintStamina, staminaDrain, staminaRegen, and staminaRegenDelay; otherwise uses absolute values (backward compat). Initialises `_currentStamina` and `_staminaRegenTimer`
 - The `DEFAULT_BASELINE` constant in `heroes.js` provides fallback values if `_global.json` hasn't loaded yet
+
+### Sprint Stamina
+
+Sprinting drains stamina at `staminaDrain`/sec (baseline **10**). When stamina reaches 0 the player is forced to walk speed. Stamina regenerates at `staminaRegen`/sec (baseline **15**) after a `staminaRegenDelay` pause (baseline **0s**). Max stamina defaults to 100 (from global baseline `sprintStamina`). All four stamina values are configurable in the global baseline and as per-hero deltas (e.g. a hero with `staminaDrain: 5` drains at 10+5=15/sec). The HUD shows a white bar above the health bar that appears while sprinting or while stamina < max.
 
 **Server handling:** `GET /api/heroes` filters `_global` from the hero list so it never appears as a playable hero. `seedBuiltinHeroes()` creates `_global.json` if it doesn't exist.
 
@@ -262,7 +269,7 @@ Each modifier has an `id` and optional `params`. Handlers are registered statica
 
 ### Hero Application Flow
 
-`applyHeroToPlayer(player, heroId)` from `heroes.js` is the single entry point. It sets: weapon, weapon modifiers (via `AbilityManager.applyWeaponModifiers()`), maxHealth, health, walkSpeed, sprintSpeed, _jumpVelocity, mesh color, weapon model, hitbox segments, bodyParts, abilities (via abilityManager), and mana (via `abilityManager.initMana()`). For camera-attached players, also passes `fpOffset`/`fpRotation` to `setFirstPersonWeapon()`.
+`applyHeroToPlayer(player, heroId)` from `heroes.js` is the single entry point. It sets: weapon, weapon modifiers (via `AbilityManager.applyWeaponModifiers()`), maxHealth, health, walkSpeed, sprintSpeed, _jumpVelocity, sprintStamina, staminaDrain, staminaRegen, staminaRegenDelay, mesh color, weapon model, hitbox segments, bodyParts, abilities (via abilityManager), and mana (via `abilityManager.initMana()`). For camera-attached players, also passes `fpOffset`/`fpRotation` to `setFirstPersonWeapon()`.
 
 ### Body Parts System
 
@@ -291,4 +298,4 @@ bodyParts: [
 | `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon attachment, AbilityManager |
 | `projectiles.js` | `sharedFireWeapon()`, `sharedMeleeAttack()`, projectile/updating, lock-on tracking, ray intersection |
 | `crosshair.js` | Crosshair styles, spread, scope/ADS system |
-| `hud.js` | HUD updates, ability icon registry, mana bar |
+| `hud.js` | HUD updates, ability icon registry, stamina bar, mana bar |

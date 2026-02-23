@@ -340,7 +340,10 @@ function ensureHeroesDir() {
       walkSpeed: 4.5,
       sprintSpeed: 8.5,
       jumpVelocity: 8.5,
-      sprintStamina: 100
+      sprintStamina: 100,
+      staminaDrain: 10,
+      staminaRegen: 15,
+      staminaRegenDelay: 0
     }, null, 2), 'utf8');
   }
   var builtins = [

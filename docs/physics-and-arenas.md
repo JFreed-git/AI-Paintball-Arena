@@ -4,7 +4,7 @@ Consult this doc when working on: movement, gravity, jumping, collision, ground 
 
 ## Physics Engine
 
-Movement is full 3D — horizontal XZ walking plus vertical gravity, jumping, and ramp traversal. `updateFullPhysics` handles the complete cycle: horizontal movement → ground detection via `getGroundHeight` (downward raycast against `arena.solids`) → jump/gravity → ground snapping → unified 3D collision resolution → ground recheck.
+Movement is full 3D — horizontal XZ walking plus vertical gravity, jumping, and ramp traversal. `updateFullPhysics` handles the complete cycle: sprint stamina (drain/regen/delay) → horizontal movement → ground detection via `getGroundHeight` (downward raycast against `arena.solids`) → jump/gravity → ground snapping → unified 3D collision resolution → ground recheck. Sprint stamina is consumed at `state.staminaDrain`/sec while sprinting; when depleted the player is forced to walk speed. Stamina regenerates at `state.staminaRegen`/sec after `state.staminaRegenDelay` seconds of not sprinting.
 
 - Gravity constant is in `physics.js` (`GRAVITY = -20`), NOT in config.js.
 - Per-hero jump velocity is supported via `state._jumpVelocity` (defaults to `JUMP_VELOCITY` from physics.js).

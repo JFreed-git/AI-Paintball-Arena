@@ -314,8 +314,34 @@ function updateFullPhysics(state, input, arena, dt) {
     dir = computeMoveDirXZ(input.moveZ || 0, input.moveX || 0);
   }
 
-  // 2. Apply horizontal movement
-  var speed = input.sprint && state.sprintSpeed ? state.sprintSpeed : state.walkSpeed;
+  // 2. Sprint stamina: drain while sprinting, regen when not (with optional delay)
+  var wantsSprint = !!(input.sprint && state.sprintSpeed);
+  var canSprint = wantsSprint;
+  if (state.sprintStamina > 0 && typeof state._currentStamina === 'number') {
+    var drainRate = state.staminaDrain || 10;
+    var regenRate = state.staminaRegen || 15;
+    var regenDelay = state.staminaRegenDelay || 0;
+    if (wantsSprint && dir.lengthSq() > 0) {
+      if (state._currentStamina <= 0) {
+        canSprint = false;
+      } else {
+        state._currentStamina = Math.max(0, state._currentStamina - drainRate * dt);
+        if (state._currentStamina <= 0) canSprint = false;
+      }
+      // Reset regen delay timer whenever actively draining
+      state._staminaRegenTimer = regenDelay;
+    } else {
+      // Count down regen delay, then regenerate
+      if (state._staminaRegenTimer > 0) {
+        state._staminaRegenTimer = Math.max(0, state._staminaRegenTimer - dt);
+      } else {
+        state._currentStamina = Math.min(state.sprintStamina, state._currentStamina + regenRate * dt);
+      }
+    }
+  }
+
+  // Apply horizontal movement
+  var speed = canSprint ? state.sprintSpeed : state.walkSpeed;
   if (dir.lengthSq() > 0) {
     state.position.x += dir.x * speed * dt;
     state.position.z += dir.z * speed * dt;

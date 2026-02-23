@@ -5,8 +5,8 @@
   "color": 16746564,
   "_usesBaseline": true,
   "maxHealth": 200,
-  "walkSpeed": -0.5,
-  "sprintSpeed": -0.5,
+  "walkSpeed": 0,
+  "sprintSpeed": 0,
   "jumpVelocity": 0,
   "hitbox": [
     {
@@ -76,7 +76,12 @@
     }
   },
   "weaponModifiers": [
-    { "id": "multiPellet", "params": { "count": 8 } }
+    {
+      "id": "multiPellet",
+      "params": {
+        "count": 8
+      }
+    }
   ],
   "passives": [],
   "abilities": [

@@ -56,7 +56,8 @@
       healthFill: document.getElementById('healthFill'),
       ammoDisplay: document.getElementById('ammoDisplay'),
       reloadIndicator: document.getElementById('reloadIndicator'),
-      sprintIndicator: document.getElementById('sprintIndicator'),
+      staminaBarContainer: document.getElementById('staminaBarContainer'),
+      staminaFill: document.getElementById('staminaFill'),
       bannerEl: document.getElementById('roundBanner'),
       countdownEl: document.getElementById('roundCountdown'),
       meleeCooldown: document.getElementById('meleeCooldown'),
@@ -1257,7 +1258,6 @@
         }
 
         sharedSetCrosshairBySprint(!!localInput.sprint, entry.entity.weapon.spreadRad, entry.entity.weapon.sprintSpreadRad);
-        sharedSetSprintUI(!!localInput.sprint, state.hud.sprintIndicator);
 
         // Physics
         var prevGrounded = entry.entity.grounded;
@@ -1270,6 +1270,9 @@
         entry.entity._hitboxYaw = camera.rotation.y;
         entry.entity._syncMeshPosition();
         entry.entity.syncCameraFromPlayer();
+
+        // Stamina HUD (after physics so _currentStamina is up to date)
+        sharedUpdateStaminaUI(entry.entity._currentStamina, entry.entity.sprintStamina, !!localInput.sprint, state.hud.staminaBarContainer, state.hud.staminaFill);
 
         // Movement sounds
         if (typeof playGameSound === 'function') {
@@ -1635,7 +1638,6 @@
     }
 
     sharedSetCrosshairBySprint(!!rawInput.sprint, p.weapon.spreadRad, p.weapon.sprintSpreadRad);
-    sharedSetSprintUI(!!rawInput.sprint, state.hud.sprintIndicator);
 
     // Client-side prediction: run physics locally
     if (entry.alive) {
@@ -1662,6 +1664,9 @@
       p._hitboxYaw = camera.rotation.y;
       p._syncMeshPosition();
       p.syncCameraFromPlayer();
+
+      // Stamina HUD (after physics so _currentStamina is up to date)
+      sharedUpdateStaminaUI(p._currentStamina, p.sprintStamina, !!rawInput.sprint, state.hud.staminaBarContainer, state.hud.staminaFill);
 
       if (typeof playGameSound === 'function') {
         var _chid = entry.heroId || undefined;

@@ -63,7 +63,10 @@
     walkSpeed: 4.5,
     sprintSpeed: 8.5,
     jumpVelocity: 8.5,
-    sprintStamina: 100
+    sprintStamina: 100,
+    staminaDrain: 10,
+    staminaRegen: 15,
+    staminaRegenDelay: 0
   };
   window.HERO_BASELINE = DEFAULT_BASELINE;
 
@@ -297,11 +300,21 @@
       player.walkSpeed = bl.walkSpeed + (hero.walkSpeed || 0);
       player.sprintSpeed = bl.sprintSpeed + (hero.sprintSpeed || 0);
       player._jumpVelocity = bl.jumpVelocity + (hero.jumpVelocity || 0);
+      player.sprintStamina = (bl.sprintStamina || 100) + (hero.sprintStamina || 0);
+      player.staminaDrain = (bl.staminaDrain || 10) + (hero.staminaDrain || 0);
+      player.staminaRegen = (bl.staminaRegen || 15) + (hero.staminaRegen || 0);
+      player.staminaRegenDelay = (bl.staminaRegenDelay || 0) + (hero.staminaRegenDelay || 0);
     } else {
       player.walkSpeed = hero.walkSpeed;
       player.sprintSpeed = hero.sprintSpeed;
       player._jumpVelocity = hero.jumpVelocity;
+      player.sprintStamina = (typeof hero.sprintStamina === 'number') ? hero.sprintStamina : 100;
+      player.staminaDrain = (typeof hero.staminaDrain === 'number') ? hero.staminaDrain : 10;
+      player.staminaRegen = (typeof hero.staminaRegen === 'number') ? hero.staminaRegen : 15;
+      player.staminaRegenDelay = (typeof hero.staminaRegenDelay === 'number') ? hero.staminaRegenDelay : 0;
     }
+    player._currentStamina = player.sprintStamina;
+    player._staminaRegenTimer = 0;
 
     // Apply visual color and body parts, then rebuild mesh
     player._color = hero.color;

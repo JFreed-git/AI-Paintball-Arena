@@ -5,9 +5,13 @@
   "color": 65280,
   "_usesBaseline": true,
   "maxHealth": 150,
-  "walkSpeed": 1.5,
+  "walkSpeed": 0.5,
   "sprintSpeed": 1.5,
   "jumpVelocity": 0,
+  "sprintStamina": 50,
+  "staminaDrain": 0,
+  "staminaRegen": 10,
+  "staminaRegenDelay": -0.5,
   "hitbox": [
     {
       "name": "head_hitbox",
@@ -39,7 +43,6 @@
     "spreadRad": 0,
     "sprintSpreadRad": 0.012,
     "maxRange": 200,
-    "pellets": 1,
     "projectileSpeed": 120,
     "projectileGravity": 0,
     "splashRadius": 0,
@@ -70,10 +73,14 @@
     }
   },
   "weaponModifiers": [
-    { "id": "meleeOnly" }
+    {
+      "id": "meleeOnly"
+    }
   ],
   "passives": [
-    { "id": "doubleJump" }
+    {
+      "id": "doubleJump"
+    }
   ],
   "abilities": [
     {
@@ -83,7 +90,7 @@
       "cooldownMs": 4000,
       "duration": 200,
       "params": {
-        "speed": 30
+        "speed": 50
       }
     }
   ],
