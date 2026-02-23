@@ -32,7 +32,9 @@
   // Stash weapon modifiers (dynamic card-based, like passives)
   var _stashedWeaponModifiers = [];
   var _weaponModifierMeta = {
-    meleeOnly:       { name: 'Melee Only',        params: [] },
+    meleeOnly:       { name: 'Melee Only (Legacy)', params: [] },
+    meleeWeapon:     { name: 'Melee Weapon',        params: [] },
+    ignoreHeadshots: { name: 'Ignore Headshots',    params: [] },
     lockOnTracking:  { name: 'Lock-On Tracking',  params: ['coneAngle', 'maxRange', 'turnRate'] },
     burstFire:       { name: 'Burst Fire',         params: ['count', 'delayMs'] },
     manaCostPerShot: { name: 'Mana Cost/Shot',     params: ['cost'] },
@@ -52,9 +54,9 @@
   var _currentSubview = null;       // null | 'weapon' | 'ability' | 'model'
   var _currentAbilityIndex = -1;
 
-  // Check if meleeOnly modifier is present in stashed modifiers
+  // Check if meleeOnly or meleeWeapon modifier is present in stashed modifiers
   function _hasMeleeOnlyModifier() {
-    return _stashedWeaponModifiers.some(function(m) { return m.id === 'meleeOnly'; });
+    return _stashedWeaponModifiers.some(function(m) { return m.id === 'meleeOnly' || m.id === 'meleeWeapon'; });
   }
 
   // Toggle gun/scope/tracer fields based on meleeOnly modifier
@@ -4781,7 +4783,7 @@
       if (hero.weapon) {
         var wepBadge = document.createElement('span');
         wepBadge.className = 'gallery-badge';
-        var _isMelee = hero.weapon.meleeOnly || (hero.weaponModifiers && hero.weaponModifiers.some(function(m) { return m.id === 'meleeOnly'; }));
+        var _isMelee = hero.weapon.meleeOnly || hero.weapon.isMelee || (hero.weaponModifiers && hero.weaponModifiers.some(function(m) { return m.id === 'meleeOnly' || m.id === 'meleeWeapon'; }));
         wepBadge.textContent = _isMelee ? 'Melee' : 'Ranged';
         meta.appendChild(wepBadge);
       }

@@ -669,7 +669,7 @@
       if (localEntry) {
         applyHeroWeapon(localEntry.entity, heroId);
         localEntry.heroId = heroId;
-        sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+        sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
         updateHUDForLocalPlayer();
       }
       if (socket) socket.emit('heroSelect', { heroId: heroId, clientId: state.localId });
@@ -888,7 +888,7 @@
               if (localEntry) {
                 applyHeroWeapon(localEntry.entity, heroId);
                 localEntry.heroId = heroId;
-                sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+                sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
               }
               if (socket) socket.emit('heroSelect', { heroId: heroId, clientId: state.localId });
               _brHeroConfirmed[state.localId] = true;
@@ -902,7 +902,7 @@
               if (localEntry) {
                 applyHeroWeapon(localEntry.entity, heroId);
                 localEntry.heroId = heroId;
-                sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+                sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
               }
               if (typeof window.closePreRoundHeroSelect === 'function') window.closePreRoundHeroSelect();
               resetAllPlayersForRound();
@@ -1120,8 +1120,9 @@
         if (!victimEntry || !victimEntry.entity.alive) return;
         if (window.devGodMode && victimId === state.localId) return;
 
-        victimEntry.entity.takeDamage(w.damage * (damageMultiplier || 1.0));
-        if (id === state.localId && typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: (damageMultiplier || 1) > 1 });
+        var mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
+        victimEntry.entity.takeDamage(w.damage * mult);
+        if (id === state.localId && typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: mult > 1 });
         if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('damage_taken');
         if (victimId === state.localId) updateHUDForLocalPlayer();
 
@@ -1188,6 +1189,22 @@
       var origin = getPlayerOrigin(id);
       origin.add(dir.clone().multiplyScalar(0.2)).add(new THREE.Vector3(0, -0.05, 0));
       result = sharedFireWeapon(w, origin, dir, fireOpts);
+    }
+
+    // isMelee weapons: trigger swing animation after fire
+    if (w.isMelee) {
+      var ms = state._meleeSwingState[id];
+      if (!ms) { ms = { swinging: false, swingEnd: 0 }; state._meleeSwingState[id] = ms; }
+      ms.swinging = true;
+      ms.swingEnd = now + (w.meleeSwingMs || 350);
+      if (id === state.localId) {
+        if (typeof playGameSound === 'function') playGameSound('melee_swing', { heroId: entry.heroId || undefined });
+        if (typeof window.triggerFPMeleeSwing === 'function') window.triggerFPMeleeSwing(w.meleeSwingMs || 350);
+      } else {
+        if (typeof playGameSound === 'function') playGameSound('melee_swing', { heroId: entry.heroId || undefined, _worldPos: entry.entity.position });
+      }
+      if (entry.entity.triggerMeleeSwing) entry.entity.triggerMeleeSwing(w.meleeSwingMs || 350);
+      if (socket && state.isHost) socket.emit('melee', { playerId: id, swingMs: w.meleeSwingMs || 350 });
     }
 
     // Consume mana per shot if applicable
@@ -1487,10 +1504,10 @@
       var id = ids[i];
       var entry = state.players[id];
       if (!entry || !entry.entity || !entry.alive || entry.isAI) continue;
-      // Melee-only weapons: left-click triggers melee swing, not fire
-      if (entry.entity.weapon && entry.entity.weapon.meleeOnly && entry.entity.input.fireDown) {
-        entry.entity.input.meleeDown = true;
-        entry.entity.input.fireDown = false;
+      // isMelee weapons: V-key triggers weapon fire (same as left-click)
+      if (entry.entity.weapon && entry.entity.weapon.isMelee && entry.entity.input.meleeDown) {
+        entry.entity.input.fireDown = true;
+        entry.entity.input.meleeDown = false;
       }
       // Sprint lockout: heroes with sprintLockout passive can't fire while sprinting
       if (entry.entity.input.sprint && entry.entity.abilityManager && entry.entity.abilityManager.hasPassive('sprintLockout')) {
@@ -1513,7 +1530,10 @@
       }
       var ms = state._meleeSwingState[id];
       var canShoot = handleMelee(id, now);
-      if (canShoot && (!ms || !ms.swinging)) handleShooting(id, now);
+      // isMelee weapons: always try handleShooting (cooldown guard is sufficient)
+      // non-isMelee: only when not in V-key melee swing
+      var isMeleeWeapon = entry.entity.weapon && entry.entity.weapon.isMelee;
+      if (isMeleeWeapon || (canShoot && (!ms || !ms.swinging))) handleShooting(id, now);
       handleReload(id, now);
     }
 
@@ -1635,10 +1655,10 @@
     p.input.ability1 = enabled && !!rawInput.ability1;
     p.input.ability2 = enabled && !!rawInput.ability2;
     if (enabled && rawInput.reloadPressed) p.input.reloadPressed = true;
-    // Melee-only weapons: left-click triggers melee swing, not fire
-    if (p.weapon && p.weapon.meleeOnly && p.input.fireDown) {
-      p.input.meleeDown = true;
-      p.input.fireDown = false;
+    // isMelee weapons: V-key triggers weapon fire (same as left-click)
+    if (p.weapon && p.weapon.isMelee && p.input.meleeDown) {
+      p.input.fireDown = true;
+      p.input.meleeDown = false;
     }
 
     // Meditate freeze: block movement + combat BEFORE physics (client-side prediction)
@@ -1733,6 +1753,19 @@
     var clientMs = state._meleeSwingState[state.localId];
     if (!clientMs) { clientMs = { swinging: false, swingEnd: 0 }; state._meleeSwingState[state.localId] = clientMs; }
     if (clientMs.swinging && now >= clientMs.swingEnd) clientMs.swinging = false;
+    // isMelee weapon fire prediction (swing animation on left-click, before host confirms)
+    if (entry.alive && p.weapon && p.weapon.isMelee && p.input.fireDown && !clientMs.swinging) {
+      var w = p.weapon;
+      if (!w.reloading && (now - w.lastShotTime) >= w.cooldownMs) {
+        clientMs.swinging = true;
+        clientMs.swingEnd = now + (w.meleeSwingMs || 350);
+        w.lastShotTime = now;
+        if (typeof playGameSound === 'function') playGameSound('melee_swing', { heroId: entry.heroId || undefined });
+        if (typeof window.triggerFPMeleeSwing === 'function') window.triggerFPMeleeSwing(w.meleeSwingMs || 350);
+        if (p.triggerMeleeSwing) p.triggerMeleeSwing(w.meleeSwingMs || 350);
+      }
+    }
+    // Standard V-key melee prediction (non-isMelee heroes)
     if (entry.alive && p.input.meleeDown && !clientMs.swinging) {
       var w = p.weapon;
       if (!w.reloading && (now - w.lastMeleeTime) >= w.meleeCooldownMs) {
@@ -2230,7 +2263,7 @@
           if (localEntry) {
             applyHeroWeapon(localEntry.entity, heroId);
             localEntry.heroId = heroId;
-            sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+            sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
           }
           if (socket) socket.emit('heroSelect', { heroId: heroId, clientId: state.localId });
         },
@@ -2239,7 +2272,7 @@
           if (localEntry) {
             applyHeroWeapon(localEntry.entity, heroId);
             localEntry.heroId = heroId;
-            sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+            sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
           }
           if (socket) socket.emit('heroSelect', { heroId: heroId, clientId: state.localId });
           // Don't close or start countdown — wait for host's startRound
@@ -2257,7 +2290,7 @@
         if (localEntry) {
           applyHeroWeapon(localEntry.entity, curHero);
           localEntry.heroId = curHero;
-          sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+          sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
         }
         if (socket) socket.emit('heroSelect', { heroId: curHero, clientId: state.localId });
         window.closePreRoundHeroSelect();
@@ -2533,7 +2566,7 @@
           if (localEntry) {
             applyHeroWeapon(localEntry.entity, heroId);
             localEntry.heroId = heroId;
-            sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+            sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
           }
           if (socket) socket.emit('heroSelect', { heroId: heroId, clientId: state.localId });
           _heroConfirmed[state.localId] = true;
@@ -2546,7 +2579,7 @@
           if (localEntry) {
             applyHeroWeapon(localEntry.entity, heroId);
             localEntry.heroId = heroId;
-            sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+            sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
           }
           if (typeof window.closePreRoundHeroSelect === 'function') window.closePreRoundHeroSelect();
           startRoundCountdown(COUNTDOWN_SECONDS);
@@ -2678,7 +2711,7 @@
             if (localEntry) {
               applyHeroWeapon(localEntry.entity, heroId);
               localEntry.heroId = heroId;
-              sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+              sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
             }
             if (socket) socket.emit('heroSelect', { heroId: heroId, clientId: state.localId });
           },
@@ -2687,7 +2720,7 @@
             if (localEntry) {
               applyHeroWeapon(localEntry.entity, heroId);
               localEntry.heroId = heroId;
-              sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+              sharedSetMeleeOnlyHUD(!!localEntry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
             }
             if (socket) socket.emit('heroSelect', { heroId: heroId, clientId: state.localId });
             // Don't start countdown — wait for host's startRound event

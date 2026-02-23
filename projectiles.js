@@ -574,8 +574,10 @@
         if (weapon.ammo <= 0) projMagEmpty = true;
       }
 
-      // Fire sound
-      if (typeof playGameSound === 'function') playGameSound('weapon_fire', { heroId: opts.heroId || undefined, weaponModelType: weapon.modelType, _worldPos: opts.worldPos || null });
+      // Fire sound (skip for melee weapons — mode code plays melee_swing instead)
+      if (!weapon.isMelee) {
+        if (typeof playGameSound === 'function') playGameSound('weapon_fire', { heroId: opts.heroId || undefined, weaponModelType: weapon.modelType, _worldPos: opts.worldPos || null });
+      }
 
       return { pelletsFired: pelletCount, hits: 0, results: projResults, magazineEmpty: projMagEmpty };
     }
@@ -637,8 +639,10 @@
         }
       }
 
-      // Tracer
-      spawnTracer(origin.clone(), closestPoint.clone(), tracerColor, 70, weapon.projectileSpeed || 0);
+      // Tracer (skip for melee weapons — no visible bullet trail)
+      if (!weapon.isMelee) {
+        spawnTracer(origin.clone(), closestPoint.clone(), tracerColor, 70, weapon.projectileSpeed || 0);
+      }
 
       var result = {
         hit: !!closestTarget,
@@ -673,8 +677,10 @@
       if (weapon.ammo <= 0) magazineEmpty = true;
     }
 
-    // Fire sound
-    if (typeof playGameSound === 'function') playGameSound('weapon_fire', { heroId: opts.heroId || undefined, weaponModelType: weapon.modelType, _worldPos: opts.worldPos || null });
+    // Fire sound (skip for melee weapons — mode code plays melee_swing instead)
+    if (!weapon.isMelee) {
+      if (typeof playGameSound === 'function') playGameSound('weapon_fire', { heroId: opts.heroId || undefined, weaponModelType: weapon.modelType, _worldPos: opts.worldPos || null });
+    }
 
     return { pelletsFired: stopped ? results.length : pelletCount, hits: hits, results: results, magazineEmpty: magazineEmpty };
   }

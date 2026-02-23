@@ -287,7 +287,8 @@
 
     // Backward compat: migrate old weapon-level modifier properties (pre-weaponModifiers JSON)
     var w = hero.weapon;
-    if (w.meleeOnly) player.weapon.meleeOnly = true;
+    if (w.meleeOnly) { player.weapon.meleeOnly = true; player.weapon.isMelee = true; }
+    if (w.isMelee) player.weapon.isMelee = true;
     if (w.lockOn) player.weapon.lockOn = w.lockOn;
     if (w.burst) player.weapon.burst = w.burst;
     if (w.manaCostPerShot) player.weapon.manaCostPerShot = w.manaCostPerShot;

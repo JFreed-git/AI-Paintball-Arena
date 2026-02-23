@@ -146,8 +146,8 @@
   };
 
   /**
-   * Toggle HUD elements for meleeOnly weapons vs gun weapons.
-   * meleeOnly: hide ammo + reload, keep melee cooldown visible.
+   * Toggle HUD elements for melee weapons (isMelee) vs gun weapons.
+   * isMelee: hide ammo + reload, keep melee cooldown visible.
    * gun: show ammo + reload as normal, melee cooldown managed elsewhere.
    */
   window.sharedSetMeleeOnlyHUD = function (isMeleeOnly, ammoEl, reloadEl, meleeCdEl) {

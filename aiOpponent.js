@@ -248,7 +248,7 @@ class AIOpponent {
   }
 
   applyHeroPlaystyle() {
-    if (this.weapon && this.weapon.meleeOnly) {
+    if (this.weapon && this.weapon.isMelee) {
       this._currentStyleName = 'melee';
       this._style = this._playstyles.melee;
     }
@@ -528,6 +528,43 @@ class AIOpponent {
     if (!ctx.playerPos) return false;
     var now = performance.now();
     var w = this.weapon;
+
+    // isMelee weapons: fire through weapon pipeline (sharedFireWeapon)
+    if (w.isMelee) {
+      if ((now - w.lastShotTime) < w.cooldownMs) return false;
+      if (w.reloading) return false;
+      if (this.position.distanceTo(ctx.playerPos) > w.maxRange) return false;
+
+      var origin = this.eyePos;
+      var dir = ctx.playerPos.clone().sub(origin).normalize();
+      var aimDir = this._applyAimError(dir, this._aimErrorRad);
+      var aiTargets = [];
+      var aiEntities = [];
+      if (ctx.playerSegments && ctx.playerSegments.length > 0) {
+        aiTargets.push({ segments: ctx.playerSegments });
+        if (ctx.playerEntity) aiEntities.push(ctx.playerEntity);
+      } else {
+        aiTargets.push({ position: ctx.playerPos, radius: ctx.playerRadius || 0.35 });
+      }
+
+      var self = this;
+      sharedFireWeapon(w, origin, aimDir, {
+        solids: this.arena.solids,
+        targets: aiTargets,
+        projectileTargetEntities: aiEntities,
+        worldPos: this.position,
+        onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
+          var mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
+          if (ctx.onPlayerHit) ctx.onPlayerHit(w.damage * mult, ctx.playerEntity);
+        }
+      });
+
+      if (this.player.triggerMeleeSwing) this.player.triggerMeleeSwing(w.meleeSwingMs || 350);
+      if (typeof playGameSound === 'function') playGameSound('melee_swing', { heroId: this.player._heroId || undefined, _worldPos: this.player.position });
+      return true;
+    }
+
+    // Non-isMelee: original sharedMeleeAttack path (V-key melee for gun heroes)
     if ((now - w.lastMeleeTime) < w.meleeCooldownMs) return false;
     if (w.reloading) return false;
 
@@ -561,8 +598,8 @@ class AIOpponent {
 
   _tryShoot(ctx, hasLOS, sprinting) {
     if (!hasLOS || this.weapon.reloading) return;
-    // Melee-only weapons (e.g. Slicer) should never fire projectiles
-    if (this.weapon.meleeOnly) {
+    // isMelee weapons: use _tryMelee which routes through sharedFireWeapon
+    if (this.weapon.isMelee) {
       this._tryMelee(ctx);
       return;
     }
@@ -907,8 +944,8 @@ class AIOpponent {
           this._computePathToPosition(playerPos);
         }
         moveDir = this._followPath(dt);
-        // Sprint when far from player (melee-only always sprints to close distance)
-        wantSprint = this.weapon.meleeOnly || (dist > 15 && Math.random() < this._style.sprintChance);
+        // Sprint when far from player (isMelee always sprints to close distance)
+        wantSprint = this.weapon.isMelee || (dist > 15 && Math.random() < this._style.sprintChance);
 
         // Transition: gained LOS → engage
         if (hasLOS) {
@@ -924,9 +961,9 @@ class AIOpponent {
           // Approach
           moveDir.add(dir.clone().multiplyScalar(this._style.approachWeight));
           this._lastBehavior = 'APPROACHING';
-          wantSprint = this.weapon.meleeOnly ? (dist > this.weapon.meleeRange) : (dist > idealDist + 5);
-        } else if (dist < idealDist - 1.5 && !this.weapon.meleeOnly) {
-          // Retreat (melee-only AI never retreats — it needs to stay close)
+          wantSprint = this.weapon.isMelee ? (dist > this.weapon.maxRange) : (dist > idealDist + 5);
+        } else if (dist < idealDist - 1.5 && !this.weapon.isMelee) {
+          // Retreat (isMelee AI never retreats — it needs to stay close)
           moveDir.add(dir.clone().multiplyScalar(-0.85));
           this._lastBehavior = 'RETREATING';
         } else {
@@ -951,8 +988,8 @@ class AIOpponent {
         if (!hasLOS) {
           this._enterState('PATROL');
         }
-        // Low health or reloading → seek cover (if cover spots exist; melee-only never seeks cover)
-        else if (!this.weapon.meleeOnly && (this.health < coverThreshold || (this.weapon.reloading && this.health < 70)) && this._coverSpots.length > 0) {
+        // Low health or reloading → seek cover (if cover spots exist; isMelee never seeks cover)
+        else if (!this.weapon.isMelee && (this.health < coverThreshold || (this.weapon.reloading && this.health < 70)) && this._coverSpots.length > 0) {
           this._enterState('SEEK_COVER');
         }
         // Stalemate → flank (if balanced or aggressive and engaged too long)

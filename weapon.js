@@ -70,6 +70,10 @@
     this.meleeUseHitMultiplier = (opts.meleeUseHitMultiplier !== undefined)   ? !!opts.meleeUseHitMultiplier : true;
     // If true, left-click triggers melee swing instead of firing (for melee-only weapons like swords)
     this.meleeOnly           = !!opts.meleeOnly;
+    // If true, weapon fires through the standard weapon pipeline as short-range hitscan (melee weapons like swords)
+    this.isMelee             = !!opts.isMelee;
+    // If true, headshot damage multipliers are ignored (all hits deal base damage)
+    this.ignoreHeadshots     = !!opts.ignoreHeadshots;
 
     // --- Scope / ADS (Aim Down Sights) ---
     // null = no ADS, or { type: 'scope'|'ironsights', zoomFOV: 30, overlay: null, spreadMultiplier: 0.2 }

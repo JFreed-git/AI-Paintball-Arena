@@ -156,7 +156,7 @@
     if (!state) return;
     var p = state.player;
     sharedUpdateHealthBar(state.hud.healthFill, p.health, PLAYER_HEALTH);
-    if (!p.weapon.meleeOnly) {
+    if (!p.weapon.isMelee) {
       sharedUpdateAmmoDisplay(state.hud.ammoDisplay, p.weapon.ammo, p.weapon.magSize);
     }
     sharedUpdateMeleeCooldown(state.hud.meleeCooldown, p.weapon, performance.now());
@@ -179,7 +179,7 @@
     if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
     if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
     updateWeaponNameDisplay();
-    sharedSetMeleeOnlyHUD(!!state.player.weapon.meleeOnly, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+    sharedSetMeleeOnlyHUD(!!state.player.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
     updateHUD();
   };
 
@@ -255,7 +255,12 @@
 
   function handlePlayerShooting(input, now) {
     var w = state.player.weapon;
-    if (w.meleeOnly) return; // No gun shooting for melee-only weapons
+
+    // isMelee weapons: block during swing animation
+    if (w.isMelee && _meleeSwinging) {
+      if (now >= _meleeSwingEnd) _meleeSwinging = false;
+      else return;
+    }
 
     if (input.reloadPressed) {
       if (sharedStartReload(w, now, state.currentHeroId)) {
@@ -311,14 +316,15 @@
         projectileTargetEntities: allEntities,
         tracerColor: state.tracerColor,
         onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
+          var mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
           if (target.type === 'target') {
             target.entity.onHit();
           } else if (target.type === 'bot') {
-            target.entity.takeDamage(w.damage * (damageMultiplier || 1.0));
+            target.entity.takeDamage(w.damage * mult);
           } else if (typeof target.takeDamage === 'function') {
-            target.takeDamage(w.damage * (damageMultiplier || 1.0));
+            target.takeDamage(w.damage * mult);
           }
-          if (typeof playGameSound === 'function') playGameSound('hit_marker', { heroId: state.currentHeroId || undefined, headshot: (damageMultiplier || 1) > 1 });
+          if (typeof playGameSound === 'function') playGameSound('hit_marker', { heroId: state.currentHeroId || undefined, headshot: mult > 1 });
           state.stats.hits++;
         }
       };
@@ -332,6 +338,15 @@
         var dir = new THREE.Vector3();
         camera.getWorldDirection(dir);
         result = sharedFireWeapon(w, camera.position.clone(), dir, fireOpts);
+      }
+
+      // isMelee weapons: trigger swing animation after fire
+      if (w.isMelee) {
+        _meleeSwinging = true;
+        _meleeSwingEnd = now + (w.meleeSwingMs || 350);
+        if (typeof playGameSound === 'function') playGameSound('melee_swing', { heroId: state.currentHeroId || undefined });
+        if (typeof window.triggerFPMeleeSwing === 'function') window.triggerFPMeleeSwing(w.meleeSwingMs || 350);
+        if (state.player.triggerMeleeSwing) state.player.triggerMeleeSwing(w.meleeSwingMs || 350);
       }
 
       // Consume mana per shot if applicable
@@ -358,7 +373,7 @@
   }
 
   function updateReload(now) {
-    if (state.player.weapon.meleeOnly) return;
+    if (state.player.weapon.isMelee) return;
     if (sharedHandleReload(state.player.weapon, now, state.currentHeroId)) {
       sharedSetReloadingUI(false, state.hud.reloadIndicator);
       updateHUD();
@@ -482,8 +497,13 @@
 
     // Melee + Shooting
     var now = performance.now();
-    // Melee-only weapons: left-click triggers melee swing, not fire
-    if (state.player.weapon.meleeOnly && input.fireDown) {
+    // isMelee weapons: V-key triggers weapon fire (same as left-click)
+    if (state.player.weapon.isMelee && input.meleePressed) {
+      input.fireDown = true;
+      input.meleePressed = false;
+    }
+    // Legacy meleeOnly weapons: left-click triggers melee swing, not fire
+    if (state.player.weapon.meleeOnly && !state.player.weapon.isMelee && input.fireDown) {
       input.meleePressed = true;
       input.fireDown = false;
     }
@@ -508,7 +528,9 @@
       input.ability2 = false;
     }
     handleMelee(input, now);
-    if (!_meleeSwinging) handlePlayerShooting(input, now);
+    // isMelee weapons: always call handlePlayerShooting (it has its own swing guard)
+    // non-isMelee: only call when not in V-key melee swing
+    if (state.player.weapon.isMelee || !_meleeSwinging) handlePlayerShooting(input, now);
     updateReload(now);
 
     // Update live projectiles (all entity hitboxes are now fresh)

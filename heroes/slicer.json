@@ -36,14 +36,14 @@
   ],
   "modelType": "standard",
   "weapon": {
-    "cooldownMs": 9999,
-    "magSize": 6,
+    "cooldownMs": 600,
+    "magSize": 0,
     "reloadTimeSec": 2.5,
-    "damage": 20,
+    "damage": 75,
     "spreadRad": 0,
     "sprintSpreadRad": 0.012,
-    "maxRange": 200,
-    "projectileSpeed": 120,
+    "maxRange": 7,
+    "projectileSpeed": 0,
     "projectileGravity": 0,
     "splashRadius": 0,
     "meleeDamage": 75,
@@ -73,9 +73,8 @@
     }
   },
   "weaponModifiers": [
-    {
-      "id": "meleeOnly"
-    }
+    { "id": "meleeWeapon" },
+    { "id": "ignoreHeadshots" }
   ],
   "passives": [
     {

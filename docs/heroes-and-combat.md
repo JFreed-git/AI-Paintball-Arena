@@ -13,7 +13,7 @@ Heroes define a character's complete profile: health, movement speeds, jump velo
 | **Marksman** | `marksman` | Mid-range burst rifle | Scope, burst-fire modifier, Overdrive ability (unlimited ammo) |
 | **Brawler** | `brawler` | Close-range shotgun | Iron sights, multi-pellet modifier, Grapple Hook ability |
 | **Mage** | `mage` | Ability-focused caster | Mana system, lock-on tracking projectiles, Teleport, Piercing Blast, Meditate |
-| **Slicer** | `slicer` | Melee-only assassin | Double jump passive, melee-only modifier, Dash ability |
+| **Slicer** | `slicer` | Melee assassin | Double jump passive, meleeWeapon + ignoreHeadshots modifiers, Dash ability |
 | **Sniper** | `sniper` | Long-range hitscan | High-zoom scope, high single-shot damage, small magazine |
 | **Gunner** | `gunner` | Heavy suppression tank | Highest HP, massive magazine, rapid fire, sprint lockout passive |
 
@@ -77,9 +77,11 @@ Weapons can fire either visible traveling projectiles or instant hitscan, contro
 
 Every weapon has melee stats (damage, range, cooldown, swing duration, whether hit multipliers apply). Press `V` to melee attack. Melee performs an instant forward raycast from eye position, tested against target hit segments using the same `testHitSegments()` as projectile/hitscan. The weapon swings forward visually (both first-person and third-person), and the player cannot fire during the swing animation. See `weapon.js` for the melee field defaults.
 
+**Melee weapons (`isMelee`):** Heroes with the `meleeWeapon` modifier (e.g. Slicer) route all attacks through the standard weapon pipeline (`sharedFireWeapon`) as short-range hitscan. Left-click fires the weapon normally (dealing `weapon.damage` at `weapon.maxRange`), and `V`-key also triggers weapon fire. This means weapon modifiers (burstFire, multiPellet, etc.) apply naturally. Tracers and weapon_fire sounds are suppressed for isMelee weapons; the mode code plays `melee_swing` and triggers the swing animation instead. The `ignoreHeadshots` modifier forces all hits to deal base damage (no headshot multiplier).
+
 **First-person melee animation** (`triggerFPMeleeSwing` in `game.js`): 8-keyframe hermite-interpolated animation with distinct wind-up, strike, and recovery phases.
 
-**AI melee:** The AI opponent checks melee range in `_tryShoot()` and melees instead of shooting when within range.
+**AI melee:** The AI opponent checks melee range in `_tryShoot()` and routes through `_tryMelee()`. For `isMelee` weapons, `_tryMelee` uses `sharedFireWeapon` (weapon pipeline); for regular weapons, it uses `sharedMeleeAttack` (V-key melee).
 
 **LAN networking:** Host performs hit detection, applies damage, emits `'melee'` event `{playerId, swingMs}` so the client plays the third-person swing animation.
 
@@ -180,7 +182,9 @@ Each modifier has an `id` and optional `params`. Handlers are registered statica
 
 | Modifier ID | Used By | Description |
 |-------------|---------|-------------|
-| `meleeOnly` | Slicer | Left-click triggers melee swing instead of firing. Sets `weapon.meleeOnly`. |
+| `meleeOnly` | (Legacy) | Left-click triggers melee swing instead of firing. Sets `weapon.meleeOnly` and `weapon.isMelee`. |
+| `meleeWeapon` | Slicer | Weapon fires through the standard weapon pipeline as short-range hitscan. Sets `weapon.isMelee`. |
+| `ignoreHeadshots` | Slicer | All hits deal base damage — headshot multipliers are ignored. Sets `weapon.ignoreHeadshots`. |
 | `lockOnTracking` | Mage | Projectiles track nearest enemy in aim cone. Sets `weapon.lockOn`. |
 | `burstFire` | Marksman | Multiple shots per trigger pull. Sets `weapon.burst`. |
 | `manaCostPerShot` | Mage | Gates firing on mana instead of ammo. Sets `weapon.manaCostPerShot`. |
@@ -192,7 +196,7 @@ Each modifier has an `id` and optional `params`. Handlers are registered statica
 
 `weapon.js` defines the `Weapon` class. Read that file for field defaults. Key categories:
 
-**Static stats (set at construction from hero JSON):** cooldownMs, magSize, reloadTimeSec, damage, spreadRad, sprintSpreadRad, maxRange, pellets, projectileSpeed, projectileGravity, splashRadius, manaCostPerShot, lockOn, burst, meleeOnly, scope, modelType, crosshair, tracerColor, fpOffset, fpRotation, and melee stats (meleeDamage, meleeRange, meleeCooldownMs, meleeSwingMs, meleeUseHitMultiplier).
+**Static stats (set at construction from hero JSON):** cooldownMs, magSize, reloadTimeSec, damage, spreadRad, sprintSpreadRad, maxRange, pellets, projectileSpeed, projectileGravity, splashRadius, manaCostPerShot, lockOn, burst, meleeOnly, isMelee, ignoreHeadshots, scope, modelType, crosshair, tracerColor, fpOffset, fpRotation, and melee stats (meleeDamage, meleeRange, meleeCooldownMs, meleeSwingMs, meleeUseHitMultiplier).
 
 **Mutable state (reset each round):** ammo, reloading, reloadEnd, lastShotTime, lastMeleeTime.
 

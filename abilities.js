@@ -356,6 +356,15 @@
 
   AbilityManager.registerWeaponModifier('meleeOnly', function (weapon) {
     weapon.meleeOnly = true;
+    weapon.isMelee = true;  // forward-compat
+  });
+
+  AbilityManager.registerWeaponModifier('meleeWeapon', function (weapon) {
+    weapon.isMelee = true;
+  });
+
+  AbilityManager.registerWeaponModifier('ignoreHeadshots', function (weapon) {
+    weapon.ignoreHeadshots = true;
   });
 
   AbilityManager.registerWeaponModifier('lockOnTracking', function (weapon, params) {
