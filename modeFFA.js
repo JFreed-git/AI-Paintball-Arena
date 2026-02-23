@@ -1249,6 +1249,13 @@
           entry.entity.input.sprint = false;
           entry.entity.input.jump = false;
         }
+        // Grapple stun: block all movement while being pulled
+        if (entry.entity._grappleStunned) {
+          entry.entity.input.moveX = 0;
+          entry.entity.input.moveZ = 0;
+          entry.entity.input.sprint = false;
+          entry.entity.input.jump = false;
+        }
 
         // Hide respawn hero prompt on first movement (500ms grace period for stale input)
         if (state._respawnHeroPromptActive
@@ -1303,6 +1310,13 @@
 
         // Meditate freeze: block movement for remote players too
         if (entry.entity._meditating) {
+          entry.entity.input.moveX = 0;
+          entry.entity.input.moveZ = 0;
+          entry.entity.input.sprint = false;
+          entry.entity.input.jump = false;
+        }
+        // Grapple stun: block all movement for remote players while being pulled
+        if (entry.entity._grappleStunned) {
           entry.entity.input.moveX = 0;
           entry.entity.input.moveZ = 0;
           entry.entity.input.sprint = false;
@@ -1489,6 +1503,14 @@
         entry.entity.input.secondaryDown = false;
         entry.entity.input.meleeDown = false;
       }
+      // Grapple stun: block all combat + ability input while being pulled
+      if (entry.entity._grappleStunned) {
+        entry.entity.input.fireDown = false;
+        entry.entity.input.secondaryDown = false;
+        entry.entity.input.meleeDown = false;
+        entry.entity.input.ability1 = false;
+        entry.entity.input.ability2 = false;
+      }
       var ms = state._meleeSwingState[id];
       var canShoot = handleMelee(id, now);
       if (canShoot && (!ms || !ms.swinging)) handleShooting(id, now);
@@ -1628,6 +1650,18 @@
       p.input.fireDown = false;
       p.input.secondaryDown = false;
       p.input.meleeDown = false;
+    }
+    // Grapple stun: block everything while being pulled (client-side prediction)
+    if (p._grappleStunned) {
+      p.input.moveX = 0;
+      p.input.moveZ = 0;
+      p.input.sprint = false;
+      p.input.jump = false;
+      p.input.fireDown = false;
+      p.input.secondaryDown = false;
+      p.input.meleeDown = false;
+      p.input.ability1 = false;
+      p.input.ability2 = false;
     }
 
     // Hide respawn hero prompt on first movement (500ms grace period for stale input)

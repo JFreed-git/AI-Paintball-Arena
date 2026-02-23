@@ -8,9 +8,10 @@ The primary competitive mode. Host-authoritative architecture supporting 2-8 pla
 
 ### Architecture
 
-- **Host** runs all game logic: physics, hit detection, damage, scoring, round flow. Broadcasts `snapshot` events at ~30Hz.
-- **Client** sends `input` events each frame. Receives snapshots and applies them with client-side prediction (lerp reconciliation: `LERP_RATE: 0.15`, `SNAP_THRESHOLD_SQ: 25`).
+- **Host** runs all game logic: physics, hit detection, damage, scoring, round flow. Broadcasts `snapshot` events at a fixed rate.
+- **Client** sends `input` events each frame. Receives snapshots and applies them with client-side prediction (lerp reconciliation with a snap threshold for large teleports).
 - Game mode logic runs in its own `requestAnimationFrame` loop, separate from the main `animate()` loop in `game.js`.
+- See `modeFFA.js` for lerp/snap constants and snapshot rate.
 
 ### Game Modes
 
@@ -61,7 +62,7 @@ window.isSettingsOpen()                — check if settings overlay is open
 
 Free practice mode with no rounds, scoring, or networking. Runs entirely client-side.
 
-- 80x100m arena with 3 shooting lanes (targets at 15/25/35m), open field with cover, and patrol bot routes
+- Arena built by `arenaTraining.js` with shooting lanes at varying distances, open field with cover, and patrol bot routes (see that file for dimensions)
 - Simple patrol bots (`trainingBot.js`) walk predetermined paths; respawn after being killed
 - Stats display: shots fired, hits, kills, accuracy
 - Hero selection available (untimed) at start and via H key during play
@@ -83,7 +84,7 @@ Handles the visual round flow: "Round X" banner → 3-2-1-GO countdown → gamep
 
 - **Tab-held scoreboard** (`scoreboardOverlay`): Shows during FFA gameplay while Tab is held. Columns: rank, player name, hero, kills, deaths, score. Local player row highlighted. Team dividers in TDM mode.
 - **Post-match results** (`postMatchResults`): Full-screen results after match ends with final scoreboard and navigation buttons.
-- Updates at 1Hz while FFA is active via `startFFAScoreboardPolling()`.
+- Polls periodically while FFA is active via `startFFAScoreboardPolling()`.
 
 ### Key Exports
 

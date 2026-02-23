@@ -30,7 +30,7 @@ All names use sanitization (`a-zA-Z0-9_-`, max 50 chars). Binary file uploads us
 |--------|----------|-------------|
 | GET | `/api/rooms` | List open lobbies (rooms where `gameInProgress === false`). Returns `[{ roomId, hostName, playerCount, maxPlayers, mapName, mode }]` |
 
-Used by the client-side lobby browser to auto-discover joinable games. Polled every 3 seconds while the Join Game panel is open.
+Used by the client-side lobby browser to auto-discover joinable games. Polled periodically while the Join Game panel is open.
 
 ### Maps
 
@@ -148,7 +148,7 @@ Storage: `weapon-models/files/`
 | Event | Direction | Description |
 |-------|-----------|-------------|
 | `input` | client → server → host | Client input forwarded to host each frame. `{ clientId, ...inputState }` |
-| `snapshot` | host → server → clients | Host broadcasts game state at ~30Hz |
+| `snapshot` | host → server → clients | Host broadcasts game state at a fixed rate |
 | `shot` | host → server → clients | Shot visual event. Projectile: `{o, d, c, s, g}` (origin, direction, color, speed, gravity). Legacy hitscan: `{o, e, c}` (origin, endpoint, color). |
 | `melee` | host → server → clients | Melee visual event `{playerId, swingMs}` |
 | `ffaKill` | host → server → clients | Kill event for kill feed |
@@ -167,11 +167,7 @@ Storage: `weapon-models/files/`
 
 ### Room Settings
 
-Settings are sanitized on the server:
-- `roundsToWin` — clamped 1-10 (default 2)
-- `maxPlayers` — clamped 2-8 (default 8)
-- `killLimit` — clamped 1-50 (default 10)
-- `mapName` — optional, max 100 chars
+Settings are sanitized and clamped on the server. Fields: `roundsToWin`, `maxPlayers`, `killLimit`, `mapName`. See `server.js` for clamp ranges and defaults.
 
 Room state also tracks: `teamAssignments` (Map), `aiSlots` (array), `playerNames` (Map), `readyState` (Map).
 

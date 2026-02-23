@@ -8,6 +8,10 @@
   "walkSpeed": 0,
   "sprintSpeed": 0,
   "jumpVelocity": 0,
+  "sprintStamina": 0,
+  "staminaDrain": 0,
+  "staminaRegen": 0,
+  "staminaRegenDelay": 0,
   "hitbox": [
     {
       "name": "head",
@@ -129,7 +133,7 @@
   ],
   "mana": {
     "maxMana": 100,
-    "regenRate": 2,
+    "regenRate": 5,
     "regenDelay": 2000
   },
   "bodyParts": [

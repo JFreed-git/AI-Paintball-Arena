@@ -8,60 +8,62 @@ Consult this doc when working on: module dependencies, script load order, unders
 
 | File | Purpose |
 |------|---------|
-| `config.js` | Shared constants: `GAME_CONFIG` (round timing, hero select timer) |
-| `audio.js` | Web Audio sound engine: synthesis for kept events (ui_click, countdown, death, respawn), file-based playback for hero sounds via `hero_sounds.json`, spatial audio |
-| `weapon.js` | `Weapon` class — static stats + mutable state, `reset()` for rounds |
-| `weaponModels.js` | `WEAPON_MODEL_REGISTRY` — model type keys → `THREE.Group` builders; GLTF/GLB model loading via `loadCustomWeaponModelsFromServer()` |
-| `physics.js` | 3D movement engine: gravity, jumping, sprint stamina, ground detection, AABB + cylindrical collision |
-| `crosshair.js` | Crosshair rendering (cross/circle/dot styles), spread, sprint spread, scope/ADS system, crosshair customization (gap, outline, t-shape, dot shapes, outer lines, resolution scale), ADS-specific crosshair config, three-tier layered persistence |
-| `hud.js` | Shared HUD: reload state machine, health bar, ammo display, stamina bar (`sharedUpdateStaminaUI`), mana bar (`updateManaHUD`), ability cooldown HUD (`updateAbilityHUD`), `ABILITY_ICONS` SVG registry |
-| `roundFlow.js` | Round banners and 3-2-1-GO countdown sequence |
-| `heroes.js` | Hero registry, `applyHeroToPlayer()`, `loadHeroesFromServer()` |
-| `abilities.js` | `AbilityManager` — cooldown tracking, ability activation, effect registry with `onActivate`/`onTick`/`onEnd` lifecycle, mana system. 6 registered effects: dash, grappleHook, unlimitedAmmo, teleport, piercingBlast, meditate |
-| `heroSelectUI.js` | Card-based hero selection overlay (timed + untimed modes) |
-| `menuRenderer.js` | Menu config → DOM renderer, `loadCustomMenus()` from `/api/menus` |
-| `input.js` | Keyboard/mouse input, pointer lock, remappable keymap system. Exports `getInputState()`. Ability keys: Q/E/F/C |
+| `config.js` | Shared constants (`GAME_CONFIG`) |
+| `audio.js` | Web Audio sound engine: synthesis playback, file-based hero sounds via `hero_sounds.json`, spatial audio |
+| `weapon.js` | `Weapon` class — stats + state, `reset()` for rounds |
+| `weaponModels.js` | `WEAPON_MODEL_REGISTRY` — model type keys → `THREE.Group` builders; GLTF/GLB loading |
+| `physics.js` | 3D movement engine: gravity, jumping, sprint stamina, ground detection, collision |
+| `crosshair.js` | Crosshair rendering, spread, scope/ADS system, three-tier layered customization + persistence |
+| `hud.js` | Shared HUD: reload state machine, health/ammo/stamina/mana bars, ability cooldown icons, `ABILITY_ICONS` SVG registry |
+| `roundFlow.js` | Round banners and countdown sequence |
+| `heroes.js` | Hero registry, `applyHeroToPlayer()`, baseline system, `loadHeroesFromServer()` |
+| `abilities.js` | `AbilityManager` — effect registry, cooldowns, activation, mana system, weapon modifiers |
+| `heroSelectUI.js` | Card-based hero selection overlay |
+| `menuRenderer.js` | Menu config → DOM renderer, `loadCustomMenus()` |
+| `input.js` | Keyboard/mouse input, pointer lock, remappable keymap system (global + per-hero) |
 | `environment.js` | Scene setup — lights, sky, fog, ground plane |
-| `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon attachment, `AbilityManager` per player |
+| `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon, `AbilityManager` |
 | `arenaBuilder.js` | Shared arena construction helpers |
 | `arenaCompetitive.js` | Competitive arena with waypoints and symmetric spawns |
 | `arenaTraining.js` | Training range with shooting lanes and bot patrol routes |
-| `mapFormat.js` | Map JSON serialization, 7 shape types (box, cylinder, sphere, ramp, wedge, lshape, arch), shape-accurate colliders |
-| `mapThumbnail.js` | Overhead map thumbnail renderer using offscreen orthographic scene. Exports `generateMapThumbnail` |
+| `mapFormat.js` | Map JSON serialization, shape types, collider generation, `buildArenaFromMap()` |
+| `mapThumbnail.js` | Overhead map thumbnail renderer (offscreen orthographic scene) |
 | `menuNavigation.js` | Menu toggle via `showOnlyMenu(id)`, settings persistence, game setup UI, lobby UI |
-| `projectiles.js` | `sharedFireWeapon()`, `sharedMeleeAttack()`, projectile/hitscan, ray intersection per shape, lock-on projectile tracking |
-| `aiOpponent.js` | 7-state AI with A* pathfinding and 3 playstyles |
+| `projectiles.js` | `sharedFireWeapon()`, projectile/hitscan, ray intersection per shape, lock-on tracking |
+| `aiOpponent.js` | Multi-state AI with A* pathfinding and playstyles |
 | `trainingBot.js` | Simple patrol bots for training range |
-| `modeTraining.js` | Training range mode — free practice, no rounds |
-| `modeFFA.js` | FFA multiplayer mode — host-authoritative, client prediction, team/elimination modes, AI bots, lobby, round flow |
-| `ffaScoreboard.js` | Scoreboard overlay (Tab key) and post-match results screen |
-| `game.js` | Bootstrap: creates `scene`/`camera`/`renderer`, master render loop, first-person weapon viewmodel, melee swing animation |
+| `modeTraining.js` | Training range mode — free practice, no rounds/networking |
+| `modeFFA.js` | FFA multiplayer — host-authoritative, client prediction, team/elimination, AI bots, lobby, round flow |
+| `ffaScoreboard.js` | Scoreboard overlay (Tab key) and post-match results |
+| `game.js` | Bootstrap: creates `scene`/`camera`/`renderer`, master render loop, first-person weapon viewmodel |
 | `devConsole.js` | Dev console: god mode, hitbox viz, spectator cam (toggle with 'C') |
-| `server.js` | Express + Socket.IO relay server, full REST API (maps, heroes, sounds, weapon-models, menus), production mode |
+| `server.js` | Express + Socket.IO relay server, REST API, production mode |
 | `index.html` | Main HTML page with all DOM and script tags in dependency order |
 | `style.css` | All CSS for menus, HUD, overlays, and game UI |
 
-### Sound Assets
+### Data Files
 
 | Path | Purpose |
 |------|---------|
-| `sounds/*.json` | Synthesis-only sound definitions (ui_click, countdown, death, respawn) |
-| `sounds/hero_sounds.json` | Hero+event → audio file mapping for file-based sounds |
-| `sounds/files/` | Uploaded `.wav`/`.mp3` audio files for hero sound events |
+| `heroes/*.json` | Hero definitions (stats, weapon, abilities, hitbox, body parts). `_global.json` is the baseline. |
+| `maps/*.json` | Map definitions (dimensions, spawns, objects) |
+| `menus/*.json` | Custom menu layouts |
+| `sounds/*.json` | Sound synthesis definitions |
+| `sounds/hero_sounds.json` | Hero + event → audio file mapping |
+| `sounds/files/` | Uploaded `.wav`/`.mp3` audio files |
 
 ### Dev/Build Files
 
 | File | Purpose |
 |------|---------|
-| `build.js` | Node.js build script: concatenates all game scripts in dependency order and minifies with `terser` to produce `bundle.min.js` |
-| `test-modes.js` | Puppeteer-based automated test for FFA and AI game modes |
-| `devAudioManager.js` | Hero sound assignment UI: assign .wav/.mp3 files to per-hero sound events |
+| `build.js` | Concatenates game scripts in order and minifies to `bundle.min.js` |
+| `devAudioManager.js` | Hero sound assignment UI for dev workbench |
 | `electron-main.js` | Electron entry point |
 | `electron-preload.js` | `contextBridge` API for filesystem access |
-| `electron-fetch-shim.js` | Monkey-patches `fetch` to route `/api/*` to filesystem in Electron |
-| `interactionEngine.js` | Shared 3D interaction engine for dev editors |
+| `electron-fetch-shim.js` | Routes `/api/*` fetch calls to filesystem in Electron |
+| `interactionEngine.js` | Shared 3D interaction engine (orbit camera, click/drag) for dev editors |
 | `devApp.js` | Dev workbench bootstrap (replaces `game.js` in dev.html) |
-| `devHeroEditor.js` | Hero/weapon editor with live 3D preview, hero gallery, hub view |
+| `devHeroEditor.js` | Hero/weapon editor with 3D preview, gallery, hub view |
 | `devSplitScreen.js` | Split-screen mode: two independent iframes |
 | `menuBuilder.js` | Visual menu builder with drag-and-drop |
 | `mapEditor.js` | Visual map editor with fly camera |
@@ -103,3 +105,5 @@ projectiles.js → aiOpponent.js → trainingBot.js →
 modeTraining.js →
 menuBuilder.js → devAudioManager.js → devSplitScreen.js → devHeroEditor.js → devConsole.js → devApp.js
 ```
+
+Note: `menuNavigation.js` loads earlier here (before `input.js`) than in index.html.

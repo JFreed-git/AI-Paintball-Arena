@@ -18,36 +18,52 @@ The dev workbench is a standalone **Electron desktop app** (`npm run dev`). It l
 
 ## Features
 
-- **Split-Screen**: Two independent game iframes (`localhost:3000/?splitView=1`) side by side, each starting at the main menu. Host a lobby from one window, join from the other. A control bar at top-center lets you click to acquire pointer lock (play mode) or close (X) to stop. In play mode, the overlay captures input and forwards it to the active iframe via postMessage; Tab switches which iframe you control; ESC releases pointer lock back to menu mode. Hero select between rounds auto-releases pointer lock so you can click hero cards. Each iframe's HUD is self-contained.
-- **Hero Editor**: Four-view flow: **Gallery → Hub → Editor / Ability Sub-view**.
-  - **Gallery**: Shows all heroes as cards (color accent, name, description, HP/weapon badges). Rename (pencil icon or double-click), delete (X icon) directly from cards. "Create New Hero" button at top.
-  - **Hub View**: Full-viewport hero summary card showing identity (color, name, description), stats (HP, walk, sprint, jump, stamina, drain/s, regen/s, regen delay — all as baseline + delta with effective values), weapon quick-view, abilities overview with icons, and action buttons (Edit, Save, Delete, Back). Click "Edit" to open the full editor, or click an ability to open the Ability Sub-view.
-  - **Ability Sub-view**: Dedicated full-viewport editor for individual hero abilities, accessed from the Hub. Edit ability params, key bindings, cooldowns, and duration.
-  - **Editor**: Three-column layout: left sidebar (character/stats/weapon form, 450px expanded), 3D viewport (orbit-camera preview with floating toolbar), right panel (hitbox segments, 300px). Both sidebars are collapsible via `<<`/`>>` buttons. **Floating viewport toolbar** shows view mode (Hitbox/Visual/Combined), "Hide Model", "Snap Center", and "FP View" buttons. **Right panel** shows hitbox segments (Hitbox mode) or body parts (Visual mode) with undo/redo, add/remove/edit, click-to-select, drag-to-move, and shape-specific resize handles. Save/load custom heroes to filesystem.
-- **Weapon Model Builder**: Compose weapon models from box/cylinder parts with a live orbit-camera 3D preview (fills viewport when active). Register models into `WEAPON_MODEL_REGISTRY` for use in-game.
-- **Menu Builder**: Visual drag-and-drop editor for game menus. Three-column layout: left sidebar (menu selector, container dimensions, element list with add/remove), viewport (live DOM preview centered, elements draggable to reposition, resize handles on selection), right panel (selected element properties — type, text, ID, action, position, size, style overrides). Supports all element types: heading, text, button, slider, select, numberInput, textInput, divider, image. Grid snapping (10px/5px/off), grid overlay toggle. Undo/redo via JSON snapshot stack. Save/load to filesystem. Reset to defaults. Custom menus override game HTML when loaded at startup via `loadCustomMenus()`.
-- **Map Editor**: Starts with a **gallery view** showing all saved maps as cards (with size, spawn count, object count, and mode badges). Click a card to open the map editor with that map loaded; exiting the editor returns to gallery. Rename and delete directly from gallery cards. "Create New Map" opens a blank map. The editor itself is a full visual editor with 7 shape types (box, cylinder, half-cylinder, ramp, wedge, L-shape, arch), dropdown shape selector, Z/X/quad mirror modes, multi-select, copy/paste, flexible spawn placement with team colors, arena boundary visualization, and player-mode preview.
-- **Dev Console**: Press C during gameplay to open dev console (same as main game). Hitbox visualization, god mode, unlimited ammo, spectator camera, AI state display.
-- **Launch Game**: "Launch Game" button in sidebar nav. Opens the full game in a fullscreen iframe within the workbench. Auto-starts the game server via `devAPI.serverStart()` if not already running, then loads `localhost:3000` with polling/retry logic. Close button returns to the dev workbench.
-- **Server Control**: "Server" button in sidebar header with status dot (gray=stopped, amber pulse=starting, green glow=running, red=error). Click to start/stop the game server (`node server.js`) directly from the workbench. Collapsible log panel at the bottom of the sidebar shows live server output. Server is automatically stopped on window close/reload.
+### Split-Screen (`devSplitScreen.js`)
+Two independent game iframes side by side, each starting at the main menu. Host a lobby from one, join from the other. A control bar at top-center lets you click to acquire pointer lock (play mode) or close to stop. In play mode, the overlay captures input and forwards to the active iframe via postMessage; Tab switches iframes; ESC releases pointer lock back to menu mode. Hero select between rounds auto-releases pointer lock. Each iframe's HUD is self-contained.
+
+### Hero Editor (`devHeroEditor.js`)
+Four-view flow: **Gallery → Hub → Editor / Ability Sub-view**.
+- **Gallery**: All heroes as cards with rename/delete. "Create New Hero" button.
+- **Hub**: Full summary card (identity, stats as baseline + delta + effective, weapon, abilities with icons, action buttons). Click "Edit" for full editor, or click an ability for the Ability Sub-view.
+- **Ability Sub-view**: Dedicated editor for individual abilities (params, key, cooldown, duration).
+- **Editor**: Three-column layout — left sidebar (character/stats/weapon form), 3D viewport (orbit camera with floating toolbar for view mode/FP View), right panel (hitbox segments or body parts with undo/redo, click-to-select, drag-to-move, shape-specific resize handles). Both sidebars collapsible.
+
+### Weapon Model Builder (in `devHeroEditor.js`)
+Compose weapon models from box/cylinder parts with a live orbit-camera 3D preview. Register models into `WEAPON_MODEL_REGISTRY`.
+
+### Menu Builder (`menuBuilder.js`)
+Visual drag-and-drop editor. Three-column layout: left (menu selector, element list), viewport (live DOM preview with draggable/resizable elements), right (element properties). Supports all element types (heading, text, button, slider, select, inputs, divider, image). Grid snapping, undo/redo, save/load, reset to defaults. Custom menus override game HTML via `loadCustomMenus()`.
+
+### Map Editor (`mapEditor.js`)
+Gallery view showing all saved maps as cards. Click to open editor; exit returns to gallery. Full visual editor with all shape types, mirror modes (Z/X/Quad), multi-select, copy/paste, flexible spawn placement, arena boundary visualization, player-mode preview.
+
+### Dev Console (`devConsole.js`)
+Press C during gameplay. Hitbox visualization, god mode, unlimited ammo, spectator camera, AI state display.
+
+### Launch Game
+"Launch Game" button opens the full game in a fullscreen iframe. Auto-starts server if needed, loads `localhost:3000` with polling/retry. Close button returns to workbench.
+
+### Server Control
+"Server" button in sidebar with status dot (gray/amber/green/red). Click to start/stop `node server.js`. Collapsible log panel shows live server output. Auto-stops on window close/reload.
 
 ## Key Architecture Decisions
 
-- `devApp.js` replaces `game.js` but provides the same globals (`scene`, `camera`, `renderer`) and the same functions (`setFirstPersonWeapon`, `clearFirstPersonWeapon`). It overrides `showOnlyMenu` to restore the dev sidebar and panel-specific UI (right panel, floating toolbars, menu builder preview) when game modes end via ESC, preserving collapsed state. `switchPanel` handles **gallery views** for heroEditor and mapEditor (shows gallery in viewport first, transitions to hub/editor on card click), **hub views** for heroEditor (intermediate summary card before the full editor), and **expanded layout** for other editor panels: moves preview containers into the viewport with `.viewport-mode` class, adds `.expanded` to sidebar, and calls resize functions. It also shows/hides `#devRightPanel` content (hitbox segments for hero editor, element properties for menu builder) and floating toolbars (`#heViewportToolbar`, `#mbViewportToolbar`) based on active panel. `hideGameModeUI()` is a shared helper that hides both sidebars, toolbars, menu builder preview, and expand tabs for full-screen gameplay. `toggleSidebar()`/`toggleRightPanel()` toggle `.collapsed` class (0 width) and show/hide expand-tab buttons. `launchGame()` hides dev UI and shows the game in a fullscreen iframe, auto-starting the server if needed. `input.js` checks `window._splitScreenActive` alongside the other mode flags for mouse look and ESC handling.
-- **Fetch interception**: `electron-fetch-shim.js` monkey-patches `window.fetch` when `window.devAPI` exists (Electron). All `/api/*` calls are intercepted and routed to the filesystem. When `devAPI` doesn't exist (web game), fetch works normally. This means **zero changes** to `mapFormat.js`, `devHeroEditor.js`, or `devApp.js`.
-- **Socket.IO**: Not loaded in `dev.html`. LAN/FFA modes are not available directly from the dev workbench, but split-screen launches iframes that load the full game (including Socket.IO) from localhost:3000.
+- **`devApp.js` replaces `game.js`** but provides the same globals (`scene`, `camera`, `renderer`) and functions (`setFirstPersonWeapon`, `clearFirstPersonWeapon`). It overrides `showOnlyMenu` to restore dev UI when game modes end. `switchPanel` manages gallery views, hub views, and expanded editor layouts. `hideGameModeUI()` hides all dev UI for full-screen gameplay.
+- **Fetch interception**: `electron-fetch-shim.js` monkey-patches `window.fetch` when `window.devAPI` exists (Electron). All `/api/*` calls route to filesystem. When `devAPI` doesn't exist (web), fetch works normally — **zero changes** needed in game code.
+- **Socket.IO**: Not loaded in `dev.html`. Split-screen launches iframes that load the full game (including Socket.IO) from localhost:3000.
 
 ## Dev Workbench Files
 
 | File | Purpose |
 |------|---------|
-| `electron-main.js` | Electron entry point. Creates BrowserWindow (1400x900), loads `dev.html`, sets up preload script. |
-| `electron-preload.js` | Exposes `window.devAPI` via `contextBridge` — filesystem CRUD for `heroes/`, `weapon-models/`, `maps/`, `menus/`. Server process management: `serverStart()`, `serverStop()`, `serverStatus()`, `serverLogs()`. |
-| `electron-fetch-shim.js` | Monkey-patches `window.fetch` to intercept `/api/*` calls and route to filesystem via `devAPI`. Safe no-op outside Electron. |
-| `interactionEngine.js` | Shared 3D interaction engine. `createOrbitController(opts)`, `createInteractionController(opts)`, `snapTo(val, step)`. Used by devHeroEditor.js for hitbox, body part, and WMB editing. |
-| `dev.html` | Three-column layout HTML. Loads shared game JS plus dev-specific files. |
-| `devApp.css` | Three-column layout styles (left 300px/450px, viewport flex, right 300px). Collapsible sidebars, floating toolbars, split-screen HUD. |
-| `devApp.js` | Dev bootstrap. Creates bare globals, sidebar navigation, panel switching, expanded layout, map gallery. Exports: `getAllHeroes()`, `CUSTOM_HEROES`, `registerCustomWeaponModel()`, `resizeRenderer()`, `_showMapGallery()`. |
-| `devSplitScreen.js` | Split-screen mode: two independent iframes side by side. Control bar for pointer lock, overlay input forwarding, Tab to switch active iframe. Exports: `startSplitScreen()`, `stopSplitScreen()`, `_splitScreenActive`. |
-| `devHeroEditor.js` | Hero/weapon editor with live 3D preview. Four-view flow: gallery → hub → editor / ability sub-view. Three viewport modes (Hitbox/Visual/Combined), FP View, interactive editing, WMB. Exports: `_initHeroEditorPreview()`, `_initWmbPreview()`, `_showHeroGallery()`, `_showHeroHub()`, `_openHeroEditor()`, `_backToHeroGallery()`, `_showAbilitySubview()`, etc. |
-| `menuBuilder.js` | Visual menu builder. Drag-to-reposition, resize handles, grid snapping, snap-to-alignment, undo/redo. Exports: `_initMenuBuilderPreview()`, `_resizeMenuBuilderPreview()`. |
+| `electron-main.js` | Electron entry point. Creates BrowserWindow, loads `dev.html` with preload script. |
+| `electron-preload.js` | Exposes `window.devAPI` via `contextBridge` — filesystem CRUD + server process management. |
+| `electron-fetch-shim.js` | Monkey-patches `fetch` to intercept `/api/*` calls → filesystem via `devAPI`. |
+| `interactionEngine.js` | Shared 3D interaction: orbit camera, click/drag/resize controllers. |
+| `dev.html` | Three-column layout HTML. Loads shared game JS + dev-specific files. |
+| `devApp.css` | Layout styles for three-column layout, collapsible sidebars, floating toolbars, split-screen HUD. |
+| `devApp.js` | Dev bootstrap. Panel switching, gallery views, expanded layout management. |
+| `devSplitScreen.js` | Split-screen: two iframes, overlay input forwarding, Tab to switch. |
+| `devHeroEditor.js` | Hero editor (gallery/hub/editor/ability views), weapon model builder. |
+| `devAudioManager.js` | Hero sound assignment UI: assign audio files to per-hero sound events. |
+| `menuBuilder.js` | Visual menu builder: drag/resize/snap, undo/redo. |

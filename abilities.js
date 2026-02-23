@@ -492,6 +492,68 @@
     return candidates;
   }
 
+  // ── Grapple visual helpers ──────────────────────────────────────
+  var GRAPPLE_CHAIN_SEGMENTS = 16;
+  var GRAPPLE_ENERGY_NODES = 5;
+
+  function _updateChainPositions(arr, start, end, segments, time) {
+    var dx = end.x - start.x;
+    var dy = end.y - start.y;
+    var dz = end.z - start.z;
+    var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    // Parabolic sag proportional to distance, capped
+    var sag = Math.min(dist * 0.12, 1.5);
+    // Perpendicular vibration axis (horizontal, perpendicular to chain direction)
+    var perpX = -dz;
+    var perpZ = dx;
+    var perpLen = Math.sqrt(perpX * perpX + perpZ * perpZ);
+    if (perpLen > 0.001) { perpX /= perpLen; perpZ /= perpLen; }
+    else { perpX = 1; perpZ = 0; }
+    for (var i = 0; i <= segments; i++) {
+      var t = i / segments;
+      var sagOffset = sag * 4 * t * (1 - t);
+      // Small lateral vibration that decays toward endpoints
+      var vibAmp = 0.06 * Math.sin(t * Math.PI) * Math.sin(time * 12 + t * 8);
+      arr[i * 3]     = start.x + dx * t + perpX * vibAmp;
+      arr[i * 3 + 1] = start.y + dy * t - sagOffset;
+      arr[i * 3 + 2] = start.z + dz * t + perpZ * vibAmp;
+    }
+  }
+
+  function _cleanupGrappleVisuals(player) {
+    // Clear stun from target before losing the reference
+    if (player._grappleTarget) {
+      if (player._grappleTarget.cameraAttached) {
+        window._blockCameraRotation = false;
+      }
+      delete player._grappleTarget._grappleStunned;
+    }
+    if (player._grappleLine && window.scene) {
+      window.scene.remove(player._grappleLine);
+      if (player._grappleLine.geometry) player._grappleLine.geometry.dispose();
+      if (player._grappleLine.material) player._grappleLine.material.dispose();
+    }
+    if (player._grappleHook && window.scene) {
+      window.scene.remove(player._grappleHook);
+      player._grappleHook.traverse(function (c) {
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) c.material.dispose();
+      });
+    }
+    if (player._grappleNodes) {
+      for (var i = 0; i < player._grappleNodes.length; i++) {
+        var n = player._grappleNodes[i];
+        if (window.scene) window.scene.remove(n);
+        if (n.geometry) n.geometry.dispose();
+        if (n.material) n.material.dispose();
+      }
+    }
+    delete player._grappleLine;
+    delete player._grappleHook;
+    delete player._grappleNodes;
+    delete player._grappleStartTime;
+  }
+
   AbilityManager.registerEffect('grappleHook', {
 
     onActivate: function (player, params) {
@@ -542,21 +604,57 @@
       // Store grapple state on player
       player._grappleTarget = bestTarget;
       player._grapplePullSpeed = pullSpeed;
+      player._grappleStartTime = performance.now();
 
-      // Create visual chain line
+      // Stun the target — blocks all input during the pull
+      if (bestTarget) {
+        bestTarget._grappleStunned = true;
+        if (bestTarget.cameraAttached) window._blockCameraRotation = true;
+      }
+
+      // Create grapple visuals
       if (bestTarget && typeof THREE !== 'undefined' && window.scene) {
+        // Chain line with catenary sag (16 segments)
         var geom = new THREE.BufferGeometry();
-        var positions = new Float32Array([
-          origin.x, origin.y, origin.z,
-          bestTarget.position.x, bestTarget.position.y, bestTarget.position.z
-        ]);
+        var positions = new Float32Array((GRAPPLE_CHAIN_SEGMENTS + 1) * 3);
+        _updateChainPositions(positions, origin, bestTarget.position, GRAPPLE_CHAIN_SEGMENTS, 0);
         geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        var mat = new THREE.LineBasicMaterial({ color: 0x44ff44, linewidth: 2 });
+        var mat = new THREE.LineBasicMaterial({ color: 0x44ff44, linewidth: 2, transparent: true, opacity: 0.9 });
         player._grappleLine = new THREE.Line(geom, mat);
-        // Disable frustum culling — vertices are updated dynamically each tick
-        // and the bounding sphere won't auto-recompute, causing the line to be culled
         player._grappleLine.frustumCulled = false;
         window.scene.add(player._grappleLine);
+
+        // Hook mesh at target (cone + ring to suggest a grapple claw)
+        var hookGroup = new THREE.Group();
+        var clawGeom = new THREE.ConeGeometry(0.12, 0.35, 4);
+        var clawMat = new THREE.MeshBasicMaterial({ color: 0x66dd66 });
+        var claw = new THREE.Mesh(clawGeom, clawMat);
+        claw.rotation.x = Math.PI; // point tip toward player
+        hookGroup.add(claw);
+        var ringGeom = new THREE.TorusGeometry(0.14, 0.03, 4, 8);
+        var ringMat = new THREE.MeshBasicMaterial({ color: 0x88ffaa });
+        var ring = new THREE.Mesh(ringGeom, ringMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 0.18;
+        hookGroup.add(ring);
+        hookGroup.position.copy(bestTarget.position);
+        hookGroup.frustumCulled = false;
+        window.scene.add(hookGroup);
+        player._grappleHook = hookGroup;
+
+        // Energy nodes (small glowing spheres that travel along the chain)
+        player._grappleNodes = [];
+        for (var n = 0; n < GRAPPLE_ENERGY_NODES; n++) {
+          var nodeGeom = new THREE.SphereGeometry(0.07, 4, 4);
+          var nodeMat = new THREE.MeshBasicMaterial({ color: 0xaaffcc, transparent: true, opacity: 0.8 });
+          var node = new THREE.Mesh(nodeGeom, nodeMat);
+          node.frustumCulled = false;
+          window.scene.add(node);
+          player._grappleNodes.push(node);
+        }
+
+        // Impact burst at grapple target
+        _spawnBurstParticle(bestTarget.position.clone(), 0x44ff44, 0.3, 250);
       }
 
       if (typeof window.playSound === 'function') window.playSound('grapple');
@@ -567,14 +665,9 @@
 
       var target = player._grappleTarget;
 
-      // If target died during pull, clean up chain line immediately
+      // If target died during pull, clean up visuals immediately
       if (!target.alive) {
-        if (player._grappleLine && window.scene) {
-          window.scene.remove(player._grappleLine);
-          if (player._grappleLine.geometry) player._grappleLine.geometry.dispose();
-          if (player._grappleLine.material) player._grappleLine.material.dispose();
-          delete player._grappleLine;
-        }
+        _cleanupGrappleVisuals(player);
         player._grappleTarget = null;
         return;
       }
@@ -590,12 +683,7 @@
 
       // Stop pulling if target is close enough
       if (dist < 3) {
-        if (player._grappleLine && window.scene) {
-          window.scene.remove(player._grappleLine);
-          if (player._grappleLine.geometry) player._grappleLine.geometry.dispose();
-          if (player._grappleLine.material) player._grappleLine.material.dispose();
-          delete player._grappleLine;
-        }
+        _cleanupGrappleVisuals(player);
         player._grappleTarget = null;
         return;
       }
@@ -616,31 +704,60 @@
         target._syncMeshPosition();
       }
 
-      // Update visual chain line
+      // ── Update grapple visuals ──
+      var time = (performance.now() - (player._grappleStartTime || 0)) / 1000;
+
+      // Update chain with catenary sag + vibration
       if (player._grappleLine && player._grappleLine.geometry) {
         var posAttr = player._grappleLine.geometry.getAttribute('position');
         if (posAttr) {
-          posAttr.array[0] = player.position.x;
-          posAttr.array[1] = player.position.y;
-          posAttr.array[2] = player.position.z;
-          posAttr.array[3] = target.position.x;
-          posAttr.array[4] = target.position.y;
-          posAttr.array[5] = target.position.z;
+          _updateChainPositions(posAttr.array, player.position, target.position, GRAPPLE_CHAIN_SEGMENTS, time);
           posAttr.needsUpdate = true;
         }
+        // Pulse chain opacity
+        player._grappleLine.material.opacity = 0.7 + 0.3 * Math.abs(Math.sin(time * 6));
+      }
+
+      // Update hook position + orient toward player
+      if (player._grappleHook) {
+        player._grappleHook.position.copy(target.position);
+        player._grappleHook.lookAt(player.position);
+      }
+
+      // Animate energy nodes traveling along chain (target → player)
+      if (player._grappleNodes) {
+        for (var n = 0; n < player._grappleNodes.length; n++) {
+          // Each node has a phase offset so they're spaced along the chain
+          var phase = (time * 1.8 + n / GRAPPLE_ENERGY_NODES) % 1.0;
+          var t = phase;
+          // Lerp along chain from target to player
+          var nx = target.position.x + (player.position.x - target.position.x) * t;
+          var ny = target.position.y + (player.position.y - target.position.y) * t;
+          var nz = target.position.z + (player.position.z - target.position.z) * t;
+          // Add the same sag as the chain
+          var sagAmt = Math.min(dist * 0.12, 1.5);
+          ny -= sagAmt * 4 * t * (1 - t);
+          player._grappleNodes[n].position.set(nx, ny, nz);
+          // Pulse opacity
+          player._grappleNodes[n].material.opacity = 0.5 + 0.5 * Math.abs(Math.sin(time * 8 + n * 1.3));
+        }
+      }
+
+      // Force target to face the grappler
+      if (typeof target.faceToward === 'function') {
+        target.faceToward(player.position);
+      }
+      if (target.cameraAttached && window.camera) {
+        var fdx = player.position.x - target.position.x;
+        var fdz = player.position.z - target.position.z;
+        window.camera.rotation.y = Math.atan2(-fdx, -fdz);
       }
     },
 
     onEnd: function (player) {
-      // Remove visual chain
-      if (player._grappleLine) {
-        if (window.scene) window.scene.remove(player._grappleLine);
-        if (player._grappleLine.geometry) player._grappleLine.geometry.dispose();
-        if (player._grappleLine.material) player._grappleLine.material.dispose();
-      }
+      _cleanupGrappleVisuals(player);
       delete player._grappleTarget;
       delete player._grapplePullSpeed;
-      delete player._grappleLine;
     }
   });
 

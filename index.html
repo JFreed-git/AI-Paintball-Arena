@@ -328,7 +328,16 @@
             <div id="keybindConflictMsg" class="keybind-conflict hidden"></div>
           </div>
           <div id="settingsCrosshair" class="settings-tab-content hidden">
-            <p style="color: #888; text-align: center; padding: 40px;">Crosshair customization coming soon</p>
+            <div class="crosshair-toolbar">
+              <div class="crosshair-mode-toggle">
+                <button class="crosshair-mode-btn active" data-mode="global">Global</button>
+                <button class="crosshair-mode-btn" data-mode="hero">Per-Hero</button>
+              </div>
+              <div class="crosshair-hero-select hidden" id="crosshairHeroSelect"></div>
+              <button class="crosshair-reset-btn" id="crosshairResetBtn">Reset to Defaults</button>
+            </div>
+            <div class="crosshair-preview-box" id="crosshairPreview"></div>
+            <div class="crosshair-settings-grid" id="crosshairGrid"></div>
           </div>
         </div>
         <div class="settings-footer">

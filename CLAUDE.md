@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-**IMPORTANT:** Keep this file and `docs/*.md` up to date. Whenever you make changes that affect architecture, networking, physics, module APIs, or other documented details, update the relevant file as part of the same task.
+**IMPORTANT:** Keep this file and `docs/*.md` up to date. Whenever you make changes that affect architecture, networking, physics, module APIs, or other documented details, update the relevant file as part of the same task. Docs should explain **concepts, architecture, and where to find things** — not duplicate exact numbers, defaults, or config values that live in source files (those go stale). Point to the source file instead.
 
 ## Development Commands
 

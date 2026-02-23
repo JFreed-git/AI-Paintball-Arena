@@ -357,9 +357,14 @@
 
     // For camera-attached (local) players: update crosshair style and first-person viewmodel
     if (player.cameraAttached) {
-      var ch = hero.weapon.crosshair;
-      if (typeof setCrosshairStyle === 'function' && ch) {
-        setCrosshairStyle(ch.style || 'cross', ch.color || null);
+      if (typeof window.resolveCrosshairConfig === 'function' && typeof window.applyCrosshairConfig === 'function') {
+        var chConfig = window.resolveCrosshairConfig(heroId);
+        window.applyCrosshairConfig(chConfig);
+      } else {
+        var ch = hero.weapon.crosshair;
+        if (typeof setCrosshairStyle === 'function' && ch) {
+          setCrosshairStyle(ch.style || 'cross', ch.color || null);
+        }
       }
       if (typeof setFirstPersonWeapon === 'function') {
         setFirstPersonWeapon(

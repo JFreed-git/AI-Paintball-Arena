@@ -402,6 +402,13 @@
       input.sprint = false;
       input.jump = false;
     }
+    // Grapple stun: block all movement while being pulled
+    if (state.player._grappleStunned) {
+      input.moveX = 0;
+      input.moveZ = 0;
+      input.sprint = false;
+      input.jump = false;
+    }
 
     sharedSetCrosshairBySprint(!!input.sprint, state.player.weapon.spreadRad, state.player.weapon.sprintSpreadRad);
 
@@ -491,6 +498,14 @@
       input.fireDown = false;
       input.secondaryDown = false;
       input.meleePressed = false;
+    }
+    // Grapple stun: block all combat + ability input while being pulled
+    if (state.player._grappleStunned) {
+      input.fireDown = false;
+      input.secondaryDown = false;
+      input.meleePressed = false;
+      input.ability1 = false;
+      input.ability2 = false;
     }
     handleMelee(input, now);
     if (!_meleeSwinging) handlePlayerShooting(input, now);

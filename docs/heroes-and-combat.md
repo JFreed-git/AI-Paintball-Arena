@@ -4,120 +4,78 @@ Consult this doc when working on: hero definitions, hitbox segments, body parts,
 
 ## Hero System
 
-Heroes define a character's complete profile: health, movement speeds, jump velocity, segmented hitbox, visual model, color, weapon config, passive abilities, active abilities, and optional mana.
+Heroes define a character's complete profile: health, movement speeds, jump velocity, segmented hitbox, visual model, color, weapon config, passive abilities, active abilities, and optional mana. All hero stats live in `heroes/<id>.json` — read those files for exact numbers.
 
-### Current Heroes
+### Hero Roster
 
-| Hero | ID | HP | Speed (walk/sprint) | Weapon | Key Features |
-|------|----|----|---------------------|--------|-------------|
-| **Marksman** | `marksman` | 100 | 4.5/8.5 | Rifle (scope, 6-round mag, 166ms cooldown, 20 dmg) | Scope (35 FOV, 0.15x spread), Overdrive ability (unlimited ammo) |
-| **Brawler** | `brawler` | 120 | 4.2/8.0 | Shotgun (8 pellets, 4-round mag, 600ms cooldown, 8 dmg/pellet) | Iron sights (55 FOV), Grapple Hook ability |
-| **Mage** | `mage` | 90 | 4.5/8.5 | Auto-projectile (infinite ammo, 100ms cooldown, 8 dmg, 1 mana/shot) | Mana system (100 max, 2/sec regen), Teleport, Piercing Blast, Meditate |
-| **Slicer** | `slicer` | — | — | — | Dash ability |
-| **Sniper** | `sniper` | — | — | — | Custom hero (JSON in `heroes/`) |
-| **Gunner** | `gunner` | — | — | — | Custom hero (JSON in `heroes/`) |
+| Hero | ID | Role | Key Features |
+|------|----|------|-------------|
+| **Marksman** | `marksman` | Mid-range burst rifle | Scope, burst-fire modifier, Overdrive ability (unlimited ammo) |
+| **Brawler** | `brawler` | Close-range shotgun | Iron sights, multi-pellet modifier, Grapple Hook ability |
+| **Mage** | `mage` | Ability-focused caster | Mana system, lock-on tracking projectiles, Teleport, Piercing Blast, Meditate |
+| **Slicer** | `slicer` | Melee-only assassin | Double jump passive, melee-only modifier, Dash ability |
+| **Sniper** | `sniper` | Long-range hitscan | High-zoom scope, high single-shot damage, small magazine |
+| **Gunner** | `gunner` | Heavy suppression tank | Highest HP, massive magazine, rapid fire, sprint lockout passive |
 
 Hero JSON files live in `heroes/`. Built-in heroes (marksman, brawler) are seeded by `server.js` on startup if not present. All heroes can be edited via the dev workbench hero editor.
 
 ### Global Baseline System
 
-Movement stats (walkSpeed, sprintSpeed, jumpVelocity) use a **baseline + delta** model. The global baseline is stored in `heroes/_global.json`:
+Movement and stamina stats use a **baseline + delta** model. The global baseline is stored in `heroes/_global.json` and includes: walkSpeed, sprintSpeed, jumpVelocity, sprintStamina, staminaDrain, staminaRegen, staminaRegenDelay.
 
-```json
-{
-  "_isGlobalBaseline": true,
-  "walkSpeed": 4.5,
-  "sprintSpeed": 8.5,
-  "jumpVelocity": 8.5,
-  "sprintStamina": 100,
-  "staminaDrain": 10,
-  "staminaRegen": 15,
-  "staminaRegenDelay": 0
-}
-```
-
-Each hero stores **delta values** relative to the baseline and sets `"_usesBaseline": true`. For example, Brawler with `walkSpeed: -0.5` means 4.5 + (-0.5) = 4.0 effective walk speed. This makes relative hero balance immediately visible and allows tuning all heroes at once by adjusting the baseline.
+Each hero stores **delta values** and sets `"_usesBaseline": true`. For example, a hero with `walkSpeed: -0.5` means `baseline + (-0.5)` = effective walk speed. This makes relative hero balance immediately visible and allows tuning all heroes at once by adjusting the baseline.
 
 **Resolution flow:**
 - `heroes.js` loads the baseline into `window.HERO_BASELINE` at startup (via `loadHeroesFromServer()` or the dev workbench's `loadAllHeroes()`)
-- `applyHeroToPlayer()` checks `hero._usesBaseline` — if true, computes `baseline + delta` for walkSpeed, sprintSpeed, jumpVelocity, sprintStamina, staminaDrain, staminaRegen, and staminaRegenDelay; otherwise uses absolute values (backward compat). Initialises `_currentStamina` and `_staminaRegenTimer`
+- `applyHeroToPlayer()` checks `hero._usesBaseline` — if true, computes `baseline + delta` for each stat; otherwise uses absolute values (backward compat). Initialises `_currentStamina` and `_staminaRegenTimer`
 - The `DEFAULT_BASELINE` constant in `heroes.js` provides fallback values if `_global.json` hasn't loaded yet
 
 ### Sprint Stamina
 
-Sprinting drains stamina at `staminaDrain`/sec (baseline **10**). When stamina reaches 0 the player is forced to walk speed. Stamina regenerates at `staminaRegen`/sec (baseline **15**) after a `staminaRegenDelay` pause (baseline **0s**). Max stamina defaults to 100 (from global baseline `sprintStamina`). All four stamina values are configurable in the global baseline and as per-hero deltas (e.g. a hero with `staminaDrain: 5` drains at 10+5=15/sec). The HUD shows a white bar above the health bar that appears while sprinting or while stamina < max.
+Sprinting drains stamina per second. When stamina reaches 0 the player is forced to walk speed. Stamina regenerates after a configurable delay. All stamina values (max, drain rate, regen rate, regen delay) are configurable in `heroes/_global.json` as baselines and as per-hero deltas. The HUD shows a white bar above the health bar that appears while sprinting or while stamina < max.
 
 **Server handling:** `GET /api/heroes` filters `_global` from the hero list so it never appears as a playable hero. `seedBuiltinHeroes()` creates `_global.json` if it doesn't exist.
 
-**Dev workbench:** The hero gallery shows a "Global Baseline" card at the top. Clicking it opens a dedicated editor with baseline inputs and a Hero Impact Preview table. Individual hero hub views show delta values in inputs with effective absolute values displayed alongside (e.g. `= 4.0`).
+**Dev workbench:** The hero gallery shows a "Global Baseline" card at the top. Clicking it opens a dedicated editor with baseline inputs and a Hero Impact Preview table. Individual hero hub views show delta values in inputs with effective absolute values displayed alongside.
 
 ### Hitbox System
 
-Each hero defines an array of named hitbox segments with a `shape` field:
+Each hero defines an array of named hitbox segments in their JSON. Segments have a `shape` field and shape-specific dimensions.
 
-```js
-hitbox: [
-  { name: "head",  shape: "sphere", radius: 0.25, offsetX: 0, offsetY: 2.95, offsetZ: 0, damageMultiplier: 2.0 },
-  { name: "torso", shape: "box", width: 0.6, height: 0.9, depth: 0.5, offsetX: 0, offsetY: 2.05, offsetZ: 0, damageMultiplier: 1.0 },
-  { name: "legs",  shape: "capsule", radius: 0.25, height: 1.1, offsetX: 0, offsetY: 0.55, offsetZ: 0, damageMultiplier: 0.75 }
-]
-```
-
-**Supported shapes and their dimension fields:**
+**Supported shapes:**
 
 | Shape | Fields | Notes |
 |-------|--------|-------|
-| `box` (default) | width, height, depth | OBB (oriented bounding box). Rotates with the player's yaw. Segments without a `shape` field default to box for backward compat. |
+| `box` (default) | width, height, depth | OBB (oriented bounding box). Rotates with the player's yaw. Segments without a `shape` field default to box. |
 | `sphere` | radius | Single radius, centered at offset position |
 | `cylinder` | radius, height | Y-axis aligned finite cylinder with flat caps |
 | `capsule` | radius, height | Y-axis aligned, height includes hemispherical caps. Enforces `height >= 2*radius`. |
 
 **Common fields (all shapes):** name, shape, offsetX, offsetY, offsetZ, damageMultiplier.
 
-- `offsetX`, `offsetY`, `offsetZ` position the segment center relative to the player's feet position (offsetX/offsetZ default to 0 for backward compat). Offsets are **rotated by the player's yaw** so off-center hitboxes follow the player's facing direction.
-- `damageMultiplier` scales damage on hit (2.0 = headshot double damage)
-- Segments are repositioned each frame in `Player._updateHitboxes()`: reads yaw from `_hitboxYaw` (the player's own look direction, **independent** of `_meshGroup.rotation.y`), rotates `(offsetX, offsetZ)` by yaw, updates center Vector3 for all shapes, and stores yaw on box segments for OBB intersection. `_hitboxYaw` is set by each game mode from the player's camera direction (for human players) or by `faceToward()` (for AI/bots).
-- `Player.getHitSegments()` returns the positioned segments for collision — `testHitSegments()` in `projectiles.js` dispatches by `seg.shape` to the appropriate ray intersection function
-- `Player.getHitTarget()` returns a backward-compat bounding sphere enclosing all segments
-- Ray intersection functions: `rayHitsSphereDetailed()`, `rayHitsCylinder()`, `rayHitsCapsule()`, `rayHitsOBB()` in `projectiles.js`
-- `buildCapsuleGeometry(radius, totalHeight, radialSegs, heightSegs)` in `player.js` — Three.js r128 has no CapsuleGeometry, so this uses `LatheGeometry`
-- The hero editor provides interactive 3D hitbox editing with shape-specific resize handles
-- Dev console hitbox visualization shows color-coded wireframe shapes per segment
+- Offsets position the segment center relative to the player's feet. Offsets are **rotated by the player's yaw** so off-center hitboxes follow the player's facing direction.
+- `damageMultiplier` scales damage on hit (e.g. headshots deal more, legshots deal less)
+- Segments are repositioned each frame in `Player._updateHitboxes()`: reads yaw from `_hitboxYaw`, rotates offsets by yaw, updates center Vector3 for all shapes. `_hitboxYaw` is set by each game mode from the player's camera direction (human players) or by `faceToward()` (AI/bots).
+- `Player.getHitSegments()` returns the positioned segments — `testHitSegments()` in `projectiles.js` dispatches by shape to the appropriate ray intersection function
+- Ray intersection functions in `projectiles.js`: `rayHitsSphereDetailed()`, `rayHitsCylinder()`, `rayHitsCapsule()`, `rayHitsOBB()`
+- `buildCapsuleGeometry()` in `player.js` — Three.js r128 has no CapsuleGeometry, so this uses `LatheGeometry`
 
 ### Projectile System
 
-All weapons use visible traveling projectiles (`projectileSpeed: 120` m/s by default). The system lives in `projectiles.js`:
+Weapons can fire either visible traveling projectiles or instant hitscan, controlled by the `projectileSpeed` field in the hero's weapon config. The system lives in `projectiles.js`:
 
 - `sharedFireWeapon()` checks `weapon.projectileSpeed`: if > 0, spawns projectile entities; if 0/null, uses instant hitscan
 - `spawnProjectile(opts)` creates a live projectile with position, velocity, gravity, damage, and target references
 - `updateProjectiles(dt)` advances all projectiles each frame: applies gravity, ray-tests against solids (wall collision) and target segments (hit test), calls `onHit` with `damageMultiplier`
 - `clearAllProjectiles()` removes all on round/mode end
-- Each game mode calls `updateProjectiles(dt)` in its tick function
 
-**Lock-on projectile tracking:** The weapon config can include a `lockOn` object:
+**Lock-on projectile tracking:** A weapon's config can include a `lockOn` object with `coneAngle`, `maxRange`, and `turnRate`. When present, `sharedFireWeapon()` finds the nearest enemy within the cone at fire time and stores `lockOnTarget` on the projectile. `updateProjectiles()` slerp-blends the projectile's velocity toward the target each frame. See the Mage's weapon modifiers for an example.
 
-```js
-weapon.lockOn = {
-  coneAngle: 15,      // half-angle in degrees for target acquisition
-  maxRange: 50,       // max lock-on range
-  turnRate: 3.0       // how fast projectile turns toward target (radians/sec)
-}
-```
-
-When present, `sharedFireWeapon()` finds the nearest enemy within the cone at fire time and stores `lockOnTarget` on the projectile. `updateProjectiles()` slerp-blends the projectile's velocity toward the target each frame.
-
-**LAN networking:** host sends `{o, d, c, s, g}` (origin, direction, color, speed, gravity) for projectile shots; client spawns visual-only projectiles. Legacy hitscan format `{o, e, c}` still supported.
+**LAN networking:** Host sends `{o, d, c, s, g}` (origin, direction, color, speed, gravity) for projectile shots; client spawns visual-only projectiles. Legacy hitscan format `{o, e, c}` still supported.
 
 ### Melee System
 
-Every weapon has per-weapon melee stats. Press `V` to melee attack. Melee performs an instant forward raycast from eye position up to `meleeRange`, tested against target hit segments using the same `testHitSegments()` as projectile/hitscan. The weapon swings forward visually (both first-person and third-person), and the player cannot fire during the swing animation.
-
-**Weapon melee fields:**
-- `meleeDamage` (30) — base melee damage
-- `meleeRange` (2.5) — max melee reach in meters
-- `meleeCooldownMs` (600) — time between melee attacks
-- `meleeSwingMs` (350) — swing animation duration (also blocks firing)
-- `meleeUseHitMultiplier` (true) — whether segment damage multipliers apply
+Every weapon has melee stats (damage, range, cooldown, swing duration, whether hit multipliers apply). Press `V` to melee attack. Melee performs an instant forward raycast from eye position, tested against target hit segments using the same `testHitSegments()` as projectile/hitscan. The weapon swings forward visually (both first-person and third-person), and the player cannot fire during the swing animation. See `weapon.js` for the melee field defaults.
 
 **First-person melee animation** (`triggerFPMeleeSwing` in `game.js`): 8-keyframe hermite-interpolated animation with distinct wind-up, strike, and recovery phases.
 
@@ -127,7 +85,7 @@ Every weapon has per-weapon melee stats. Press `V` to melee attack. Melee perfor
 
 ### Scope / ADS
 
-Per-weapon scope config is fully implemented. Right-click to ADS (unless the hero has an ability bound to `secondaryDown`, e.g., Mage's Piercing Blast). See [`docs/input-and-ui.md`](input-and-ui.md) for details on the crosshair/ADS system.
+Per-weapon scope config is defined in the hero JSON under `weapon.scope`. Right-click to ADS (unless the hero has an ability bound to `secondaryDown`, e.g., Mage's Piercing Blast). See [`docs/input-and-ui.md`](input-and-ui.md) for the crosshair/ADS system.
 
 ## Ability System (`abilities.js`)
 
@@ -156,37 +114,39 @@ AbilityManager.registerEffect('dash', {
 
 ### Registered Effects
 
+All effect implementations are in `abilities.js`. Cooldowns, durations, and params are configured in each hero's JSON — read those files for exact values.
+
 | Effect ID | Hero | Key | Description |
 |-----------|------|-----|-------------|
-| `dash` | Slicer | Q | Burst of velocity in look direction for 200ms. `params.speed` (default 30). |
-| `grappleHook` | Brawler | Q | Fires a hook; pulls nearest enemy in aim cone toward caster. Target is stunned during pull (all input blocked, forced to face grappler, camera locked if local). Visual: 16-segment catenary chain with sag + vibration, 3D hook mesh (cone + torus) at target, 5 energy nodes traveling along chain, green impact burst on connect. Wall collision resolved on pulled target. `params: { maxRange, pullSpeed }`. |
-| `unlimitedAmmo` | Marksman | Q | "Overdrive" — weapon stops consuming ammo for the duration. Ammo kept at magSize each tick. |
-| `teleport` | Mage | Q | Two-phase: Q shows translucent ghost at cursor-targeted destination (updates each frame). Left-click or Q again to confirm and blink. Right-click cancels (no mana cost, clears cooldown). 3D raycast targeting: top surfaces → place on top; side surfaces → upper half on top, lower half beside on ground; no hit → horizontal max-range projection. `params: { maxRange, manaCost, snapTolerance }`. |
-| `piercingBlast` | Mage | RMB | Hold right-click to charge (drains mana at `manaDrainRate` per sec). Release to fire hitscan beam. Damage = `manaSpent * damagePerMana`. Cooldown starts after firing (`postFireCooldownMs`). Purple charge sphere visual + screen edge tint. `params: { manaDrainRate, damagePerMana, maxChargeMs, beamRange, postFireCooldownMs }`. |
-| `meditate` | Mage | E | Channel for duration. Freezes player (game mode handles). Restores mana gradually (`manaRestoreAmount` over `duration`). Interrupted by damage. Blue ring + light column visual. `params: { manaRestoreAmount, interruptOnDamage }`. |
+| `dash` | Slicer | Q | Burst of velocity in look direction for a short duration. |
+| `grappleHook` | Brawler | Q | Fires a hook; pulls nearest enemy in aim cone toward caster. Target is stunned during pull (all input blocked, forced to face grappler, camera locked if local). Visual: catenary chain with sag + vibration, 3D hook mesh at target, energy nodes traveling along chain, impact burst on connect. Wall collision resolved on pulled target. |
+| `unlimitedAmmo` | Marksman | Q | "Overdrive" — weapon stops consuming ammo for the duration. |
+| `teleport` | Mage | Q | Two-phase: Q shows translucent ghost at cursor-targeted destination (updates each frame). Left-click or Q again to confirm and blink. Right-click cancels (no mana cost, clears cooldown). 3D raycast targeting: top surfaces → place on top; side surfaces → upper half on top, lower half beside on ground; no hit → horizontal max-range projection. |
+| `piercingBlast` | Mage | RMB | Hold right-click to charge (drains mana). Release to fire hitscan beam. Damage scales with mana spent. Purple charge sphere visual + screen edge tint. |
+| `meditate` | Mage | E | Channel to restore mana gradually. Freezes player movement (game mode handles). Interrupted by damage. Blue ring + light column visual. |
+
+### Registered Passives
+
+Passives are registered via `AbilityManager.registerPassive()` and applied silently — no cooldown, no HUD slot.
+
+| Passive ID | Hero | Description |
+|------------|------|-------------|
+| `doubleJump` | Slicer | Allows a second jump while airborne. Handled in `physics.js`. |
+| `manaRegen` | Mage | Enables passive mana regeneration (configured via the hero's `mana` config). |
+| `sprintLockout` | Gunner | Prevents sprinting entirely. |
 
 ### Mana System
 
-Heroes can define a `mana` config in their JSON:
+Heroes can define a `mana` config in their JSON with `maxMana`, `regenRate`, and `regenDelay`. `applyHeroToPlayer()` calls `abilityManager.initMana(manaConfig)` to initialize. Key API:
 
-```json
-"mana": { "maxMana": 100, "regenRate": 2, "regenDelay": 2000 }
-```
+- `hasMana()`, `getMana()`, `getMaxMana()`
+- `consumeMana(n)` — deducts mana, resets regen timer, returns false if insufficient
+- `addMana(n)` — capped at max
+- `resetManaRegenDelay()` — restart regen delay timer
 
-`applyHeroToPlayer()` calls `abilityManager.initMana(manaConfig)` to initialize. The mana system provides:
+Mana regens passively at the configured rate, but only after a delay since last consumption. The mana bar HUD is updated via `window.updateManaHUD()`.
 
-```js
-abilityManager.hasMana()       // true if hero uses mana
-abilityManager.getMana()       // current mana
-abilityManager.getMaxMana()    // max mana
-abilityManager.consumeMana(n)  // deduct n mana (returns false if insufficient); resets regen timer
-abilityManager.addMana(n)      // add mana (capped at max)
-abilityManager.resetManaRegenDelay() // restart regen delay timer
-```
-
-Mana regens passively at `regenRate` per second, but only after `regenDelay` ms since last consumption. The mana bar HUD is updated via `window.updateManaHUD(mana, maxMana)`.
-
-**Mana-per-shot:** Weapons with `manaCostPerShot > 0` (e.g., Mage's weapon costs 1 mana per shot) have mana checked and consumed by the game mode before firing. This replaces normal ammo for infinite-ammo weapons (`magSize: 0`).
+**Mana-per-shot:** Weapons with the `manaCostPerShot` weapon modifier have mana checked and consumed by the game mode before firing. This replaces normal ammo for infinite-ammo weapons (`magSize: 0`).
 
 ### Hero Ability Config (JSON)
 
@@ -210,77 +170,39 @@ Abilities are defined in the hero JSON under `abilities[]` and `passives[]`:
 
 - `key` maps to input actions: `ability1` (Q), `ability2` (E), `ability3` (F), `ability4` (C), `secondaryDown` (RMB)
 - `duration` controls how long the effect stays active (0 or absent = instant, no `onTick`/`onEnd`)
-- `params` is passed through to effect callbacks
+- `params` is passed through to effect callbacks — see each effect's implementation in `abilities.js` for supported params
 
 ### Weapon Modifiers (`weaponModifiers[]`)
 
-Weapon modifiers are hero-specific behavioral overrides that change how the weapon fires. They are separate from passives (which change how the hero plays) and abilities (which are active cooldown skills). Modifiers live in the hero JSON under `weaponModifiers[]` and are applied during `applyHeroToPlayer()` after weapon creation via `AbilityManager.applyWeaponModifiers()`.
-
-```json
-"weaponModifiers": [
-  { "id": "lockOnTracking", "params": { "coneAngle": 15, "maxRange": 100, "turnRate": 3.0 } },
-  { "id": "manaCostPerShot", "params": { "cost": 1 } }
-]
-```
+Weapon modifiers are hero-specific behavioral overrides that change how the weapon fires. They are separate from passives and abilities. Modifiers live in the hero JSON under `weaponModifiers[]` and are applied during `applyHeroToPlayer()` via `AbilityManager.applyWeaponModifiers()`.
 
 Each modifier has an `id` and optional `params`. Handlers are registered statically via `AbilityManager.registerWeaponModifier(id, applyFn)` in `abilities.js`.
 
-| Modifier ID | Used By | Weapon Property Set | Description |
-|-------------|---------|-------------------|-------------|
-| `meleeOnly` | Slicer | `weapon.meleeOnly = true` | Left-click triggers melee swing instead of firing |
-| `lockOnTracking` | Mage | `weapon.lockOn = {coneAngle, maxRange, turnRate}` | Projectiles track nearest enemy in aim cone |
-| `burstFire` | Marksman | `weapon.burst = {count, delayMs}` | Multiple shots per trigger pull |
-| `manaCostPerShot` | Mage | `weapon.manaCostPerShot = cost` | Gates firing on mana instead of ammo |
-| `multiPellet` | Brawler | `weapon.pellets = count` | Multiple pellets per shot (default is 1) |
+| Modifier ID | Used By | Description |
+|-------------|---------|-------------|
+| `meleeOnly` | Slicer | Left-click triggers melee swing instead of firing. Sets `weapon.meleeOnly`. |
+| `lockOnTracking` | Mage | Projectiles track nearest enemy in aim cone. Sets `weapon.lockOn`. |
+| `burstFire` | Marksman | Multiple shots per trigger pull. Sets `weapon.burst`. |
+| `manaCostPerShot` | Mage | Gates firing on mana instead of ammo. Sets `weapon.manaCostPerShot`. |
+| `multiPellet` | Brawler | Multiple pellets per shot. Sets `weapon.pellets`. |
 
-**Backward compat:** `applyHeroToPlayer()` also checks for these properties directly on `hero.weapon` (old JSON format) and applies them if present, so unmigrated hero files still work.
+**Backward compat:** `applyHeroToPlayer()` also checks for these properties directly on `hero.weapon` (old JSON format) and applies them if present.
 
 ## Weapon System
 
-`weapon.js` defines the `Weapon` class with these fields:
+`weapon.js` defines the `Weapon` class. Read that file for field defaults. Key categories:
 
-**Static stats (set at construction):**
-- `cooldownMs` (166) — min time between shots
-- `magSize` (6) — magazine capacity (0 = infinite ammo, no reload)
-- `reloadTimeSec` (2.5) — reload duration
-- `damage` (20) — per-pellet damage
-- `spreadRad` (0) — base spread cone radius
-- `sprintSpreadRad` (0.012) — spread while sprinting
-- `maxRange` (200) — max effective range
-- `pellets` (1) — pellets per shot (shotgun = 8). *Set by `multiPellet` weapon modifier.*
-- `projectileSpeed` (null) — null = hitscan, number = projectile m/s
-- `projectileGravity` (0) — projectile drop rate
-- `splashRadius` (0) — 0 = no splash
-- `manaCostPerShot` (0) — mana consumed per shot (0 = no mana cost). *Set by `manaCostPerShot` weapon modifier.*
-- `lockOn` (null) — lock-on config `{ coneAngle, maxRange, turnRate }` or null. *Set by `lockOnTracking` weapon modifier.*
-- `burst` (undefined) — burst fire config `{ count, delayMs }`. *Set by `burstFire` weapon modifier.*
-- `meleeOnly` (false) — left-click triggers melee instead of firing. *Set by `meleeOnly` weapon modifier.*
-- `scope` ({type, zoomFOV, overlay, spreadMultiplier}) — ADS config
-- `modelType` ('default') — key into weaponModels.js
-- `crosshair` ({style, baseSpreadPx, sprintSpreadPx, color}) — crosshair appearance
-- `tracerColor` (0xffff00) — tracer visual color
-- `abilities` ([]) — weapon-specific abilities
-- `fpOffset` ({x, y, z}) — first-person weapon position offset
-- `fpRotation` ({x, y, z}) — first-person weapon rotation
-- `meleeDamage` (30), `meleeRange` (2.5), `meleeCooldownMs` (600), `meleeSwingMs` (350), `meleeUseHitMultiplier` (true) — melee stats
+**Static stats (set at construction from hero JSON):** cooldownMs, magSize, reloadTimeSec, damage, spreadRad, sprintSpreadRad, maxRange, pellets, projectileSpeed, projectileGravity, splashRadius, manaCostPerShot, lockOn, burst, meleeOnly, scope, modelType, crosshair, tracerColor, fpOffset, fpRotation, and melee stats (meleeDamage, meleeRange, meleeCooldownMs, meleeSwingMs, meleeUseHitMultiplier).
 
-**Mutable state (reset each round):**
-- `ammo`, `reloading`, `reloadEnd`, `lastShotTime`, `lastMeleeTime`
+**Mutable state (reset each round):** ammo, reloading, reloadEnd, lastShotTime, lastMeleeTime.
 
 ### Hero Application Flow
 
-`applyHeroToPlayer(player, heroId)` from `heroes.js` is the single entry point. It sets: weapon, weapon modifiers (via `AbilityManager.applyWeaponModifiers()`), maxHealth, health, walkSpeed, sprintSpeed, _jumpVelocity, sprintStamina, staminaDrain, staminaRegen, staminaRegenDelay, mesh color, weapon model, hitbox segments, bodyParts, abilities (via abilityManager), and mana (via `abilityManager.initMana()`). For camera-attached players, also passes `fpOffset`/`fpRotation` to `setFirstPersonWeapon()`.
+`applyHeroToPlayer(player, heroId)` from `heroes.js` is the single entry point. It sets: weapon, weapon modifiers, maxHealth, health, movement stats (via baseline + delta), mesh color, weapon model, hitbox segments, bodyParts, abilities, and mana. For camera-attached players, also passes `fpOffset`/`fpRotation` to `setFirstPersonWeapon()`.
 
 ### Body Parts System
 
-Each hero can optionally define a `bodyParts` array for custom 3D visual models. When present, `player.js` uses `_buildMeshFromBodyParts()` instead of the hardcoded head+torso mesh.
-
-```js
-bodyParts: [
-  { name: "head", shape: "sphere", radius: 0.25, offsetX: 0, offsetY: 1.6, offsetZ: 0,
-    rotationX: 0, rotationY: 0, rotationZ: 0, color: null }
-]
-```
+Each hero can optionally define a `bodyParts` array in their JSON for custom 3D visual models. When present, `player.js` uses `_buildMeshFromBodyParts()` instead of the hardcoded head+torso mesh.
 
 **Supported shapes:** box (width/height/depth), sphere (radius), cylinder (radius/height), capsule (radius/height).
 
@@ -292,10 +214,10 @@ bodyParts: [
 |------|------|
 | `weapon.js` | `Weapon` class — static stats + mutable state, `reset()` for round resets |
 | `weaponModels.js` | `WEAPON_MODEL_REGISTRY` maps model type keys to builder functions |
-| `heroes.js` | Hero registry, `applyHeroToPlayer()`, `loadHeroesFromServer()`, `getHeroById()` |
-| `abilities.js` | `AbilityManager` — effect registry, cooldowns, activation, mana system, 6 registered effects |
+| `heroes.js` | Hero registry, `applyHeroToPlayer()`, `loadHeroesFromServer()`, `getHeroById()`, baseline system |
+| `abilities.js` | `AbilityManager` — effect registry, cooldowns, activation, mana system, weapon modifiers, all registered effects/passives |
 | `heroSelectUI.js` | Card-based hero selection overlay |
 | `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon attachment, AbilityManager |
-| `projectiles.js` | `sharedFireWeapon()`, `sharedMeleeAttack()`, projectile/updating, lock-on tracking, ray intersection |
-| `crosshair.js` | Crosshair styles, spread, scope/ADS system, crosshair customization (gap, outline, t-shape, dot shapes, outer lines, resolution scale), ADS-specific crosshair config |
+| `projectiles.js` | `sharedFireWeapon()`, projectile spawning/updating, lock-on tracking, ray intersection functions |
+| `crosshair.js` | Crosshair styles, spread, scope/ADS system, crosshair customization, ADS-specific crosshair config |
 | `hud.js` | HUD updates, ability icon registry, stamina bar, mana bar |
