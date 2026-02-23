@@ -3,10 +3,11 @@
   "name": "Brawler",
   "description": "Devastating close-range shotgun. 8 pellets per blast.",
   "color": 16746564,
+  "_usesBaseline": true,
   "maxHealth": 200,
-  "walkSpeed": 4,
-  "sprintSpeed": 8,
-  "jumpVelocity": 8.5,
+  "walkSpeed": -0.5,
+  "sprintSpeed": -0.5,
+  "jumpVelocity": 0,
   "hitbox": [
     {
       "name": "head_hitbox",

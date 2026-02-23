@@ -332,6 +332,17 @@ function ensureHeroesDir() {
 // just enough here to bootstrap the files. The dev workbench is the editor.
 (function seedBuiltinHeroes() {
   ensureHeroesDir();
+  // Seed global baseline if not present
+  var globalPath = path.join(HEROES_DIR, '_global.json');
+  if (!fs.existsSync(globalPath)) {
+    fs.writeFileSync(globalPath, JSON.stringify({
+      _isGlobalBaseline: true,
+      walkSpeed: 4.5,
+      sprintSpeed: 8.5,
+      jumpVelocity: 8.5,
+      sprintStamina: 100
+    }, null, 2), 'utf8');
+  }
   var builtins = [
     {
       id: 'marksman', name: 'Marksman', description: 'Precise single-shot marker. High accuracy, moderate fire rate.', color: 0x66ffcc,
@@ -378,7 +389,8 @@ app.get('/api/heroes', function (req, res) {
   ensureHeroesDir();
   try {
     var files = fs.readdirSync(HEROES_DIR).filter(function (f) { return f.endsWith('.json'); });
-    var names = files.map(function (f) { return f.replace(/\.json$/, ''); });
+    var names = files.map(function (f) { return f.replace(/\.json$/, ''); })
+      .filter(function (n) { return n !== '_global'; });
     res.json(names);
   } catch (err) {
     res.status(500).json({ error: 'Failed to list heroes' });

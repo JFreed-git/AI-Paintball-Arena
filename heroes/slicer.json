@@ -3,10 +3,11 @@
   "name": "Slicer",
   "description": "a very fast, melee-only hero",
   "color": 65280,
+  "_usesBaseline": true,
   "maxHealth": 150,
-  "walkSpeed": 6,
-  "sprintSpeed": 10,
-  "jumpVelocity": 8.5,
+  "walkSpeed": 1.5,
+  "sprintSpeed": 1.5,
+  "jumpVelocity": 0,
   "hitbox": [
     {
       "name": "head_hitbox",

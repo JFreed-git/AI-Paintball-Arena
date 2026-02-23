@@ -1680,10 +1680,11 @@
       description: document.getElementById('heDesc').value || '',
       color: parseInt(colorHex.replace('#', ''), 16),
 
+      _usesBaseline: true,
       maxHealth: parseInt(document.getElementById('heMaxHealth').value) || 100,
-      walkSpeed: parseFloat(document.getElementById('heWalkSpeed').value) || 4.5,
-      sprintSpeed: parseFloat(document.getElementById('heSprintSpeed').value) || 8.5,
-      jumpVelocity: parseFloat(document.getElementById('heJumpVelocity').value) || 8.5,
+      walkSpeed: parseFloat(document.getElementById('heWalkSpeed').value) || 0,
+      sprintSpeed: parseFloat(document.getElementById('heSprintSpeed').value) || 0,
+      jumpVelocity: parseFloat(document.getElementById('heJumpVelocity').value) || 0,
 
       hitbox: _hitboxSegments.map(function (seg) {
         var shape = seg.shape || 'box';
@@ -1769,9 +1770,9 @@
     document.getElementById('heColor').value = '#' + (hero.color || 0x66ffcc).toString(16).padStart(6, '0');
 
     document.getElementById('heMaxHealth').value = hero.maxHealth || 100;
-    document.getElementById('heWalkSpeed').value = hero.walkSpeed || 4.5;
-    document.getElementById('heSprintSpeed').value = hero.sprintSpeed || 8.5;
-    document.getElementById('heJumpVelocity').value = hero.jumpVelocity || 8.5;
+    document.getElementById('heWalkSpeed').value = hero.walkSpeed != null ? hero.walkSpeed : 0;
+    document.getElementById('heSprintSpeed').value = hero.sprintSpeed != null ? hero.sprintSpeed : 0;
+    document.getElementById('heJumpVelocity').value = hero.jumpVelocity != null ? hero.jumpVelocity : 0;
 
     // Load hitbox segments
     if (Array.isArray(hero.hitbox) && hero.hitbox.length > 0) {
@@ -3538,19 +3539,25 @@
     html += '<div class="hero-hub-id">id: ' + escapeHtml(hero.id || '') + '</div>';
     html += '</div>';
 
-    // Stats row
+    // Stats row — show deltas with effective values for baseline heroes
+    var usesBaseline = !!hero._usesBaseline;
+    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5 };
     html += '<div class="hero-hub-stats">';
     var stats = [
-      { label: 'HP', id: 'hubHP', value: hero.maxHealth || 100, step: 1 },
-      { label: 'Walk', id: 'hubWalk', value: hero.walkSpeed || 4.5, step: 0.1 },
-      { label: 'Sprint', id: 'hubSprint', value: hero.sprintSpeed || 8.5, step: 0.1 },
-      { label: 'Jump', id: 'hubJump', value: hero.jumpVelocity || 8.5, step: 0.5 }
+      { label: 'HP', id: 'hubHP', value: hero.maxHealth || 100, step: 1, isMovement: false },
+      { label: 'Walk', id: 'hubWalk', value: hero.walkSpeed != null ? hero.walkSpeed : 4.5, step: 0.1, isMovement: true, baseVal: bl.walkSpeed },
+      { label: 'Sprint', id: 'hubSprint', value: hero.sprintSpeed != null ? hero.sprintSpeed : 8.5, step: 0.1, isMovement: true, baseVal: bl.sprintSpeed },
+      { label: 'Jump', id: 'hubJump', value: hero.jumpVelocity != null ? hero.jumpVelocity : 8.5, step: 0.5, isMovement: true, baseVal: bl.jumpVelocity }
     ];
     for (var i = 0; i < stats.length; i++) {
       var s = stats[i];
       html += '<div class="hero-hub-stat">';
       html += '<span class="hero-hub-stat-label">' + s.label + ':</span>';
       html += '<input type="number" class="hero-hub-stat-input" id="' + s.id + '" value="' + s.value + '" step="' + s.step + '">';
+      if (usesBaseline && s.isMovement) {
+        var eff = Math.round((s.baseVal + s.value) * 100) / 100;
+        html += '<span class="hero-hub-stat-effective" data-base="' + s.baseVal + '">= ' + eff + '</span>';
+      }
       html += '</div>';
     }
     html += '</div>';
@@ -3756,6 +3763,22 @@
       colorInput.addEventListener('input', function () {
         colorSwatch.style.background = this.value;
       });
+    }
+
+    // Live-update effective value badges when delta inputs change
+    var effBadges = container.querySelectorAll('.hero-hub-stat-effective');
+    for (var eb = 0; eb < effBadges.length; eb++) {
+      var badge = effBadges[eb];
+      var inputEl = badge.previousElementSibling;
+      if (inputEl && inputEl.tagName === 'INPUT') {
+        (function (b, inp) {
+          inp.addEventListener('input', function () {
+            var baseVal = parseFloat(b.getAttribute('data-base')) || 0;
+            var delta = parseFloat(inp.value) || 0;
+            b.textContent = '= ' + (Math.round((baseVal + delta) * 100) / 100);
+          });
+        })(badge, inputEl);
+      }
     }
   }
 
@@ -4649,6 +4672,49 @@
     if (!grid) return;
     grid.innerHTML = '';
 
+    // Global Baseline card — always first
+    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100 };
+    var globalCard = document.createElement('div');
+    globalCard.className = 'gallery-card gallery-card-global';
+
+    var globalColorBar = document.createElement('div');
+    globalColorBar.className = 'gallery-card-color gallery-card-color-global';
+    globalCard.appendChild(globalColorBar);
+
+    var globalBody = document.createElement('div');
+    globalBody.className = 'gallery-card-body';
+
+    var globalName = document.createElement('div');
+    globalName.className = 'gallery-card-name';
+    globalName.innerHTML = '&#9881; Global Baseline';
+    globalBody.appendChild(globalName);
+
+    var globalDesc = document.createElement('div');
+    globalDesc.className = 'gallery-card-desc';
+    globalDesc.textContent = 'Default movement stats for all heroes';
+    globalBody.appendChild(globalDesc);
+
+    var globalMeta = document.createElement('div');
+    globalMeta.className = 'gallery-card-meta';
+    var fields = [
+      { label: 'Walk', val: bl.walkSpeed },
+      { label: 'Sprint', val: bl.sprintSpeed },
+      { label: 'Jump', val: bl.jumpVelocity }
+    ];
+    fields.forEach(function (f) {
+      var badge = document.createElement('span');
+      badge.className = 'gallery-badge';
+      badge.textContent = f.label + ': ' + f.val;
+      globalMeta.appendChild(badge);
+    });
+    globalBody.appendChild(globalMeta);
+    globalCard.appendChild(globalBody);
+
+    globalCard.addEventListener('click', function () {
+      openGlobalBaselineEditor();
+    });
+    grid.appendChild(globalCard);
+
     var heroes = window.HEROES || [];
     if (heroes.length === 0) {
       var empty = document.createElement('div');
@@ -4812,6 +4878,178 @@
       .catch(function () { alert('Failed to delete hero'); });
   }
 
+  // --- Global Baseline Editor ---
+  function openGlobalBaselineEditor() {
+    _currentHeroId = null;
+    _currentSubview = null;
+
+    var galleryView = document.getElementById('heroGalleryView');
+    var hubView = document.getElementById('heroHubView');
+    var editorView = document.getElementById('heroEditorView');
+
+    // Move gallery back to panel
+    var panel = document.getElementById('panelHeroEditor');
+    if (galleryView && panel) {
+      panel.insertBefore(galleryView, panel.firstChild);
+      galleryView.classList.remove('viewport-mode');
+    }
+    if (galleryView) galleryView.classList.add('hidden');
+    if (editorView) editorView.classList.add('hidden');
+    if (hubView) hubView.classList.remove('hidden');
+
+    // Move hub to viewport
+    var viewport = document.getElementById('devViewport');
+    if (hubView && viewport) {
+      viewport.appendChild(hubView);
+      hubView.classList.add('viewport-mode');
+    }
+
+    renderGlobalBaselineEditor();
+  }
+
+  function renderGlobalBaselineEditor() {
+    var container = document.getElementById('heroHubContent');
+    if (!container) return;
+
+    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100 };
+    var html = '';
+
+    // Header
+    html += '<div class="hero-hub-header">';
+    html += '<button class="gallery-back-btn" id="globalBackToGallery">&larr; Back to Heroes</button>';
+    html += '<div class="hero-hub-header-actions">';
+    html += '<button class="dev-btn-primary" id="globalSave">Save Baseline</button>';
+    html += '</div>';
+    html += '</div>';
+
+    // Title
+    html += '<div class="hero-hub-identity">';
+    html += '<div class="hero-hub-identity-row">';
+    html += '<div style="font-size:28px;margin-right:12px;">&#9881;</div>';
+    html += '<div class="hero-hub-name-input" style="font-size:20px;font-weight:bold;color:#fff;background:none;border:none;cursor:default;">Global Baseline</div>';
+    html += '</div>';
+    html += '<div style="color:#888;font-size:12px;margin-top:4px;">Default movement stats applied to all heroes. Individual heroes store deltas relative to these values.</div>';
+    html += '</div>';
+
+    // Baseline stats
+    html += '<div class="hero-hub-section-title">BASELINE VALUES</div>';
+    html += '<div class="hero-hub-stats">';
+    var stats = [
+      { label: 'Walk Speed', id: 'globalWalk', value: bl.walkSpeed, step: 0.1 },
+      { label: 'Sprint Speed', id: 'globalSprint', value: bl.sprintSpeed, step: 0.1 },
+      { label: 'Jump Velocity', id: 'globalJump', value: bl.jumpVelocity, step: 0.5 },
+      { label: 'Sprint Stamina', id: 'globalStamina', value: bl.sprintStamina || 100, step: 1 }
+    ];
+    for (var i = 0; i < stats.length; i++) {
+      var s = stats[i];
+      html += '<div class="hero-hub-stat">';
+      html += '<span class="hero-hub-stat-label">' + s.label + ':</span>';
+      html += '<input type="number" class="hero-hub-stat-input" id="' + s.id + '" value="' + s.value + '" step="' + s.step + '">';
+      html += '</div>';
+    }
+    html += '</div>';
+
+    // Hero Impact Preview
+    html += '<div class="hero-hub-section-title">HERO IMPACT PREVIEW</div>';
+    html += '<div id="globalImpactPreview">';
+    html += buildImpactPreview(bl);
+    html += '</div>';
+
+    container.innerHTML = html;
+
+    // Wire events
+    document.getElementById('globalBackToGallery').addEventListener('click', function () { backToHeroGallery(); });
+
+    document.getElementById('globalSave').addEventListener('click', function () {
+      var newBaseline = {
+        _isGlobalBaseline: true,
+        walkSpeed: parseFloat(document.getElementById('globalWalk').value) || 4.5,
+        sprintSpeed: parseFloat(document.getElementById('globalSprint').value) || 8.5,
+        jumpVelocity: parseFloat(document.getElementById('globalJump').value) || 8.5,
+        sprintStamina: parseFloat(document.getElementById('globalStamina').value) || 100
+      };
+
+      var saveP;
+      if (window.devAPI && typeof window.devAPI.writeHero === 'function') {
+        window.devAPI.writeHero('_global', newBaseline);
+        saveP = Promise.resolve();
+      } else {
+        saveP = fetch('/api/heroes/_global', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newBaseline)
+        }).then(function (r) { return r.json(); });
+      }
+
+      saveP.then(function () {
+        window.HERO_BASELINE = newBaseline;
+        // Update preview
+        var preview = document.getElementById('globalImpactPreview');
+        if (preview) preview.innerHTML = buildImpactPreview(newBaseline);
+        alert('Global baseline saved!');
+      }).catch(function () {
+        alert('Failed to save baseline');
+      });
+    });
+
+    // Live preview update on input change
+    var inputIds = ['globalWalk', 'globalSprint', 'globalJump', 'globalStamina'];
+    inputIds.forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('input', function () {
+        var liveBaseline = {
+          walkSpeed: parseFloat(document.getElementById('globalWalk').value) || 4.5,
+          sprintSpeed: parseFloat(document.getElementById('globalSprint').value) || 8.5,
+          jumpVelocity: parseFloat(document.getElementById('globalJump').value) || 8.5,
+          sprintStamina: parseFloat(document.getElementById('globalStamina').value) || 100
+        };
+        var preview = document.getElementById('globalImpactPreview');
+        if (preview) preview.innerHTML = buildImpactPreview(liveBaseline);
+      });
+    });
+  }
+
+  function buildImpactPreview(baseline) {
+    var heroes = window.HEROES || [];
+    if (heroes.length === 0) return '<div style="color:#666;font-size:12px;">No heroes loaded.</div>';
+
+    var html = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+    html += '<tr style="color:#888;text-align:left;border-bottom:1px solid #333;">';
+    html += '<th style="padding:4px 8px;">Hero</th>';
+    html += '<th style="padding:4px 8px;">Walk</th>';
+    html += '<th style="padding:4px 8px;">Sprint</th>';
+    html += '<th style="padding:4px 8px;">Jump</th>';
+    html += '</tr>';
+
+    for (var i = 0; i < heroes.length; i++) {
+      var h = heroes[i];
+      var usesBase = h._usesBaseline;
+      var effWalk = usesBase ? baseline.walkSpeed + (h.walkSpeed || 0) : h.walkSpeed;
+      var effSprint = usesBase ? baseline.sprintSpeed + (h.sprintSpeed || 0) : h.sprintSpeed;
+      var effJump = usesBase ? baseline.jumpVelocity + (h.jumpVelocity || 0) : h.jumpVelocity;
+
+      html += '<tr style="border-bottom:1px solid #222;">';
+      html += '<td style="padding:4px 8px;color:#ccc;">' + escapeHtml(h.name || h.id) + '</td>';
+      html += '<td style="padding:4px 8px;">' + formatEffective(effWalk, usesBase ? h.walkSpeed : null) + '</td>';
+      html += '<td style="padding:4px 8px;">' + formatEffective(effSprint, usesBase ? h.sprintSpeed : null) + '</td>';
+      html += '<td style="padding:4px 8px;">' + formatEffective(effJump, usesBase ? h.jumpVelocity : null) + '</td>';
+      html += '</tr>';
+    }
+    html += '</table>';
+    return html;
+  }
+
+  function formatEffective(effective, delta) {
+    var eff = Math.round(effective * 100) / 100;
+    if (delta === null || delta === undefined) {
+      return '<span style="color:#ccc;">' + eff + '</span>';
+    }
+    var d = Math.round(delta * 100) / 100;
+    var color = d > 0 ? '#4c8' : d < 0 ? '#f66' : '#888';
+    var sign = d > 0 ? '+' : '';
+    return '<span style="color:#ccc;">' + eff + '</span> <span style="color:' + color + ';font-size:10px;">(' + sign + d + ')</span>';
+  }
+
   function openHeroEditor(heroId) {
     showHeroHub(heroId);
   }
@@ -4907,10 +5145,11 @@
         name: 'New Hero',
         description: '',
         color: '#66ffcc',
+        _usesBaseline: true,
         maxHealth: 100,
-        walkSpeed: 4.5,
-        sprintSpeed: 8.5,
-        jumpVelocity: 8.5,
+        walkSpeed: 0,
+        sprintSpeed: 0,
+        jumpVelocity: 0,
         weapon: {
           cooldownMs: 166,
           magSize: 6,

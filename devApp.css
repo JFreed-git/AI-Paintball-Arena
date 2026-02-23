@@ -1438,6 +1438,31 @@ body {
     box-sizing: border-box;
 }
 
+/* Global Baseline card styling */
+.gallery-card-global {
+    border-color: #555;
+    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+}
+
+.gallery-card-global:hover {
+    border-color: #7b8cde;
+    box-shadow: 0 4px 16px rgba(100, 120, 220, 0.2);
+}
+
+.gallery-card-color-global {
+    height: 4px;
+    background: linear-gradient(90deg, #667eea, #764ba2, #667eea) !important;
+}
+
+/* Effective value badge next to delta inputs */
+.hero-hub-stat-effective {
+    font-size: 11px;
+    color: #4c8;
+    margin-left: 6px;
+    white-space: nowrap;
+    font-weight: bold;
+}
+
 .gallery-back-btn {
     background: transparent;
     border: 1px solid #444;

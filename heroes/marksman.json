@@ -3,10 +3,11 @@
   "name": "Marksman",
   "description": "Precise single-shot marker. High accuracy, moderate fire rate.",
   "color": 6750156,
+  "_usesBaseline": true,
   "maxHealth": 100,
-  "walkSpeed": 4.5,
-  "sprintSpeed": 8.5,
-  "jumpVelocity": 8.5,
+  "walkSpeed": 0,
+  "sprintSpeed": 0,
+  "jumpVelocity": 0,
   "hitbox": [
     {
       "name": "head",
@@ -77,14 +78,6 @@
       "params": {
         "count": 3,
         "delayMs": 80
-      }
-    },
-    {
-      "id": "lockOnTracking",
-      "params": {
-        "coneAngle": 15,
-        "maxRange": 60,
-        "turnRate": 20
       }
     }
   ],

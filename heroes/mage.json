@@ -3,10 +3,11 @@
   "name": "Mage",
   "description": "Mid-range ability caster with lock-on projectiles and mana-fueled spells.",
   "color": 8865535,
+  "_usesBaseline": true,
   "maxHealth": 90,
-  "walkSpeed": 4.5,
-  "sprintSpeed": 8.5,
-  "jumpVelocity": 8.5,
+  "walkSpeed": 0,
+  "sprintSpeed": 0,
+  "jumpVelocity": 0,
   "hitbox": [
     {
       "name": "head",

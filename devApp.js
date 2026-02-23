@@ -652,11 +652,23 @@ function _loadHeroesDirect() {
     }
   });
 
+  // Load global baseline
+  try {
+    var blRes = window.devAPI.readHero('_global');
+    var blData = blRes.data || blRes;
+    if (blData && blData._isGlobalBaseline) {
+      window.HERO_BASELINE = blData;
+    }
+  } catch (e) {
+    // baseline not found — keep default
+  }
+
   // Read all heroes from filesystem
   try {
     var names = window.devAPI.listHeroes();
     var heroes = [];
     names.forEach(function (name) {
+      if (name === '_global') return; // skip baseline from hero list
       try {
         var res = window.devAPI.readHero(name);
         if (res.data && res.data.id) {
@@ -695,10 +707,20 @@ function _loadHeroesFetch() {
     });
   });
 
-  // After seeding, load all heroes from filesystem
+  // After seeding, load baseline + all heroes from filesystem
   Promise.all(seedPromises).then(function () {
-    return fetch('/api/heroes').then(function (r) { return r.json(); });
-  }).then(function (names) {
+    // Load baseline in parallel with hero list
+    var baselineP = fetch('/api/heroes/_global')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; });
+    var heroListP = fetch('/api/heroes').then(function (r) { return r.json(); });
+    return Promise.all([heroListP, baselineP]);
+  }).then(function (results) {
+    var names = results[0];
+    var baseline = results[1];
+    if (baseline && baseline._isGlobalBaseline) {
+      window.HERO_BASELINE = baseline;
+    }
     if (!Array.isArray(names)) {
       console.error('[loadAllHeroes] /api/heroes returned non-array:', names);
       names = [];

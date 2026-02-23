@@ -3,10 +3,11 @@
   "name": "Sniper",
   "description": "long-range high-damage shooter",
   "color": 16776960,
+  "_usesBaseline": true,
   "maxHealth": 80,
-  "walkSpeed": 5,
-  "sprintSpeed": 9.5,
-  "jumpVelocity": 8.5,
+  "walkSpeed": 0.5,
+  "sprintSpeed": 1,
+  "jumpVelocity": 0,
   "hitbox": [
     {
       "name": "head",

@@ -1,0 +1,7 @@
+{
+  "_isGlobalBaseline": true,
+  "walkSpeed": 4.5,
+  "sprintSpeed": 8.5,
+  "jumpVelocity": 8.5,
+  "sprintStamina": 100
+}

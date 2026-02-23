@@ -3,10 +3,11 @@
   "name": "Gunner",
   "description": "minigun.",
   "color": 10879231,
+  "_usesBaseline": true,
   "maxHealth": 300,
-  "walkSpeed": 0.5,
-  "sprintSpeed": 6,
-  "jumpVelocity": 8.5,
+  "walkSpeed": -4,
+  "sprintSpeed": -2.5,
+  "jumpVelocity": 0,
   "hitbox": [
     {
       "name": "head",

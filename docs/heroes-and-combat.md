@@ -19,6 +19,31 @@ Heroes define a character's complete profile: health, movement speeds, jump velo
 
 Hero JSON files live in `heroes/`. Built-in heroes (marksman, brawler) are seeded by `server.js` on startup if not present. All heroes can be edited via the dev workbench hero editor.
 
+### Global Baseline System
+
+Movement stats (walkSpeed, sprintSpeed, jumpVelocity) use a **baseline + delta** model. The global baseline is stored in `heroes/_global.json`:
+
+```json
+{
+  "_isGlobalBaseline": true,
+  "walkSpeed": 4.5,
+  "sprintSpeed": 8.5,
+  "jumpVelocity": 8.5,
+  "sprintStamina": 100
+}
+```
+
+Each hero stores **delta values** relative to the baseline and sets `"_usesBaseline": true`. For example, Brawler with `walkSpeed: -0.5` means 4.5 + (-0.5) = 4.0 effective walk speed. This makes relative hero balance immediately visible and allows tuning all heroes at once by adjusting the baseline.
+
+**Resolution flow:**
+- `heroes.js` loads the baseline into `window.HERO_BASELINE` at startup (via `loadHeroesFromServer()` or the dev workbench's `loadAllHeroes()`)
+- `applyHeroToPlayer()` checks `hero._usesBaseline` — if true, computes `baseline + delta` for walkSpeed, sprintSpeed, and jumpVelocity; otherwise uses absolute values (backward compat)
+- The `DEFAULT_BASELINE` constant in `heroes.js` provides fallback values if `_global.json` hasn't loaded yet
+
+**Server handling:** `GET /api/heroes` filters `_global` from the hero list so it never appears as a playable hero. `seedBuiltinHeroes()` creates `_global.json` if it doesn't exist.
+
+**Dev workbench:** The hero gallery shows a "Global Baseline" card at the top. Clicking it opens a dedicated editor with baseline inputs and a Hero Impact Preview table. Individual hero hub views show delta values in inputs with effective absolute values displayed alongside (e.g. `= 4.0`).
+
 ### Hitbox System
 
 Each hero defines an array of named hitbox segments with a `shape` field:

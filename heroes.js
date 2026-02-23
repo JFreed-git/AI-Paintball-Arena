@@ -58,6 +58,15 @@
 
 (function () {
 
+  // Global baseline defaults — used when _global.json is not yet loaded
+  var DEFAULT_BASELINE = {
+    walkSpeed: 4.5,
+    sprintSpeed: 8.5,
+    jumpVelocity: 8.5,
+    sprintStamina: 100
+  };
+  window.HERO_BASELINE = DEFAULT_BASELINE;
+
   var HEROES = [
     {
       id: 'marksman',
@@ -218,15 +227,26 @@
    * Returns a Promise that resolves when heroes are loaded.
    */
   function loadHeroesFromServer() {
-    return fetch('/api/heroes').then(function (r) { return r.json(); }).then(function (names) {
-      if (!names || !names.length) return;
+    // Load global baseline alongside heroes
+    var baselinePromise = fetch('/api/heroes/_global')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; });
+
+    var heroesPromise = fetch('/api/heroes').then(function (r) { return r.json(); }).then(function (names) {
+      if (!names || !names.length) return [];
       var promises = names.map(function (name) {
         return fetch('/api/heroes/' + encodeURIComponent(name)).then(function (r) { return r.json(); });
       });
       return Promise.all(promises);
-    }).then(function (heroes) {
+    });
+
+    return Promise.all([heroesPromise, baselinePromise]).then(function (results) {
+      var heroes = results[0];
+      var baseline = results[1];
+      if (baseline && baseline._isGlobalBaseline) {
+        window.HERO_BASELINE = baseline;
+      }
       if (heroes && heroes.length) {
-        // Filter out any invalid entries (nulls from failed fetches)
         var valid = heroes.filter(function (h) { return h && h.id; });
         if (valid.length) window.HEROES = valid;
       }
@@ -269,13 +289,19 @@
     if (w.burst) player.weapon.burst = w.burst;
     if (w.manaCostPerShot) player.weapon.manaCostPerShot = w.manaCostPerShot;
 
-    // Apply character stats
+    // Apply character stats — resolve baseline + delta for movement stats
     player.maxHealth = hero.maxHealth;
     player.health = hero.maxHealth;
-    player.walkSpeed = hero.walkSpeed;
-    player.sprintSpeed = hero.sprintSpeed;
-    // jumpVelocity is stored on player, read by updateFullPhysics() when jumping
-    player._jumpVelocity = hero.jumpVelocity;
+    if (hero._usesBaseline) {
+      var bl = window.HERO_BASELINE || DEFAULT_BASELINE;
+      player.walkSpeed = bl.walkSpeed + (hero.walkSpeed || 0);
+      player.sprintSpeed = bl.sprintSpeed + (hero.sprintSpeed || 0);
+      player._jumpVelocity = bl.jumpVelocity + (hero.jumpVelocity || 0);
+    } else {
+      player.walkSpeed = hero.walkSpeed;
+      player.sprintSpeed = hero.sprintSpeed;
+      player._jumpVelocity = hero.jumpVelocity;
+    }
 
     // Apply visual color and body parts, then rebuild mesh
     player._color = hero.color;
