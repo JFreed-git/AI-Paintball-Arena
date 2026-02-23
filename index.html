@@ -316,7 +316,16 @@
         </div>
         <div class="settings-content">
           <div id="settingsKeybinds" class="settings-tab-content">
-            <!-- Keybind list populated by JS -->
+            <div class="keybind-toolbar">
+              <div class="keybind-mode-toggle">
+                <button class="keybind-mode-btn active" data-mode="global">Global</button>
+                <button class="keybind-mode-btn" data-mode="hero">Per-Hero</button>
+              </div>
+              <div class="keybind-hero-select hidden" id="keybindHeroSelect"></div>
+              <button class="keybind-reset-btn" id="keybindResetBtn">Reset to Defaults</button>
+            </div>
+            <div id="keybindGrid"></div>
+            <div id="keybindConflictMsg" class="keybind-conflict hidden"></div>
           </div>
           <div id="settingsCrosshair" class="settings-tab-content hidden">
             <p style="color: #888; text-align: center; padding: 40px;">Crosshair customization coming soon</p>

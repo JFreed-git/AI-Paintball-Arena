@@ -1529,7 +1529,11 @@ window.toggleSettingsOverlay = function () {
   var isOpen = !overlay.classList.contains('hidden');
   if (isOpen) {
     // Close settings, resume game
+    stopListening();
     overlay.classList.add('hidden');
+    // Re-apply resolved keymap with current hero
+    var currentHero = (typeof window.getCurrentHeroId === 'function') ? window.getCurrentHeroId() : null;
+    if (typeof window.applyResolvedKeymap === 'function') window.applyResolvedKeymap(currentHero);
     // Re-request pointer lock to resume gameplay
     var canvas = document.querySelector('canvas');
     if (canvas) canvas.requestPointerLock();
@@ -1548,81 +1552,330 @@ window.isSettingsOpen = function () {
   return overlay && !overlay.classList.contains('hidden');
 };
 
-// --- Keybind list population ---
+// --- Keybind editor ---
 
-var DEFAULT_KEYBINDS = [
-  { action: 'Move Forward', key: 'W' },
-  { action: 'Move Back', key: 'S' },
-  { action: 'Move Left', key: 'A' },
-  { action: 'Move Right', key: 'D' },
-  { action: 'Sprint', key: 'Shift' },
-  { action: 'Jump', key: 'Space' },
-  { action: 'Reload', key: 'R' },
-  { action: 'Melee', key: 'V' },
-  { action: 'Ability 1 (Q)', key: 'Q' },
-  { action: 'Ability 2 (E)', key: 'E' },
-  { action: 'Ability 3 (F)', key: 'F' },
-  { action: 'Ability 4 (C)', key: 'C' }
+var KEYBIND_ACTIONS = [
+  { display: 'Move Forward',    action: 'moveZ',         value: 1,  defaultCode: 'KeyW' },
+  { display: 'Move Back',       action: 'moveZ',         value: -1, defaultCode: 'KeyS' },
+  { display: 'Move Left',       action: 'moveX',         value: -1, defaultCode: 'KeyA' },
+  { display: 'Move Right',      action: 'moveX',         value: 1,  defaultCode: 'KeyD' },
+  { display: 'Sprint',          action: 'sprint',        type: 'toggle', defaultCode: 'ShiftLeft' },
+  { display: 'Jump',            action: 'jump',          type: 'oneShot', defaultCode: 'Space' },
+  { display: 'Primary Fire',    action: 'fireDown',      type: 'toggle', defaultCode: 'Mouse0' },
+  { display: 'Secondary Fire',  action: 'secondaryDown', type: 'toggle', defaultCode: 'Mouse2' },
+  { display: 'Reload',          action: 'reloadPressed', type: 'oneShot', defaultCode: 'KeyR' },
+  { display: 'Melee',           action: 'meleePressed',  type: 'oneShot', defaultCode: 'KeyV' },
+  { display: 'Ability 1',       action: 'ability1',      type: 'oneShot', defaultCode: 'KeyQ' },
+  { display: 'Ability 2',       action: 'ability2',      type: 'oneShot', defaultCode: 'KeyE' },
+  { display: 'Ability 3',       action: 'ability3',      type: 'oneShot', defaultCode: 'KeyF' },
+  { display: 'Ability 4',       action: 'ability4',      type: 'oneShot', defaultCode: 'KeyC' }
 ];
 
-function populateKeybindList() {
-  var container = document.getElementById('settingsKeybinds');
-  if (!container) return;
+var _keybindMode = 'global'; // 'global' or 'hero'
+var _keybindSelectedHero = null;
+var _keybindListeningCell = null;
+var _keybindListeningIndex = -1;
+var _keybindCaptureHandler = null;
 
-  // Try to read live keymap
-  var keymap = (typeof window.getKeymap === 'function') ? window.getKeymap() : null;
-  var bindings = DEFAULT_KEYBINDS;
+function codeToLabel(code) {
+  if (!code) return '?';
+  if (code === 'Mouse0') return 'Left Click';
+  if (code === 'Mouse1') return 'Middle Click';
+  if (code === 'Mouse2') return 'Right Click';
+  if (code === 'Space') return 'Space';
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
+  if (code === 'AltLeft' || code === 'AltRight') return 'Alt';
+  if (code.indexOf('Key') === 0) return code.slice(3);
+  if (code.indexOf('Digit') === 0) return code.slice(5);
+  if (code.indexOf('Arrow') === 0) return code.slice(5);
+  if (code.indexOf('Numpad') === 0) return 'Num' + code.slice(6);
+  return code;
+}
 
-  if (keymap) {
-    // Build reverse map: action → key label
-    var actionToKey = {};
-    var keys = Object.keys(keymap);
-    for (var i = 0; i < keys.length; i++) {
-      var code = keys[i];
-      var action = keymap[code];
-      if (!actionToKey[action]) {
-        // Convert code to a readable label
-        var label = code.replace('Key', '').replace('Digit', '').replace('Arrow', '');
-        if (code === 'ShiftLeft' || code === 'ShiftRight') label = 'Shift';
-        if (code === 'Space') label = 'Space';
-        actionToKey[action] = label;
+function findKeyCodeForAction(keymap, actionEntry) {
+  var keys = Object.keys(keymap);
+  for (var i = 0; i < keys.length; i++) {
+    var b = keymap[keys[i]];
+    if (b.action === actionEntry.action) {
+      if (actionEntry.value !== undefined) {
+        if (b.value === actionEntry.value) return keys[i];
+      } else {
+        return keys[i];
       }
     }
+  }
+  return null;
+}
 
-    // Map known actions to display
-    var ACTION_MAP = {
-      'Move Forward': 'forward',
-      'Move Back': 'back',
-      'Move Left': 'left',
-      'Move Right': 'right',
-      'Sprint': 'sprint',
-      'Jump': 'jump',
-      'Reload': 'reload',
-      'Melee': 'melee',
-      'Ability 1 (Q)': 'ability1',
-      'Ability 2 (E)': 'ability2',
-      'Ability 3 (F)': 'ability3',
-      'Ability 4 (C)': 'ability4'
-    };
+function populateKeybindList() {
+  var grid = document.getElementById('keybindGrid');
+  if (!grid) return;
 
-    bindings = [];
-    for (var j = 0; j < DEFAULT_KEYBINDS.length; j++) {
-      var def = DEFAULT_KEYBINDS[j];
-      var internalAction = ACTION_MAP[def.action];
-      var keyLabel = (internalAction && actionToKey[internalAction]) ? actionToKey[internalAction] : def.key;
-      bindings.push({ action: def.action, key: keyLabel });
+  // Wire toolbar
+  var modeButtons = document.querySelectorAll('.keybind-mode-btn');
+  for (var m = 0; m < modeButtons.length; m++) {
+    modeButtons[m].classList.toggle('active', modeButtons[m].getAttribute('data-mode') === _keybindMode);
+  }
+
+  // Hero chips
+  var heroSelect = document.getElementById('keybindHeroSelect');
+  if (heroSelect) {
+    if (_keybindMode === 'hero') {
+      heroSelect.classList.remove('hidden');
+      heroSelect.innerHTML = '';
+      var heroes = window.HEROES || [];
+      if (heroes.length > 0 && !_keybindSelectedHero) _keybindSelectedHero = heroes[0].id;
+      for (var h = 0; h < heroes.length; h++) {
+        var chip = document.createElement('button');
+        chip.className = 'keybind-hero-chip';
+        if (heroes[h].id === _keybindSelectedHero) chip.classList.add('active');
+        chip.textContent = heroes[h].name;
+        chip.setAttribute('data-hero-id', heroes[h].id);
+        chip.addEventListener('click', function () {
+          _keybindSelectedHero = this.getAttribute('data-hero-id');
+          populateKeybindList();
+        });
+        heroSelect.appendChild(chip);
+      }
+    } else {
+      heroSelect.classList.add('hidden');
+    }
+  }
+
+  // Resolve keymap for display
+  var heroIdForResolve = _keybindMode === 'hero' ? _keybindSelectedHero : null;
+  var resolvedKeymap = (typeof window.resolveKeymap === 'function')
+    ? window.resolveKeymap(heroIdForResolve)
+    : (typeof window.getKeymap === 'function' ? window.getKeymap() : {});
+
+  // For per-hero mode, also resolve global-only to detect overrides
+  var globalKeymap = null;
+  if (_keybindMode === 'hero' && typeof window.resolveKeymap === 'function') {
+    globalKeymap = window.resolveKeymap(null);
+  }
+
+  // Build ability name map for per-hero mode
+  var abilityNames = {};
+  if (_keybindMode === 'hero' && _keybindSelectedHero) {
+    var heroList = window.HEROES || [];
+    for (var hi = 0; hi < heroList.length; hi++) {
+      if (heroList[hi].id === _keybindSelectedHero) {
+        var abilities = heroList[hi].abilities || [];
+        for (var ai = 0; ai < abilities.length; ai++) {
+          if (abilities[ai].key && abilities[ai].name) {
+            abilityNames[abilities[ai].key] = abilities[ai].name;
+          }
+        }
+        break;
+      }
     }
   }
 
   // Render grid
   var html = '<div class="settings-keybind-grid">';
-  for (var k = 0; k < bindings.length; k++) {
-    html += '<div class="settings-keybind-action">' + bindings[k].action + '</div>';
-    html += '<div class="settings-keybind-key">' + bindings[k].key + '</div>';
+  for (var k = 0; k < KEYBIND_ACTIONS.length; k++) {
+    var entry = KEYBIND_ACTIONS[k];
+
+    // Determine display label — use hero ability name in per-hero mode
+    var displayName = entry.display;
+    if (_keybindMode === 'hero' && abilityNames[entry.action]) {
+      displayName = abilityNames[entry.action];
+    }
+
+    var code = findKeyCodeForAction(resolvedKeymap, entry);
+    var label = codeToLabel(code || entry.defaultCode);
+
+    var extraClass = '';
+    if (globalKeymap) {
+      var globalCode = findKeyCodeForAction(globalKeymap, entry);
+      if (code !== globalCode) extraClass = ' overridden';
+    }
+
+    html += '<div class="settings-keybind-action">' + displayName + '</div>';
+    html += '<div class="settings-keybind-key' + extraClass + '" data-action-index="' + k + '">' + label + '</div>';
   }
   html += '</div>';
-  container.innerHTML = html;
+  grid.innerHTML = html;
+
+  // Conflict message
+  var conflictMsg = document.getElementById('keybindConflictMsg');
+  if (conflictMsg) { conflictMsg.textContent = ''; conflictMsg.classList.add('hidden'); }
 }
+
+var _keybindMouseCaptureHandler = null;
+
+function startListening(cell, actionIndex) {
+  stopListening();
+  _keybindListeningCell = cell;
+  _keybindListeningIndex = actionIndex;
+  cell.classList.add('listening');
+  cell.textContent = 'Press a key...';
+
+  _keybindCaptureHandler = function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+
+    if (e.code === 'Escape') {
+      stopListening();
+      populateKeybindList();
+      return;
+    }
+
+    if (e.code === 'Tab') {
+      var conflictMsg = document.getElementById('keybindConflictMsg');
+      if (conflictMsg) {
+        conflictMsg.textContent = 'Tab is reserved for scoreboard';
+        conflictMsg.classList.remove('hidden');
+      }
+      return;
+    }
+
+    captureKeybind(e.code, actionIndex);
+  };
+
+  _keybindMouseCaptureHandler = function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    captureKeybind('Mouse' + e.button, actionIndex);
+  };
+
+  document.addEventListener('keydown', _keybindCaptureHandler, true);
+  // Delay mousedown listener by one frame so the click that opened listening doesn't fire it
+  setTimeout(function () {
+    if (_keybindListeningCell) {
+      document.addEventListener('mousedown', _keybindMouseCaptureHandler, true);
+    }
+  }, 0);
+}
+
+function stopListening() {
+  if (_keybindCaptureHandler) {
+    document.removeEventListener('keydown', _keybindCaptureHandler, true);
+    _keybindCaptureHandler = null;
+  }
+  if (_keybindMouseCaptureHandler) {
+    document.removeEventListener('mousedown', _keybindMouseCaptureHandler, true);
+    _keybindMouseCaptureHandler = null;
+  }
+  if (_keybindListeningCell) {
+    _keybindListeningCell.classList.remove('listening');
+    _keybindListeningCell = null;
+  }
+  _keybindListeningIndex = -1;
+}
+
+function captureKeybind(newCode, actionIndex) {
+  var entry = KEYBIND_ACTIONS[actionIndex];
+  var heroId = _keybindMode === 'hero' ? _keybindSelectedHero : null;
+  var resolvedKeymap = (typeof window.resolveKeymap === 'function')
+    ? window.resolveKeymap(heroId) : {};
+
+  // Find old code for this action
+  var oldCode = findKeyCodeForAction(resolvedKeymap, entry);
+
+  // Check for conflict: is newCode already bound to a different action?
+  var conflictBinding = resolvedKeymap[newCode];
+  if (conflictBinding && (newCode !== oldCode)) {
+    // Auto-swap: find which KEYBIND_ACTIONS entry the conflict belongs to
+    var conflictIdx = -1;
+    for (var c = 0; c < KEYBIND_ACTIONS.length; c++) {
+      if (c === actionIndex) continue;
+      var ce = KEYBIND_ACTIONS[c];
+      if (ce.action === conflictBinding.action) {
+        if (ce.value !== undefined) {
+          if (ce.value === conflictBinding.value) { conflictIdx = c; break; }
+        } else {
+          conflictIdx = c; break;
+        }
+      }
+    }
+
+    if (conflictIdx >= 0) {
+      // Swap: give the conflicting action the old code (or its default)
+      var conflictEntry = KEYBIND_ACTIONS[conflictIdx];
+      var swapCode = oldCode || conflictEntry.defaultCode;
+      var conflictOpts = {};
+      if (conflictEntry.type) conflictOpts.type = conflictEntry.type;
+      if (conflictEntry.value !== undefined) conflictOpts.value = conflictEntry.value;
+
+      if (swapCode) {
+        if (_keybindMode === 'hero' && heroId) {
+          window.setHeroKeyBinding(heroId, swapCode, newCode, conflictEntry.action, conflictOpts);
+        } else {
+          window.setGlobalKeyBinding(swapCode, newCode, conflictEntry.action, conflictOpts);
+        }
+      }
+    }
+  }
+
+  // Set the new binding for the selected action
+  var opts = {};
+  if (entry.type) opts.type = entry.type;
+  if (entry.value !== undefined) opts.value = entry.value;
+
+  if (_keybindMode === 'hero' && heroId) {
+    window.setHeroKeyBinding(heroId, newCode, oldCode, entry.action, opts);
+  } else {
+    window.setGlobalKeyBinding(newCode, oldCode, entry.action, opts);
+  }
+
+  // Apply to live keymap
+  var currentHero = (typeof window.getCurrentHeroId === 'function') ? window.getCurrentHeroId() : null;
+  if (typeof window.applyResolvedKeymap === 'function') {
+    window.applyResolvedKeymap(currentHero);
+  }
+
+  stopListening();
+  populateKeybindList();
+}
+
+// Mode toggle handler (delegated)
+(function () {
+  document.addEventListener('click', function (e) {
+    if (!e.target.classList.contains('keybind-mode-btn')) return;
+    var mode = e.target.getAttribute('data-mode');
+    if (!mode || mode === _keybindMode) return;
+    _keybindMode = mode;
+    stopListening();
+    populateKeybindList();
+  });
+})();
+
+// Key cell click handler (delegated)
+(function () {
+  document.addEventListener('click', function (e) {
+    if (!e.target.classList.contains('settings-keybind-key')) return;
+    var idx = e.target.getAttribute('data-action-index');
+    if (idx === null || idx === undefined) return;
+    startListening(e.target, parseInt(idx, 10));
+  });
+})();
+
+// Reset button handler (delegated)
+(function () {
+  document.addEventListener('click', function (e) {
+    if (e.target.id !== 'keybindResetBtn') return;
+    var msg = _keybindMode === 'hero'
+      ? 'Reset keybinds for this hero to global defaults?'
+      : 'Reset all global keybinds to defaults?';
+    if (!confirm(msg)) return;
+
+    if (_keybindMode === 'hero' && _keybindSelectedHero) {
+      if (typeof window.resetHeroKeymap === 'function') window.resetHeroKeymap(_keybindSelectedHero);
+    } else {
+      if (typeof window.resetGlobalKeymap === 'function') window.resetGlobalKeymap();
+    }
+
+    // Re-apply to live keymap
+    var currentHero = (typeof window.getCurrentHeroId === 'function') ? window.getCurrentHeroId() : null;
+    if (typeof window.applyResolvedKeymap === 'function') window.applyResolvedKeymap(currentHero);
+    stopListening();
+    populateKeybindList();
+  });
+})();
 
 // --- Tab switching ---
 

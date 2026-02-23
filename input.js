@@ -27,6 +27,9 @@ function resetCameraToDefaults() {
 
 /* ── Data-driven keymap ── */
 var _defaultKeymap = {
+  // Mouse buttons
+  'Mouse0':     { action: 'fireDown',      type: 'toggle' },
+  'Mouse2':     { action: 'secondaryDown', type: 'toggle' },
   // Movement (axis values)
   'KeyW':       { action: 'moveZ',    value: 1 },
   'KeyS':       { action: 'moveZ',    value: -1 },
@@ -68,9 +71,9 @@ function recomputeAxis(axisAction) {
   INPUT_STATE[axisAction] = Math.max(-1, Math.min(1, sum));
 }
 
-// Mouse button state for paintball
-function onMouseDownGeneric(e) { if (e.button === 2) { INPUT_STATE.secondaryDown = true; } else { INPUT_STATE.fireDown = true; } }
-function onMouseUpGeneric(e) { if (e.button === 2) { INPUT_STATE.secondaryDown = false; } else { INPUT_STATE.fireDown = false; } }
+// Mouse button state — routed through keymap for rebindable mouse buttons
+function onMouseDownGeneric(e) { applyKeyDown('Mouse' + e.button); }
+function onMouseUpGeneric(e) { applyKeyUp('Mouse' + e.button); }
 
 // One-shot accessor for reload
 function getInputState() {
@@ -126,6 +129,7 @@ function onMouseMove(event) {
   if (window._splitScreenActive) return; // iframes handle their own mouse via postMessage
   if (!window.trainingRangeActive && !window.ffaActive) return;
   if (window._heroSelectOpen) return;
+  if (window._blockCameraRotation) return;
 
   // Raycasting mouse coords (kept for completeness)
   mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
@@ -136,7 +140,8 @@ function onMouseMove(event) {
   const movementY = event.movementY || 0;
 
   const base = 0.002;
-  const factor = base * mouseSensitivity;
+  const adsMult = (typeof window.getADSSensMultiplier === 'function') ? window.getADSSensMultiplier() : 1.0;
+  const factor = base * mouseSensitivity * adsMult;
 
   camera.rotation.y -= movementX * factor;
   camera.rotation.x -= movementY * factor;
@@ -297,8 +302,10 @@ window.addEventListener('message', function (evt) {
 
   switch (d.type) {
     case 'svMouseMove': {
+      if (window._blockCameraRotation) break;
       var base = 0.002;
-      var factor = base * mouseSensitivity;
+      var adsMult = (typeof window.getADSSensMultiplier === 'function') ? window.getADSSensMultiplier() : 1.0;
+      var factor = base * mouseSensitivity * adsMult;
       camera.rotation.y -= d.movementX * factor;
       camera.rotation.x -= d.movementY * factor;
       var maxPitch = Math.PI / 2 - 0.004;
@@ -307,10 +314,10 @@ window.addEventListener('message', function (evt) {
       break;
     }
     case 'svMouseDown':
-      if (d.button === 2) { INPUT_STATE.secondaryDown = true; } else { INPUT_STATE.fireDown = true; }
+      applyKeyDown('Mouse' + d.button);
       break;
     case 'svMouseUp':
-      if (d.button === 2) { INPUT_STATE.secondaryDown = false; } else { INPUT_STATE.fireDown = false; }
+      applyKeyUp('Mouse' + d.button);
       break;
     case 'svKeyDown':
       // Non-remappable: Tab
@@ -375,12 +382,7 @@ window.resetKeymap = function () {
 };
 
 window.loadKeymapForHero = function (heroId) {
-  var saved = localStorage.getItem('keymap_' + heroId);
-  if (saved) {
-    try { _keymap = JSON.parse(saved); } catch (e) { window.resetKeymap(); }
-  } else {
-    window.resetKeymap();
-  }
+  window.applyResolvedKeymap(heroId);
 };
 
 window.saveKeymapForHero = function (heroId) {
@@ -389,4 +391,110 @@ window.saveKeymapForHero = function (heroId) {
 
 window.getDefaultKeymap = function () {
   return JSON.parse(JSON.stringify(_defaultKeymap));
+};
+
+/* ── Three-Tier Layered Keymap API ── */
+
+window.loadGlobalKeymap = function () {
+  var raw = localStorage.getItem('keymap_global');
+  if (raw) {
+    try { return JSON.parse(raw); } catch (e) {}
+  }
+  return {};
+};
+
+window.saveGlobalKeymap = function (overrides) {
+  localStorage.setItem('keymap_global', JSON.stringify(overrides));
+};
+
+window.loadHeroKeymapOverrides = function (heroId) {
+  var raw = localStorage.getItem('keymap_' + heroId);
+  if (raw) {
+    try { return JSON.parse(raw); } catch (e) {}
+  }
+  return {};
+};
+
+window.saveHeroKeymapOverrides = function (heroId, overrides) {
+  localStorage.setItem('keymap_' + heroId, JSON.stringify(overrides));
+};
+
+window.resolveKeymap = function (heroId) {
+  // Tier 1: deep-copy defaults
+  var resolved = JSON.parse(JSON.stringify(_defaultKeymap));
+  // Tier 2: merge global deltas
+  var globalOverrides = window.loadGlobalKeymap();
+  var gKeys = Object.keys(globalOverrides);
+  for (var i = 0; i < gKeys.length; i++) {
+    var code = gKeys[i];
+    if (globalOverrides[code] === null) {
+      delete resolved[code];
+    } else {
+      resolved[code] = globalOverrides[code];
+    }
+  }
+  // Tier 3: merge hero deltas
+  if (heroId) {
+    var heroOverrides = window.loadHeroKeymapOverrides(heroId);
+    var hKeys = Object.keys(heroOverrides);
+    for (var j = 0; j < hKeys.length; j++) {
+      var hCode = hKeys[j];
+      if (heroOverrides[hCode] === null) {
+        delete resolved[hCode];
+      } else {
+        resolved[hCode] = heroOverrides[hCode];
+      }
+    }
+  }
+  return resolved;
+};
+
+window.applyResolvedKeymap = function (heroId) {
+  _keymap = window.resolveKeymap(heroId);
+  _heldAxisKeys = {};
+};
+
+window.setGlobalKeyBinding = function (newCode, oldCode, action, opts) {
+  var overrides = window.loadGlobalKeymap();
+  // Null out old code if it was a default binding (so it's removed from resolved)
+  if (oldCode && oldCode !== newCode) {
+    if (_defaultKeymap[oldCode]) {
+      overrides[oldCode] = null;
+    } else {
+      delete overrides[oldCode];
+    }
+  }
+  // Set new binding
+  var binding = { action: action };
+  if (opts && opts.type) binding.type = opts.type;
+  if (opts && opts.value !== undefined) binding.value = opts.value;
+  overrides[newCode] = binding;
+  window.saveGlobalKeymap(overrides);
+};
+
+window.setHeroKeyBinding = function (heroId, newCode, oldCode, action, opts) {
+  var overrides = window.loadHeroKeymapOverrides(heroId);
+  // Null out old code if it exists in the global-resolved keymap
+  if (oldCode && oldCode !== newCode) {
+    var globalResolved = window.resolveKeymap(null); // defaults + global
+    if (globalResolved[oldCode]) {
+      overrides[oldCode] = null;
+    } else {
+      delete overrides[oldCode];
+    }
+  }
+  // Set new binding
+  var binding = { action: action };
+  if (opts && opts.type) binding.type = opts.type;
+  if (opts && opts.value !== undefined) binding.value = opts.value;
+  overrides[newCode] = binding;
+  window.saveHeroKeymapOverrides(heroId, overrides);
+};
+
+window.resetGlobalKeymap = function () {
+  localStorage.removeItem('keymap_global');
+};
+
+window.resetHeroKeymap = function (heroId) {
+  localStorage.removeItem('keymap_' + heroId);
 };

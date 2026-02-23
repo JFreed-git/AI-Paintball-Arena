@@ -35,12 +35,49 @@ Keybindings are data-driven via a `_keymap` object mapping `KeyboardEvent.code` 
 window.getKeymap()                                  // current keymap object
 window.setKeyBinding(keyCode, action, opts)          // rebind a key
 window.resetKeymap()                                // restore defaults
-window.loadKeymapForHero(heroId)                    // load per-hero keymap from localStorage
+window.loadKeymapForHero(heroId)                    // load resolved keymap for hero (calls applyResolvedKeymap)
 window.saveKeymapForHero(heroId)                    // save per-hero keymap to localStorage
 window.getDefaultKeymap()                           // copy of default keymap
 ```
 
-Per-hero keymaps are persisted in `localStorage` under keys like `keymap_mage`.
+### Three-Tier Layered Keymap Resolution
+
+Keybinds use a three-tier resolution model with sparse delta overrides:
+
+```
+Tier 1: _defaultKeymap          (hardcoded in input.js, immutable)
+Tier 2: keymap_global           (localStorage — user's baseline customizations)
+Tier 3: keymap_[heroId]         (localStorage — per-hero overrides)
+```
+
+Both `keymap_global` and `keymap_[heroId]` are **sparse delta objects** — they only store keys the user changed. A `null` value means "remove this default key." Resolution: deep-copy defaults → merge global deltas → merge hero deltas.
+
+#### Layered Keymap API
+
+```js
+window.resolveKeymap(heroId)                        // resolve full keymap: defaults → global → hero
+window.applyResolvedKeymap(heroId)                  // set _keymap = resolveKeymap(heroId), clear held keys
+window.loadGlobalKeymap()                           // read keymap_global from localStorage (or {})
+window.saveGlobalKeymap(overrides)                  // write global overrides to localStorage
+window.loadHeroKeymapOverrides(heroId)              // read keymap_[heroId] delta from localStorage
+window.saveHeroKeymapOverrides(heroId, overrides)   // write hero delta to localStorage
+window.setGlobalKeyBinding(newCode, oldCode, action, opts) // update global overrides
+window.setHeroKeyBinding(heroId, newCode, oldCode, action, opts) // update hero overrides
+window.resetGlobalKeymap()                          // remove keymap_global from localStorage
+window.resetHeroKeymap(heroId)                      // remove keymap_[heroId] from localStorage
+```
+
+### Interactive Keybind Editor
+
+The settings overlay (ESC menu) Keybinds tab provides a fully interactive editor:
+
+- **Click-to-rebind**: Click any key cell → press the new key → binding updates immediately
+- **Auto-swap on conflict**: If the new key is already bound to another action, both swap
+- **Global vs Per-Hero mode**: Toggle at top of editor. Global mode edits baseline bindings; Per-Hero mode edits overrides for a specific hero (shown with hero chip selectors)
+- **Override highlighting**: In Per-Hero mode, keys that differ from global are shown in green
+- **Reset to Defaults**: Clears global overrides (global mode) or hero overrides (per-hero mode)
+- **Persistence**: All changes saved to localStorage and survive page reloads
+- **Hero select integration**: `heroSelectUI.js` calls `applyResolvedKeymap(heroId)` when a hero is selected, so per-hero keybinds take effect during gameplay
 
 ### Right-Click Dual Use
 
@@ -155,7 +192,7 @@ Renders menu DOM from JSON config objects. `loadCustomMenus()` fetches saved men
 ESC during gameplay opens `#settingsOverlay` instead of immediately exiting. Managed by `modeFFA.js`:
 - `toggleSettingsOverlay()` — toggle visibility, release/reacquire pointer lock
 - `isSettingsOpen()` — check state
-- Tabs: Keybinds (remapping UI), Crosshair (placeholder)
+- Tabs: Keybinds (interactive rebinding editor), Crosshair (placeholder)
 - Footer: "Leave Game" (exits to menu) and "Resume" (closes overlay)
 
 ## Key Files

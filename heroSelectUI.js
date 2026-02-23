@@ -174,6 +174,7 @@
     if (!hero) return;
     _currentHeroId = heroId;
     updateCardSelection();
+    if (typeof window.applyResolvedKeymap === 'function') window.applyResolvedKeymap(heroId);
     if (typeof window.switchTrainingHero === 'function') {
       window.switchTrainingHero(heroId);
     }

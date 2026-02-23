@@ -2389,6 +2389,133 @@ body {
     text-align: center;
     min-width: 50px;
     font-family: monospace;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.settings-keybind-key:hover {
+    border-color: #4af;
+    background: #333050;
+}
+
+.settings-keybind-key.listening {
+    border-color: #ffcc00;
+    color: #ffcc00;
+    animation: keybind-pulse 1s ease-in-out infinite;
+}
+
+@keyframes keybind-pulse {
+    0%, 100% { background: #2a2a3e; }
+    50% { background: rgba(255, 204, 0, 0.15); }
+}
+
+.settings-keybind-key.conflict {
+    border-color: #ff5555;
+    color: #ff5555;
+}
+
+.settings-keybind-key.overridden {
+    color: #00ff88;
+}
+
+/* Keybind toolbar */
+.keybind-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0 12px;
+    flex-wrap: wrap;
+}
+
+.keybind-mode-toggle {
+    display: flex;
+    gap: 0;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1px solid #444;
+}
+
+.keybind-mode-btn {
+    background: #222;
+    color: #888;
+    border: none;
+    padding: 6px 16px;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+.keybind-mode-btn.active {
+    background: #4af;
+    color: #000;
+}
+
+.keybind-mode-btn:hover:not(.active) {
+    background: #333;
+    color: #ccc;
+}
+
+.keybind-hero-select {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.keybind-hero-select.hidden {
+    display: none;
+}
+
+.keybind-hero-chip {
+    background: #222;
+    color: #aaa;
+    border: 1px solid #444;
+    border-radius: 12px;
+    padding: 3px 12px;
+    font-size: 11px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.keybind-hero-chip:hover {
+    border-color: #4af;
+    color: #fff;
+}
+
+.keybind-hero-chip.active {
+    background: rgba(68, 170, 255, 0.15);
+    border-color: #4af;
+    color: #4af;
+}
+
+.keybind-reset-btn {
+    margin-left: auto;
+    background: #333;
+    color: #aaa;
+    border: 1px solid #555;
+    border-radius: 6px;
+    padding: 5px 14px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+.keybind-reset-btn:hover {
+    background: #444;
+    color: #fff;
+}
+
+.keybind-conflict {
+    color: #ff5555;
+    font-size: 12px;
+    padding: 6px 0;
+    text-align: center;
+}
+
+.keybind-conflict.hidden {
+    display: none;
 }
 
 /* ─── Mana Bar HUD ───────────────────────────────────────────── */
