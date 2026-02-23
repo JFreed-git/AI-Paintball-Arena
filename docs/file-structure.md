@@ -13,7 +13,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `weapon.js` | `Weapon` class — static stats + mutable state, `reset()` for rounds |
 | `weaponModels.js` | `WEAPON_MODEL_REGISTRY` — model type keys → `THREE.Group` builders; GLTF/GLB model loading via `loadCustomWeaponModelsFromServer()` |
 | `physics.js` | 3D movement engine: gravity, jumping, sprint stamina, ground detection, AABB + cylindrical collision |
-| `crosshair.js` | Crosshair rendering (cross/circle styles), spread, sprint spread, scope/ADS system (`updateScopeADS`, `resetScopeADS`) |
+| `crosshair.js` | Crosshair rendering (cross/circle/dot styles), spread, sprint spread, scope/ADS system, crosshair customization (gap, outline, t-shape, dot shapes, outer lines, resolution scale), ADS-specific crosshair config, three-tier layered persistence |
 | `hud.js` | Shared HUD: reload state machine, health bar, ammo display, stamina bar (`sharedUpdateStaminaUI`), mana bar (`updateManaHUD`), ability cooldown HUD (`updateAbilityHUD`), `ABILITY_ICONS` SVG registry |
 | `roundFlow.js` | Round banners and 3-2-1-GO countdown sequence |
 | `heroes.js` | Hero registry, `applyHeroToPlayer()`, `loadHeroesFromServer()` |

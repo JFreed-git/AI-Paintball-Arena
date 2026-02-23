@@ -41,7 +41,7 @@ Before firing, the mode checks `weapon.manaCostPerShot > 0` and blocks the shot 
 
 ESC during gameplay opens the in-game settings overlay (`settingsOverlay`) instead of immediately exiting. The overlay has two tabs:
 - **Keybinds**: Displays and allows remapping keybindings
-- **Crosshair**: Placeholder for crosshair customization
+- **Crosshair**: Full crosshair customization editor (style, color, gap, outline, t-shape, dot shapes, outer lines, opacity, resolution scale, ADS-specific crosshair)
 
 "Leave Game" button in the settings overlay exits to main menu. "Resume" closes the overlay and re-locks the pointer.
 

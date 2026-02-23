@@ -159,7 +159,7 @@ AbilityManager.registerEffect('dash', {
 | Effect ID | Hero | Key | Description |
 |-----------|------|-----|-------------|
 | `dash` | Slicer | Q | Burst of velocity in look direction for 200ms. `params.speed` (default 30). |
-| `grappleHook` | Brawler | Q | Fires a hook; pulls nearest enemy in aim cone toward caster. Green chain visual. Wall collision resolved on pulled target. `params: { maxRange, pullSpeed }`. |
+| `grappleHook` | Brawler | Q | Fires a hook; pulls nearest enemy in aim cone toward caster. Target is stunned during pull (all input blocked, forced to face grappler, camera locked if local). Visual: 16-segment catenary chain with sag + vibration, 3D hook mesh (cone + torus) at target, 5 energy nodes traveling along chain, green impact burst on connect. Wall collision resolved on pulled target. `params: { maxRange, pullSpeed }`. |
 | `unlimitedAmmo` | Marksman | Q | "Overdrive" — weapon stops consuming ammo for the duration. Ammo kept at magSize each tick. |
 | `teleport` | Mage | Q | Two-phase: Q shows translucent ghost at cursor-targeted destination (updates each frame). Left-click or Q again to confirm and blink. Right-click cancels (no mana cost, clears cooldown). 3D raycast targeting: top surfaces → place on top; side surfaces → upper half on top, lower half beside on ground; no hit → horizontal max-range projection. `params: { maxRange, manaCost, snapTolerance }`. |
 | `piercingBlast` | Mage | RMB | Hold right-click to charge (drains mana at `manaDrainRate` per sec). Release to fire hitscan beam. Damage = `manaSpent * damagePerMana`. Cooldown starts after firing (`postFireCooldownMs`). Purple charge sphere visual + screen edge tint. `params: { manaDrainRate, damagePerMana, maxChargeMs, beamRange, postFireCooldownMs }`. |
@@ -297,5 +297,5 @@ bodyParts: [
 | `heroSelectUI.js` | Card-based hero selection overlay |
 | `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon attachment, AbilityManager |
 | `projectiles.js` | `sharedFireWeapon()`, `sharedMeleeAttack()`, projectile/updating, lock-on tracking, ray intersection |
-| `crosshair.js` | Crosshair styles, spread, scope/ADS system |
+| `crosshair.js` | Crosshair styles, spread, scope/ADS system, crosshair customization (gap, outline, t-shape, dot shapes, outer lines, resolution scale), ADS-specific crosshair config |
 | `hud.js` | HUD updates, ability icon registry, stamina bar, mana bar |

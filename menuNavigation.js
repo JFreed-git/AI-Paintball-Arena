@@ -1540,8 +1540,9 @@ window.toggleSettingsOverlay = function () {
   } else {
     // Open settings, pause input
     overlay.classList.remove('hidden');
-    // Populate keybind list
+    // Populate keybind list and crosshair editor
     populateKeybindList();
+    populateCrosshairEditor();
     // Exit pointer lock so mouse cursor is visible
     document.exitPointerLock();
   }
@@ -1874,6 +1875,675 @@ function captureKeybind(newCode, actionIndex) {
     if (typeof window.applyResolvedKeymap === 'function') window.applyResolvedKeymap(currentHero);
     stopListening();
     populateKeybindList();
+  });
+})();
+
+// === Crosshair Editor ===
+
+var CROSSHAIR_SETTINGS = [
+  { key: 'style',        label: 'Style',          type: 'select', options: [{ value: 'cross', label: 'Cross' }, { value: 'circle', label: 'Circle' }, { value: 'dot', label: 'Dot' }] },
+  { key: 'color',        label: 'Color',          type: 'color' },
+  { key: 'barLength',    label: 'Bar Length',      type: 'range', min: 4, max: 40, step: 1,
+    visible: function (c) { return c.style === 'cross'; } },
+  { key: 'barThickness', label: 'Bar Thickness',   type: 'range', min: 1, max: 8,  step: 1,
+    visible: function (c) { return c.style === 'cross' || c.style === 'circle'; } },
+  { key: 'gap',          label: 'Gap / Offset',    type: 'range', min: 0, max: 20, step: 1,
+    visible: function (c) { return c.style !== 'dot'; } },
+  { key: 'circleRadius', label: 'Circle Radius',   type: 'range', min: 6, max: 60, step: 1,
+    visible: function (c) { return c.style === 'circle' && c.showAccuracy === false; } },
+  { key: 'showDot',      label: 'Center Dot',      type: 'toggle',
+    visible: function (c) { return c.style !== 'dot'; } },
+  { key: 'dotSize',      label: 'Dot Size',        type: 'range', min: 2, max: 12, step: 1,
+    visible: function (c) { return c.style === 'dot' || c.showDot !== false; } },
+  { key: 'dotShape',     label: 'Dot Shape',       type: 'select',
+    options: [{ value: 'circle', label: 'Circle' }, { value: 'square', label: 'Square' }, { value: 'diamond', label: 'Diamond' }, { value: 'triangle', label: 'Triangle' }, { value: 'cross', label: 'Cross' }],
+    visible: function (c) { return c.style === 'dot' || c.showDot !== false; } },
+  { key: 'showGlow',     label: 'Glow Effect',     type: 'toggle' },
+  { key: 'opacity',      label: 'Opacity',         type: 'range', min: 0.1, max: 1.0, step: 0.05 },
+  { key: 'showAccuracy', label: 'Show Accuracy',    type: 'toggle',
+    visible: function (c) { return c.style !== 'dot'; } },
+  { key: 'tShape',       label: 'T-Shape',          type: 'toggle',
+    visible: function (c) { return c.style === 'cross'; } },
+  { key: 'showOutline',      label: 'Outline',           type: 'toggle' },
+  { key: 'outlineThickness', label: 'Outline Thickness',  type: 'range', min: 1, max: 4, step: 1,
+    visible: function (c) { return !!c.showOutline; } },
+  { key: 'outlineColor',     label: 'Outline Color',      type: 'color',
+    visible: function (c) { return !!c.showOutline; } },
+  { key: 'showOuterLines',   label: 'Outer Lines',        type: 'toggle',
+    visible: function (c) { return c.style === 'cross'; } },
+  { key: 'outerLength',      label: 'Outer Length',        type: 'range', min: 2, max: 30, step: 1,
+    visible: function (c) { return c.style === 'cross' && !!c.showOuterLines; } },
+  { key: 'outerThickness',   label: 'Outer Thickness',     type: 'range', min: 1, max: 8, step: 1,
+    visible: function (c) { return c.style === 'cross' && !!c.showOuterLines; } },
+  { key: 'outerOffset',      label: 'Outer Offset',        type: 'range', min: 0, max: 40, step: 1,
+    visible: function (c) { return c.style === 'cross' && !!c.showOuterLines; } },
+  { key: 'outerOpacity',     label: 'Outer Opacity',       type: 'range', min: 0.1, max: 1.0, step: 0.05,
+    visible: function (c) { return c.style === 'cross' && !!c.showOuterLines; } },
+  { key: 'scaleWithResolution', label: 'Scale with Resolution', type: 'toggle' }
+];
+
+var _crosshairMode = 'global';
+var _crosshairSelectedHero = null;
+
+function _chGetCurrentDelta() {
+  if (_crosshairMode === 'hero' && _crosshairSelectedHero) {
+    return window.loadCrosshairHero(_crosshairSelectedHero);
+  }
+  return window.loadCrosshairGlobal();
+}
+
+function _chSaveCurrentDelta(delta) {
+  if (_crosshairMode === 'hero' && _crosshairSelectedHero) {
+    window.saveCrosshairHero(_crosshairSelectedHero, delta);
+  } else {
+    window.saveCrosshairGlobal(delta);
+  }
+}
+
+function _chResolveForEditor() {
+  var heroId = _crosshairMode === 'hero' ? _crosshairSelectedHero : null;
+  return (typeof window.resolveCrosshairConfig === 'function')
+    ? window.resolveCrosshairConfig(heroId)
+    : Object.assign({}, window.CROSSHAIR_DEFAULTS || {});
+}
+
+/** Build a miniature crosshair preview element with inline styles.
+ *  @param {object} config — resolved crosshair config
+ *  @param {HTMLElement} [targetEl] — optional target element (defaults to #crosshairPreview)
+ */
+function _chBuildPreview(config, targetEl) {
+  var previewBox = targetEl || document.getElementById('crosshairPreview');
+  if (!previewBox) return;
+  previewBox.innerHTML = '';
+
+  var wrapper = document.createElement('div');
+  wrapper.className = 'crosshair-preview-el';
+  wrapper.style.position = 'relative';
+  wrapper.style.width = '0';
+  wrapper.style.height = '0';
+
+  var color = config.color || '#00ff88';
+  var barLen = config.barLength || 14;
+  var barThick = config.barThickness || 2;
+  var dotSize = config.dotSize || 4;
+  var glow = config.showGlow !== false;
+  var showDot = config.showDot !== false;
+  var opacity = (typeof config.opacity === 'number') ? config.opacity : 1.0;
+  var filterStr = glow ? 'drop-shadow(0 0 4px ' + color + ')' : 'none';
+  var spread = 6; // small static spread for preview
+  var showAcc = config.showAccuracy !== false;
+  var circleRad = config.circleRadius || 20;
+  var gap = config.gap || 0;
+  var tShape = !!config.tShape;
+  var showOutline = !!config.showOutline;
+  var outlineThick = config.outlineThickness || 2;
+  var outlineColor = config.outlineColor || '#000000';
+  var outlineShadow = showOutline ? 'box-shadow:0 0 0 ' + outlineThick + 'px ' + outlineColor + ';' : '';
+  var dotShape = config.dotShape || 'circle';
+
+  if (config.style === 'circle') {
+    // Ring — use circleRadius when accuracy is off, else dynamic spread preview
+    var ringR = showAcc ? (spread + gap + 10) : (circleRad + gap);
+    var ringSize = ringR * 2;
+    var ringHalf = ringSize / 2;
+    var ring = document.createElement('div');
+    var ringOutline = showOutline
+      ? 'box-shadow:0 0 0 ' + outlineThick + 'px ' + outlineColor + ',inset 0 0 0 ' + outlineThick + 'px ' + outlineColor + ';'
+      : '';
+    ring.style.cssText = 'position:absolute;border:' + barThick + 'px solid ' + color + ';border-radius:50%;'
+      + 'width:' + ringSize + 'px;height:' + ringSize + 'px;'
+      + 'top:' + (-ringHalf) + 'px;left:' + (-ringHalf) + 'px;'
+      + 'filter:' + filterStr + ';opacity:' + opacity + ';' + ringOutline;
+    wrapper.appendChild(ring);
+  } else if (config.style !== 'dot') {
+    // 4 bars (cross) — index 2 is top, skip if tShape
+    var s = spread + gap;
+    var dirs = [
+      { top: -barThick / 2, left: -(s + barLen), width: barLen, height: barThick },   // left
+      { top: -barThick / 2, left: s, width: barLen, height: barThick },                // right
+      { top: -(s + barLen), left: -barThick / 2, width: barThick, height: barLen },    // top
+      { top: s, left: -barThick / 2, width: barThick, height: barLen }                 // bottom
+    ];
+    for (var b = 0; b < dirs.length; b++) {
+      if (tShape && b === 2) continue; // skip top bar for T-shape
+      var bar = document.createElement('div');
+      bar.style.cssText = 'position:absolute;background:' + color + ';border-radius:1px;'
+        + 'top:' + dirs[b].top + 'px;left:' + dirs[b].left + 'px;'
+        + 'width:' + dirs[b].width + 'px;height:' + dirs[b].height + 'px;'
+        + 'filter:' + filterStr + ';opacity:' + opacity + ';' + outlineShadow;
+      wrapper.appendChild(bar);
+    }
+
+    // Outer lines
+    if (config.showOuterLines) {
+      var outerLen = config.outerLength || 6;
+      var outerThick = config.outerThickness || 2;
+      var outerOff = config.outerOffset || 10;
+      var outerOp = typeof config.outerOpacity === 'number' ? config.outerOpacity : 1.0;
+      var so = spread + gap + outerOff;
+      var outerDirs = [
+        { top: -outerThick / 2, left: -(so + outerLen), width: outerLen, height: outerThick },
+        { top: -outerThick / 2, left: so, width: outerLen, height: outerThick },
+        { top: -(so + outerLen), left: -outerThick / 2, width: outerThick, height: outerLen },
+        { top: so, left: -outerThick / 2, width: outerThick, height: outerLen }
+      ];
+      for (var ob = 0; ob < outerDirs.length; ob++) {
+        if (tShape && ob === 2) continue;
+        var obar = document.createElement('div');
+        obar.style.cssText = 'position:absolute;background:' + color + ';border-radius:1px;'
+          + 'top:' + outerDirs[ob].top + 'px;left:' + outerDirs[ob].left + 'px;'
+          + 'width:' + outerDirs[ob].width + 'px;height:' + outerDirs[ob].height + 'px;'
+          + 'filter:' + filterStr + ';opacity:' + outerOp + ';' + outlineShadow;
+        wrapper.appendChild(obar);
+      }
+    }
+  }
+
+  // Center dot
+  if (showDot) {
+    var dot = document.createElement('div');
+    var dotBorderRadius = '50%';
+    var dotBg = color;
+    var dotExtra = '';
+    if (dotShape === 'square') {
+      dotBorderRadius = '0';
+    } else if (dotShape === 'diamond') {
+      dotBorderRadius = '0';
+      dotExtra = 'transform:rotate(45deg);';
+    } else if (dotShape === 'triangle') {
+      dotBg = 'transparent';
+      dotBorderRadius = '0';
+      var triFilter = filterStr;
+      if (showOutline) {
+        triFilter = (glow ? 'drop-shadow(0 0 4px ' + color + ') ' : '')
+          + 'drop-shadow(0 0 ' + outlineThick + 'px ' + outlineColor + ')';
+      }
+      dot.style.cssText = 'position:absolute;width:0;height:0;'
+        + 'border-left:' + (dotSize / 2) + 'px solid transparent;'
+        + 'border-right:' + (dotSize / 2) + 'px solid transparent;'
+        + 'border-bottom:' + dotSize + 'px solid ' + color + ';'
+        + 'top:' + (-dotSize / 2) + 'px;left:' + (-dotSize / 2) + 'px;'
+        + 'filter:' + triFilter + ';opacity:' + opacity + ';';
+      wrapper.appendChild(dot);
+      previewBox.appendChild(wrapper);
+      return;
+    } else if (dotShape === 'cross') {
+      var crossFilter = showOutline
+        ? (glow ? 'drop-shadow(0 0 4px ' + color + ') ' : '')
+          + 'drop-shadow(0 0 ' + outlineThick + 'px ' + outlineColor + ')'
+        : 'none';
+      dot.style.cssText = 'position:absolute;'
+        + 'width:' + dotSize + 'px;height:' + dotSize + 'px;'
+        + 'top:' + (-dotSize / 2) + 'px;left:' + (-dotSize / 2) + 'px;'
+        + 'opacity:' + opacity + ';filter:' + crossFilter + ';';
+      var vLine = document.createElement('div');
+      vLine.style.cssText = 'position:absolute;background:' + color + ';top:0;left:calc(50% - 1px);width:2px;height:100%;'
+        + 'filter:' + filterStr + ';';
+      var hLine = document.createElement('div');
+      hLine.style.cssText = 'position:absolute;background:' + color + ';top:calc(50% - 1px);left:0;width:100%;height:2px;'
+        + 'filter:' + filterStr + ';';
+      dot.appendChild(vLine);
+      dot.appendChild(hLine);
+      wrapper.appendChild(dot);
+      previewBox.appendChild(wrapper);
+      return;
+    }
+    dot.style.cssText = 'position:absolute;background:' + dotBg + ';border-radius:' + dotBorderRadius + ';'
+      + 'width:' + dotSize + 'px;height:' + dotSize + 'px;'
+      + 'top:' + (-dotSize / 2) + 'px;left:' + (-dotSize / 2) + 'px;'
+      + 'filter:' + filterStr + ';opacity:' + opacity + ';' + dotExtra + outlineShadow;
+    wrapper.appendChild(dot);
+  }
+
+  previewBox.appendChild(wrapper);
+}
+
+function populateCrosshairEditor() {
+  if (typeof window.resolveCrosshairConfig !== 'function') return;
+
+  var grid = document.getElementById('crosshairGrid');
+  if (!grid) return;
+
+  // Mode toggle
+  var modeButtons = document.querySelectorAll('.crosshair-mode-btn');
+  for (var m = 0; m < modeButtons.length; m++) {
+    modeButtons[m].classList.toggle('active', modeButtons[m].getAttribute('data-mode') === _crosshairMode);
+  }
+
+  // Hero chips
+  var heroSelect = document.getElementById('crosshairHeroSelect');
+  if (heroSelect) {
+    if (_crosshairMode === 'hero') {
+      heroSelect.classList.remove('hidden');
+      heroSelect.innerHTML = '';
+      var heroes = window.HEROES || [];
+      if (heroes.length > 0 && !_crosshairSelectedHero) _crosshairSelectedHero = heroes[0].id;
+      for (var h = 0; h < heroes.length; h++) {
+        var chip = document.createElement('button');
+        chip.className = 'crosshair-hero-chip';
+        if (heroes[h].id === _crosshairSelectedHero) chip.classList.add('active');
+        chip.textContent = heroes[h].name;
+        chip.setAttribute('data-hero-id', heroes[h].id);
+        heroSelect.appendChild(chip);
+      }
+    } else {
+      heroSelect.classList.add('hidden');
+    }
+  }
+
+  // Resolve config
+  var resolved = _chResolveForEditor();
+
+  // For per-hero mode: also resolve global-only to detect overrides
+  var globalResolved = null;
+  if (_crosshairMode === 'hero') {
+    globalResolved = window.resolveCrosshairConfig(null);
+  }
+
+  // Build preview
+  _chBuildPreview(resolved);
+
+  // Build settings grid
+  grid.innerHTML = '';
+  for (var s = 0; s < CROSSHAIR_SETTINGS.length; s++) {
+    var setting = CROSSHAIR_SETTINGS[s];
+
+    // Skip settings not relevant to current style/state
+    if (setting.visible && !setting.visible(resolved)) continue;
+
+    var value = resolved[setting.key];
+
+    // Label
+    var label = document.createElement('div');
+    label.className = 'crosshair-setting-label';
+    label.textContent = setting.label;
+    if (globalResolved && value !== globalResolved[setting.key]) {
+      label.classList.add('overridden');
+    }
+
+    // Control wrapper
+    var ctrl = document.createElement('div');
+    ctrl.className = 'crosshair-setting-control';
+    ctrl.setAttribute('data-key', setting.key);
+
+    if (setting.type === 'select') {
+      var sel = document.createElement('select');
+      sel.setAttribute('data-key', setting.key);
+      for (var o = 0; o < setting.options.length; o++) {
+        var opt = document.createElement('option');
+        opt.value = setting.options[o].value;
+        opt.textContent = setting.options[o].label;
+        sel.appendChild(opt);
+      }
+      sel.value = value || setting.options[0].value;
+      ctrl.appendChild(sel);
+    } else if (setting.type === 'color') {
+      var colorInput = document.createElement('input');
+      colorInput.type = 'color';
+      colorInput.setAttribute('data-key', setting.key);
+      colorInput.value = value || '#00ff88';
+      ctrl.appendChild(colorInput);
+    } else if (setting.type === 'range') {
+      var range = document.createElement('input');
+      range.type = 'range';
+      range.setAttribute('data-key', setting.key);
+      range.min = String(setting.min);
+      range.max = String(setting.max);
+      range.step = String(setting.step);
+      range.value = String(value != null ? value : setting.min);
+      var rangeVal = document.createElement('input');
+      rangeVal.type = 'number';
+      rangeVal.className = 'range-value';
+      rangeVal.setAttribute('data-key', setting.key);
+      rangeVal.min = String(setting.min);
+      rangeVal.max = String(setting.max);
+      rangeVal.step = String(setting.step);
+      rangeVal.value = String(setting.step < 1 ? parseFloat(range.value).toFixed(2) : range.value);
+      ctrl.appendChild(range);
+      ctrl.appendChild(rangeVal);
+    } else if (setting.type === 'toggle') {
+      var toggle = document.createElement('div');
+      toggle.className = 'ch-toggle';
+      toggle.setAttribute('data-key', setting.key);
+      if (value !== false) toggle.classList.add('active');
+      ctrl.appendChild(toggle);
+    }
+
+    grid.appendChild(label);
+    grid.appendChild(ctrl);
+  }
+
+  // --- ADS Section (dynamic) ---
+  _chBuildADSSection(resolved);
+}
+
+function _chBuildADSSection(primaryConfig) {
+  // Remove any existing ADS section
+  var existing = document.getElementById('crosshairADSSection');
+  if (existing) existing.parentNode.removeChild(existing);
+
+  // Build ADS section container
+  var content = document.getElementById('settingsCrosshair');
+  if (!content) return;
+
+  var adsSection = document.createElement('div');
+  adsSection.id = 'crosshairADSSection';
+  adsSection.className = 'crosshair-ads-section';
+
+  // Header
+  var header = document.createElement('div');
+  header.className = 'crosshair-ads-header';
+  header.textContent = 'ADS Crosshair';
+  adsSection.appendChild(header);
+
+  // Resolve ADS state
+  var heroId = _crosshairMode === 'hero' ? _crosshairSelectedHero : null;
+  var adsGlobal = (typeof window.loadCrosshairADSGlobal === 'function') ? window.loadCrosshairADSGlobal() : { copyPrimary: true };
+  var adsHero = (heroId && typeof window.loadCrosshairADSHero === 'function') ? window.loadCrosshairADSHero(heroId) : {};
+
+  // Determine copyPrimary state
+  var copyPrimary = adsGlobal.copyPrimary !== false;
+  if (_crosshairMode === 'hero' && adsHero.copyPrimary !== undefined) {
+    copyPrimary = adsHero.copyPrimary !== false;
+  }
+
+  // Copy Primary toggle row
+  var copyRow = document.createElement('div');
+  copyRow.className = 'crosshair-ads-copy-row';
+  var copyLabel = document.createElement('div');
+  copyLabel.className = 'crosshair-setting-label';
+  copyLabel.textContent = 'Copy Primary';
+  var copyCtrl = document.createElement('div');
+  copyCtrl.className = 'crosshair-setting-control';
+  var copyToggle = document.createElement('div');
+  copyToggle.className = 'ch-toggle';
+  copyToggle.setAttribute('data-key', 'copyPrimary');
+  if (copyPrimary) copyToggle.classList.add('active');
+  copyCtrl.appendChild(copyToggle);
+  copyRow.appendChild(copyLabel);
+  copyRow.appendChild(copyCtrl);
+  adsSection.appendChild(copyRow);
+
+  // If not copying primary, show ADS preview + full ADS settings grid
+  if (!copyPrimary) {
+    var adsResolved = (typeof window.resolveADSCrosshairConfig === 'function')
+      ? window.resolveADSCrosshairConfig(heroId)
+      : null;
+    if (!adsResolved) adsResolved = Object.assign({}, primaryConfig);
+
+    // ADS preview box
+    var adsPreviewBox = document.createElement('div');
+    adsPreviewBox.className = 'crosshair-preview-box';
+    adsPreviewBox.id = 'crosshairADSPreview';
+    adsSection.appendChild(adsPreviewBox);
+    _chBuildPreview(adsResolved, adsPreviewBox);
+
+    var adsGrid = document.createElement('div');
+    adsGrid.id = 'crosshairADSGrid';
+    adsGrid.className = 'crosshair-settings-grid';
+
+    for (var s = 0; s < CROSSHAIR_SETTINGS.length; s++) {
+      var setting = CROSSHAIR_SETTINGS[s];
+      if (setting.visible && !setting.visible(adsResolved)) continue;
+
+      var value = adsResolved[setting.key];
+
+      var label = document.createElement('div');
+      label.className = 'crosshair-setting-label';
+      label.textContent = setting.label;
+
+      var ctrl = document.createElement('div');
+      ctrl.className = 'crosshair-setting-control';
+      ctrl.setAttribute('data-key', setting.key);
+
+      if (setting.type === 'select') {
+        var sel = document.createElement('select');
+        sel.setAttribute('data-key', setting.key);
+        for (var o = 0; o < setting.options.length; o++) {
+          var opt = document.createElement('option');
+          opt.value = setting.options[o].value;
+          opt.textContent = setting.options[o].label;
+          sel.appendChild(opt);
+        }
+        sel.value = value || setting.options[0].value;
+        ctrl.appendChild(sel);
+      } else if (setting.type === 'color') {
+        var colorInput = document.createElement('input');
+        colorInput.type = 'color';
+        colorInput.setAttribute('data-key', setting.key);
+        colorInput.value = value || '#00ff88';
+        ctrl.appendChild(colorInput);
+      } else if (setting.type === 'range') {
+        var range = document.createElement('input');
+        range.type = 'range';
+        range.setAttribute('data-key', setting.key);
+        range.min = String(setting.min);
+        range.max = String(setting.max);
+        range.step = String(setting.step);
+        range.value = String(value != null ? value : setting.min);
+        var rangeVal = document.createElement('input');
+        rangeVal.type = 'number';
+        rangeVal.className = 'range-value';
+        rangeVal.setAttribute('data-key', setting.key);
+        rangeVal.min = String(setting.min);
+        rangeVal.max = String(setting.max);
+        rangeVal.step = String(setting.step);
+        rangeVal.value = String(setting.step < 1 ? parseFloat(range.value).toFixed(2) : range.value);
+        ctrl.appendChild(range);
+        ctrl.appendChild(rangeVal);
+      } else if (setting.type === 'toggle') {
+        var toggle = document.createElement('div');
+        toggle.className = 'ch-toggle';
+        toggle.setAttribute('data-key', setting.key);
+        if (value !== false) toggle.classList.add('active');
+        ctrl.appendChild(toggle);
+      }
+
+      adsGrid.appendChild(label);
+      adsGrid.appendChild(ctrl);
+    }
+    adsSection.appendChild(adsGrid);
+  }
+
+  content.appendChild(adsSection);
+}
+
+function _chADSGetCurrentDelta() {
+  if (_crosshairMode === 'hero' && _crosshairSelectedHero) {
+    return (typeof window.loadCrosshairADSHero === 'function') ? window.loadCrosshairADSHero(_crosshairSelectedHero) : {};
+  }
+  return (typeof window.loadCrosshairADSGlobal === 'function') ? window.loadCrosshairADSGlobal() : { copyPrimary: true };
+}
+
+function _chADSSaveCurrentDelta(delta) {
+  if (_crosshairMode === 'hero' && _crosshairSelectedHero) {
+    if (typeof window.saveCrosshairADSHero === 'function') window.saveCrosshairADSHero(_crosshairSelectedHero, delta);
+  } else {
+    if (typeof window.saveCrosshairADSGlobal === 'function') window.saveCrosshairADSGlobal(delta);
+  }
+}
+
+// Keys that affect which settings are visible — changing these rebuilds the grid
+var _CH_VISIBILITY_KEYS = { style: true, showAccuracy: true, showDot: true, showOutline: true, showOuterLines: true };
+
+function _chADSHandleChange(key, value) {
+  var delta = _chADSGetCurrentDelta();
+  delta[key] = value;
+  _chADSSaveCurrentDelta(delta);
+
+  // If this key affects which settings are visible, rebuild the ADS section
+  if (_CH_VISIBILITY_KEYS[key]) {
+    var resolved = _chResolveForEditor();
+    _chBuildADSSection(resolved);
+    return;
+  }
+
+  // Otherwise just update the ADS preview
+  var heroId = _crosshairMode === 'hero' ? _crosshairSelectedHero : null;
+  var adsResolved = (typeof window.resolveADSCrosshairConfig === 'function')
+    ? window.resolveADSCrosshairConfig(heroId) : null;
+  if (adsResolved) {
+    var adsPreview = document.getElementById('crosshairADSPreview');
+    if (adsPreview) _chBuildPreview(adsResolved, adsPreview);
+  }
+}
+
+function _chADSHandleCopyPrimary(isActive) {
+  var delta = _chADSGetCurrentDelta();
+  delta.copyPrimary = isActive;
+  _chADSSaveCurrentDelta(delta);
+  // Rebuild ADS section to show/hide settings grid
+  var resolved = _chResolveForEditor();
+  _chBuildADSSection(resolved);
+}
+
+function _chHandleChange(key, value) {
+  // Update delta
+  var delta = _chGetCurrentDelta();
+  delta[key] = value;
+  _chSaveCurrentDelta(delta);
+
+  // Apply to live crosshair
+  var currentHero = (typeof window.getCurrentHeroId === 'function') ? window.getCurrentHeroId() : null;
+  var liveConfig = window.resolveCrosshairConfig(currentHero);
+  window.applyCrosshairConfig(liveConfig);
+
+  // If this key changes which settings are visible, rebuild the whole editor
+  if (_CH_VISIBILITY_KEYS[key]) {
+    populateCrosshairEditor();
+    return;
+  }
+
+  // Otherwise just update preview + override highlighting
+  var resolved = _chResolveForEditor();
+  _chBuildPreview(resolved);
+
+  if (_crosshairMode === 'hero') {
+    var globalResolved = window.resolveCrosshairConfig(null);
+    var labels = document.querySelectorAll('#crosshairGrid .crosshair-setting-label');
+    // Match labels to their corresponding visible settings
+    var visIdx = 0;
+    for (var i = 0; i < CROSSHAIR_SETTINGS.length; i++) {
+      var setting = CROSSHAIR_SETTINGS[i];
+      if (setting.visible && !setting.visible(resolved)) continue;
+      if (visIdx < labels.length) {
+        labels[visIdx].classList.toggle('overridden', resolved[setting.key] !== globalResolved[setting.key]);
+      }
+      visIdx++;
+    }
+  }
+}
+
+// Delegated input handlers for crosshair editor controls
+(function () {
+  document.addEventListener('input', function (e) {
+    var el = e.target;
+    // Handle both primary grid and ADS grid
+    if (!el.closest('#crosshairGrid') && !el.closest('#crosshairADSGrid')) return;
+    var isADS = !!el.closest('#crosshairADSGrid');
+    var key = el.getAttribute('data-key');
+    if (!key) return;
+
+    var setting = null;
+    for (var i = 0; i < CROSSHAIR_SETTINGS.length; i++) {
+      if (CROSSHAIR_SETTINGS[i].key === key) { setting = CROSSHAIR_SETTINGS[i]; break; }
+    }
+    if (!setting) return;
+
+    if (setting.type === 'range') {
+      var numVal = parseFloat(el.value);
+      // Clamp to valid range
+      numVal = Math.max(setting.min, Math.min(setting.max, numVal));
+      if (isNaN(numVal)) numVal = setting.min;
+      // Bidirectional sync: detect whether slider or number input changed
+      if (el.type === 'number') {
+        // Number input changed → update slider
+        var slider = el.parentElement.querySelector('input[type="range"]');
+        if (slider) slider.value = String(numVal);
+      } else {
+        // Slider changed → update number input
+        var numInput = el.parentElement.querySelector('input.range-value');
+        if (numInput) numInput.value = setting.step < 1 ? numVal.toFixed(2) : String(numVal);
+      }
+      if (isADS) {
+        _chADSHandleChange(key, numVal);
+      } else {
+        _chHandleChange(key, numVal);
+      }
+    } else if (setting.type === 'color') {
+      if (isADS) {
+        _chADSHandleChange(key, el.value);
+      } else {
+        _chHandleChange(key, el.value);
+      }
+    } else if (setting.type === 'select') {
+      if (isADS) {
+        _chADSHandleChange(key, el.value);
+      } else {
+        _chHandleChange(key, el.value);
+      }
+    }
+  });
+
+  // Toggle click handler
+  document.addEventListener('click', function (e) {
+    if (!e.target.classList.contains('ch-toggle')) return;
+    var inPrimary = !!e.target.closest('#crosshairGrid');
+    var inADS = !!e.target.closest('#crosshairADSGrid');
+    var inADSCopy = !!e.target.closest('.crosshair-ads-copy-row');
+    if (!inPrimary && !inADS && !inADSCopy) return;
+    var key = e.target.getAttribute('data-key');
+    if (!key) return;
+    var isActive = e.target.classList.toggle('active');
+    if (inADSCopy && key === 'copyPrimary') {
+      _chADSHandleCopyPrimary(isActive);
+    } else if (inADS) {
+      _chADSHandleChange(key, isActive);
+    } else {
+      _chHandleChange(key, isActive);
+    }
+  });
+
+  // Mode toggle
+  document.addEventListener('click', function (e) {
+    if (!e.target.classList.contains('crosshair-mode-btn')) return;
+    var mode = e.target.getAttribute('data-mode');
+    if (!mode || mode === _crosshairMode) return;
+    _crosshairMode = mode;
+    populateCrosshairEditor();
+  });
+
+  // Hero chip click
+  document.addEventListener('click', function (e) {
+    if (!e.target.classList.contains('crosshair-hero-chip')) return;
+    var heroId = e.target.getAttribute('data-hero-id');
+    if (!heroId) return;
+    _crosshairSelectedHero = heroId;
+    populateCrosshairEditor();
+  });
+
+  // Reset button
+  document.addEventListener('click', function (e) {
+    if (e.target.id !== 'crosshairResetBtn') return;
+    var msg = _crosshairMode === 'hero'
+      ? 'Reset crosshair for this hero to global defaults (including ADS)?'
+      : 'Reset all global crosshair settings to defaults (including ADS)?';
+    if (!confirm(msg)) return;
+
+    if (_crosshairMode === 'hero' && _crosshairSelectedHero) {
+      window.resetCrosshairHero(_crosshairSelectedHero);
+      if (typeof window.resetCrosshairADSHero === 'function') window.resetCrosshairADSHero(_crosshairSelectedHero);
+    } else {
+      window.resetCrosshairGlobal();
+      if (typeof window.resetCrosshairADSGlobal === 'function') window.resetCrosshairADSGlobal();
+    }
+
+    // Re-apply to live crosshair
+    var currentHero = (typeof window.getCurrentHeroId === 'function') ? window.getCurrentHeroId() : null;
+    var liveConfig = window.resolveCrosshairConfig(currentHero);
+    window.applyCrosshairConfig(liveConfig);
+
+    populateCrosshairEditor();
   });
 })();
 
