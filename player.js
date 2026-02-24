@@ -45,7 +45,7 @@
 (function () {
 
   var DEFAULT_HITBOX_CONFIG = [
-    { name: "head",  width: 0.5, height: 0.5, depth: 0.5, offsetX: 0, offsetY: 2.95, offsetZ: 0, damageMultiplier: 2.0 },
+    { name: "head",  isHead: true, width: 0.5, height: 0.5, depth: 0.5, offsetX: 0, offsetY: 2.95, offsetZ: 0, damageMultiplier: 2.0 },
     { name: "torso", width: 0.6, height: 0.9, depth: 0.5, offsetX: 0, offsetY: 2.05, offsetZ: 0, damageMultiplier: 1.0 },
     { name: "legs",  width: 0.5, height: 1.1, depth: 0.5, offsetX: 0, offsetY: 0.55, offsetZ: 0, damageMultiplier: 0.75 }
   ];
@@ -80,6 +80,8 @@
     this.health = this.maxHealth;
     this.alive = true;
     this.lastDamagedAt = -Infinity;
+    this.healthRegen = (typeof opts.healthRegen === 'number') ? opts.healthRegen : 0;
+    this.healthRegenDelay = (typeof opts.healthRegenDelay === 'number') ? opts.healthRegenDelay : 5;
 
     // --- Weapon ---
     if (opts.weapon instanceof Weapon) {
@@ -117,6 +119,8 @@
     this._hitboxConfig = DEFAULT_HITBOX_CONFIG;
     this._hitSegments = [];
     this._hitboxYaw = 0;  // Player's own facing yaw (set by game mode, independent of visual mesh rotation)
+    this._headSegment = null;
+    this._bodyCenter = new THREE.Vector3();
     this._buildHitSegments();
 
     // Place mesh at initial position
@@ -274,6 +278,7 @@
 
   Player.prototype._buildHitSegments = function () {
     this._hitSegments = [];
+    this._headSegment = null;
     for (var i = 0; i < this._hitboxConfig.length; i++) {
       var cfg = this._hitboxConfig[i];
       var shape = cfg.shape || 'box';
@@ -315,6 +320,11 @@
           damageMultiplier: cfg.damageMultiplier || 1.0
         });
       }
+      // Propagate isHead flag and store head segment reference
+      if (cfg.isHead) {
+        this._hitSegments[this._hitSegments.length - 1].isHead = true;
+        this._headSegment = this._hitSegments[this._hitSegments.length - 1];
+      }
     }
   };
 
@@ -342,10 +352,30 @@
         seg.yaw = yaw;
       }
     }
+
+    // Compute body center of mass (average of all segment centers)
+    if (this._hitSegments.length > 0) {
+      var bcx = 0, bcy = 0, bcz = 0;
+      for (var j = 0; j < this._hitSegments.length; j++) {
+        bcx += this._hitSegments[j].center.x;
+        bcy += this._hitSegments[j].center.y;
+        bcz += this._hitSegments[j].center.z;
+      }
+      var n = this._hitSegments.length;
+      this._bodyCenter.set(bcx / n, bcy / n, bcz / n);
+    }
   };
 
   Player.prototype.getHitSegments = function () {
     return this._hitSegments;
+  };
+
+  Player.prototype.getHeadPosition = function () {
+    return this._headSegment ? this._headSegment.center : this._bodyCenter;
+  };
+
+  Player.prototype.getBodyCenter = function () {
+    return this._bodyCenter;
   };
 
   // --- Weapon Model Swap ---

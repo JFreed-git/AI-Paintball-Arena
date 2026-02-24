@@ -166,6 +166,14 @@
     return this.player.getHitSegments();
   };
 
+  TrainingBot.prototype.getBodyCenter = function () {
+    return this.player ? this.player.getBodyCenter() : null;
+  };
+
+  TrainingBot.prototype.getHeadPosition = function () {
+    return this.player ? this.player.getHeadPosition() : null;
+  };
+
   TrainingBot.prototype.destroy = function () {
     if (this.player) {
       this.player.destroy();

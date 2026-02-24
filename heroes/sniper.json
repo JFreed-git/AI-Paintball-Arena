@@ -11,6 +11,7 @@
   "hitbox": [
     {
       "name": "head",
+      "isHead": true,
       "shape": "sphere",
       "offsetX": 0,
       "offsetY": 2.1,

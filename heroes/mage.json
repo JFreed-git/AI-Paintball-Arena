@@ -20,6 +20,7 @@
       "offsetY": 1.75,
       "offsetZ": 0,
       "damageMultiplier": 2,
+      "isHead": true,
       "radius": 0.35
     },
     {
@@ -77,7 +78,8 @@
       "params": {
         "coneAngle": 5,
         "maxRange": 100,
-        "turnRate": 20
+        "turnRate": 20,
+        "targetHead": true
       }
     },
     {

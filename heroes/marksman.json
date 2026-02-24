@@ -8,9 +8,14 @@
   "walkSpeed": 0,
   "sprintSpeed": 0,
   "jumpVelocity": 0,
+  "sprintStamina": 0,
+  "staminaDrain": 0,
+  "staminaRegen": 0,
+  "staminaRegenDelay": 0,
   "hitbox": [
     {
       "name": "head",
+      "isHead": true,
       "shape": "sphere",
       "offsetX": 0,
       "offsetY": 1.75,
@@ -34,7 +39,7 @@
     "cooldownMs": 700,
     "magSize": 30,
     "reloadTimeSec": 2.5,
-    "damage": 12,
+    "damage": 15,
     "spreadRad": 0,
     "sprintSpreadRad": 0.02,
     "maxRange": 200,

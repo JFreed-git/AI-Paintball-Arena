@@ -8,9 +8,14 @@
   "walkSpeed": 0,
   "sprintSpeed": 0,
   "jumpVelocity": 0,
+  "sprintStamina": 0,
+  "staminaDrain": 0,
+  "staminaRegen": 0,
+  "staminaRegenDelay": 0,
   "hitbox": [
     {
       "name": "head_hitbox",
+      "isHead": true,
       "shape": "box",
       "offsetX": 0,
       "offsetY": 2.1,
@@ -37,7 +42,7 @@
     "cooldownMs": 600,
     "magSize": 4,
     "reloadTimeSec": 3,
-    "damage": 13,
+    "damage": 6,
     "spreadRad": 0.1,
     "sprintSpreadRad": 0.2,
     "maxRange": 60,
@@ -79,7 +84,7 @@
     {
       "id": "multiPellet",
       "params": {
-        "count": 8
+        "count": 16
       }
     }
   ],
@@ -89,11 +94,12 @@
       "id": "grappleHook",
       "name": "Grapple",
       "key": "secondaryDown",
-      "cooldownMs": 8000,
+      "cooldownMs": 6000,
       "duration": 1500,
       "params": {
         "maxRange": 30,
-        "pullSpeed": 20
+        "pullSpeed": 10,
+        "pullStopDistance": 3
       }
     }
   ],

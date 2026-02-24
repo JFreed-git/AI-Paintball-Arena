@@ -35,13 +35,13 @@
     meleeOnly:       { name: 'Melee Only (Legacy)', params: [] },
     meleeWeapon:     { name: 'Melee Weapon',        params: [] },
     ignoreHeadshots: { name: 'Ignore Headshots',    params: [] },
-    lockOnTracking:  { name: 'Lock-On Tracking',  params: ['coneAngle', 'maxRange', 'turnRate'] },
+    lockOnTracking:  { name: 'Lock-On Tracking',  params: ['coneAngle', 'maxRange', 'turnRate', 'targetHead'] },
     burstFire:       { name: 'Burst Fire',         params: ['count', 'delayMs'] },
     manaCostPerShot: { name: 'Mana Cost/Shot',     params: ['cost'] },
     multiPellet:     { name: 'Multi-Pellet',       params: ['count'] }
   };
   var _weaponModifierDefaults = {
-    lockOnTracking:  { coneAngle: 15, maxRange: 60, turnRate: 3.0 },
+    lockOnTracking:  { coneAngle: 15, maxRange: 60, turnRate: 3.0, targetHead: false },
     burstFire:       { count: 3, delayMs: 80 },
     manaCostPerShot: { cost: 1 },
     multiPellet:     { count: 1 }
@@ -75,7 +75,7 @@
   // Hitbox segment state (now includes offsetX, offsetZ, shape, radius)
   // shape: 'box' (default), 'sphere', 'cylinder', 'capsule'
   var _hitboxSegments = [
-    { name: "head",  shape: "box", width: 0.5, height: 0.5, depth: 0.5, offsetX: 0, offsetY: 2.95, offsetZ: 0, damageMultiplier: 2.0 },
+    { name: "head",  isHead: true, shape: "box", width: 0.5, height: 0.5, depth: 0.5, offsetX: 0, offsetY: 2.95, offsetZ: 0, damageMultiplier: 2.0 },
     { name: "torso", shape: "box", width: 0.6, height: 0.9, depth: 0.5, offsetX: 0, offsetY: 2.05, offsetZ: 0, damageMultiplier: 1.0 },
     { name: "legs",  shape: "box", width: 0.5, height: 1.1, depth: 0.5, offsetX: 0, offsetY: 0.55, offsetZ: 0, damageMultiplier: 0.75 }
   ];
@@ -309,7 +309,7 @@
       var mesh = _hitboxPreviewMeshes[i];
       if (!mesh || !mesh.material) continue;
       var seg = _hitboxSegments[i];
-      var segColor = seg ? (segColors[seg.name] || defaultColor) : defaultColor;
+      var segColor = seg ? (seg.isHead ? 0xff4444 : (segColors[seg.name] || defaultColor)) : defaultColor;
 
       if (i === _selectedHitboxIndex) {
         mesh.material.wireframe = false;
@@ -1702,6 +1702,7 @@
           offsetZ: seg.offsetZ || 0,
           damageMultiplier: seg.damageMultiplier
         };
+        if (seg.isHead) out.isHead = true;
         if (shape === 'sphere') {
           out.radius = seg.radius || 0.25;
         } else if (shape === 'cylinder' || shape === 'capsule') {
@@ -1796,6 +1797,7 @@
           offsetZ: seg.offsetZ || 0,
           damageMultiplier: seg.damageMultiplier || 1.0
         };
+        if (seg.isHead) out.isHead = true;
         if (shape === 'sphere') {
           out.radius = seg.radius || 0.25;
         } else if (shape === 'cylinder' || shape === 'capsule') {
@@ -1810,7 +1812,7 @@
       });
     } else {
       _hitboxSegments = [
-        { name: "head",  shape: "box", width: 0.5, height: 0.5, depth: 0.5, offsetX: 0, offsetY: 2.95, offsetZ: 0, damageMultiplier: 2.0 },
+        { name: "head",  isHead: true, shape: "box", width: 0.5, height: 0.5, depth: 0.5, offsetX: 0, offsetY: 2.95, offsetZ: 0, damageMultiplier: 2.0 },
         { name: "torso", shape: "box", width: 0.6, height: 0.9, depth: 0.5, offsetX: 0, offsetY: 2.05, offsetZ: 0, damageMultiplier: 1.0 },
         { name: "legs",  shape: "box", width: 0.5, height: 1.1, depth: 0.5, offsetX: 0, offsetY: 0.55, offsetZ: 0, damageMultiplier: 0.75 }
       ];
@@ -2083,7 +2085,7 @@
 
     for (var si = 0; si < _hitboxSegments.length; si++) {
       var seg = _hitboxSegments[si];
-      var segColor = segColors[seg.name] || defaultColor;
+      var segColor = seg.isHead ? 0xff4444 : (segColors[seg.name] || defaultColor);
       var geom = buildHitboxGeometry(seg);
       var mat = new THREE.MeshBasicMaterial({ color: segColor, wireframe: true, transparent: true, opacity: 0.3 });
       var mesh = new THREE.Mesh(geom, mat);
@@ -2238,7 +2240,10 @@
       var linkLabel = linkedParts.length > 0
         ? ' <span style="color:#44ddff;font-size:11px;font-weight:normal">[linked]</span>'
         : '';
-      header.innerHTML = '<span>' + (seg.name || 'segment').toUpperCase() + ' #' + (i + 1) + linkLabel + '</span>';
+      var headLabel = seg.isHead
+        ? ' <span style="color:#ff4444;font-size:11px;font-weight:bold">[HEAD]</span>'
+        : '';
+      header.innerHTML = '<span>' + (seg.name || 'segment').toUpperCase() + ' #' + (i + 1) + headLabel + linkLabel + '</span>';
       var removeBtn = document.createElement('button');
       removeBtn.className = 'wmb-part-remove';
       removeBtn.textContent = 'Remove';
@@ -2293,6 +2298,34 @@
       shapeRow.appendChild(shapeLbl);
       shapeRow.appendChild(shapeSelect);
       div.appendChild(shapeRow);
+
+      // isHead checkbox — only one segment can be head at a time
+      var headRow = document.createElement('div');
+      headRow.className = 'dev-field';
+      var headLbl = document.createElement('label');
+      headLbl.textContent = 'Is Head';
+      var headChk = document.createElement('input');
+      headChk.type = 'checkbox';
+      headChk.checked = !!seg.isHead;
+      headChk.addEventListener('change', (function (segRef, idx) {
+        return function () {
+          pushUndo();
+          if (headChk.checked) {
+            // Uncheck all other segments
+            for (var hi = 0; hi < _hitboxSegments.length; hi++) {
+              _hitboxSegments[hi].isHead = false;
+            }
+            segRef.isHead = true;
+          } else {
+            segRef.isHead = false;
+          }
+          renderHitboxSegmentList();
+          updateHeroPreview();
+        };
+      })(seg, i));
+      headRow.appendChild(headLbl);
+      headRow.appendChild(headChk);
+      div.appendChild(headRow);
 
       var fields = getFieldsForShape(seg.shape || 'box');
 
@@ -3561,7 +3594,7 @@
       { label: 'Stamina', id: 'hubStamina', value: hero.sprintStamina || 0, step: 1, isMovement: true, baseVal: bl.sprintStamina || 100 },
       { label: 'Drain/s', id: 'hubStaminaDrain', value: hero.staminaDrain || 0, step: 0.5, isMovement: true, baseVal: bl.staminaDrain || 10 },
       { label: 'Regen/s', id: 'hubStaminaRegen', value: hero.staminaRegen || 0, step: 0.5, isMovement: true, baseVal: bl.staminaRegen || 15 },
-      { label: 'Regen Delay', id: 'hubStaminaRegenDelay', value: hero.staminaRegenDelay || 0, step: 0.1, isMovement: true, baseVal: bl.staminaRegenDelay || 0 }
+      { label: 'Stam. Delay', id: 'hubStaminaRegenDelay', value: hero.staminaRegenDelay || 0, step: 0.1, isMovement: true, baseVal: bl.staminaRegenDelay || 0 }
     ];
     for (var i = 0; i < stats.length; i++) {
       var s = stats[i];
@@ -3905,9 +3938,19 @@
     }
     if (abilitySubview) abilitySubview.classList.add('hidden');
 
-    // Show only weapon-related form sections
-    showFormSectionsForGroup(['weapon']);
+    // Show weapon + melee form sections (melee-only heroes need the melee group visible)
+    showFormSectionsForGroup(['weapon', 'melee']);
     toggleMeleeOnlyFields();
+
+    // Auto-expand any collapsed section headers so fields are immediately visible
+    var wepHeaders = document.querySelectorAll('#heroEditorForm .dev-section-header');
+    wepHeaders.forEach(function (h) {
+      var c = h.nextElementSibling;
+      if (h.style.display !== 'none') {
+        h.classList.remove('collapsed');
+        if (c && c.classList.contains('dev-section-content')) c.classList.remove('collapsed');
+      }
+    });
 
     // Hide editor list (hero select dropdown) and form action buttons
     var editorList = document.getElementById('heroEditorList');
@@ -4452,7 +4495,11 @@
         }
         html += '<div class="ability-param-row">';
         html += '<label>' + escapeHtml(pk) + '</label>';
-        html += '<input type="number" class="wmod-param-input" data-param-key="' + escapeAttr(pk) + '" value="' + escapeAttr(String(pv)) + '" step="any">';
+        if (typeof pv === 'boolean') {
+          html += '<input type="checkbox" class="wmod-param-bool" data-param-key="' + escapeAttr(pk) + '"' + (pv ? ' checked' : '') + '>';
+        } else {
+          html += '<input type="number" class="wmod-param-input" data-param-key="' + escapeAttr(pk) + '" value="' + escapeAttr(String(pv)) + '" step="any">';
+        }
         html += '</div>';
       }
       html += '</div>';
@@ -4475,7 +4522,7 @@
     var backBtn = document.getElementById('wmodBackToHub');
     if (backBtn) backBtn.addEventListener('click', function () { backToHub(); });
 
-    // Wire param inputs
+    // Wire param inputs (number)
     var paramInputs = container.querySelectorAll('.wmod-param-input');
     for (var pi2 = 0; pi2 < paramInputs.length; pi2++) {
       paramInputs[pi2].addEventListener('change', function () {
@@ -4483,6 +4530,17 @@
         if (!_stashedWeaponModifiers[index]) return;
         if (!_stashedWeaponModifiers[index].params) _stashedWeaponModifiers[index].params = {};
         _stashedWeaponModifiers[index].params[key] = parseFloat(this.value) || 0;
+      });
+    }
+
+    // Wire param inputs (boolean checkbox)
+    var paramBools = container.querySelectorAll('.wmod-param-bool');
+    for (var pb = 0; pb < paramBools.length; pb++) {
+      paramBools[pb].addEventListener('change', function () {
+        var key = this.getAttribute('data-param-key');
+        if (!_stashedWeaponModifiers[index]) return;
+        if (!_stashedWeaponModifiers[index].params) _stashedWeaponModifiers[index].params = {};
+        _stashedWeaponModifiers[index].params[key] = this.checked;
       });
     }
 
@@ -4695,7 +4753,7 @@
     grid.innerHTML = '';
 
     // Global Baseline card — always first
-    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100, staminaDrain: 10, staminaRegen: 15, staminaRegenDelay: 0 };
+    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100, staminaDrain: 10, staminaRegen: 15, staminaRegenDelay: 0, healthRegen: 10, healthRegenDelay: 5 };
     var globalCard = document.createElement('div');
     globalCard.className = 'gallery-card gallery-card-global';
 
@@ -4933,7 +4991,7 @@
     var container = document.getElementById('heroHubContent');
     if (!container) return;
 
-    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100, staminaDrain: 10, staminaRegen: 15, staminaRegenDelay: 0 };
+    var bl = window.HERO_BASELINE || { walkSpeed: 4.5, sprintSpeed: 8.5, jumpVelocity: 8.5, sprintStamina: 100, staminaDrain: 10, staminaRegen: 15, staminaRegenDelay: 0, healthRegen: 10, healthRegenDelay: 5 };
     var html = '';
 
     // Header
@@ -4963,7 +5021,9 @@
       { label: 'Sprint Stamina', id: 'globalStamina', value: bl.sprintStamina || 100, step: 1 },
       { label: 'Stamina Drain/s', id: 'globalStaminaDrain', value: bl.staminaDrain || 10, step: 0.5 },
       { label: 'Stamina Regen/s', id: 'globalStaminaRegen', value: bl.staminaRegen || 15, step: 0.5 },
-      { label: 'Regen Delay (s)', id: 'globalStaminaRegenDelay', value: bl.staminaRegenDelay || 0, step: 0.1 }
+      { label: 'Stam. Regen Delay (s)', id: 'globalStaminaRegenDelay', value: bl.staminaRegenDelay || 0, step: 0.1 },
+      { label: 'Health Regen/s', id: 'globalHealthRegen', value: bl.healthRegen || 10, step: 0.5 },
+      { label: 'Health Regen Delay (s)', id: 'globalHealthRegenDelay', value: bl.healthRegenDelay || 5, step: 0.1 }
     ];
     for (var i = 0; i < stats.length; i++) {
       var s = stats[i];
@@ -4994,7 +5054,9 @@
         sprintStamina: parseFloat(document.getElementById('globalStamina').value) || 100,
         staminaDrain: parseFloat(document.getElementById('globalStaminaDrain').value) || 10,
         staminaRegen: parseFloat(document.getElementById('globalStaminaRegen').value) || 15,
-        staminaRegenDelay: parseFloat(document.getElementById('globalStaminaRegenDelay').value) || 0
+        staminaRegenDelay: parseFloat(document.getElementById('globalStaminaRegenDelay').value) || 0,
+        healthRegen: parseFloat(document.getElementById('globalHealthRegen').value) || 10,
+        healthRegenDelay: parseFloat(document.getElementById('globalHealthRegenDelay').value) || 5
       };
 
       var saveP;
@@ -5021,7 +5083,7 @@
     });
 
     // Live preview update on input change
-    var inputIds = ['globalWalk', 'globalSprint', 'globalJump', 'globalStamina', 'globalStaminaDrain', 'globalStaminaRegen', 'globalStaminaRegenDelay'];
+    var inputIds = ['globalWalk', 'globalSprint', 'globalJump', 'globalStamina', 'globalStaminaDrain', 'globalStaminaRegen', 'globalStaminaRegenDelay', 'globalHealthRegen', 'globalHealthRegenDelay'];
     inputIds.forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.addEventListener('input', function () {

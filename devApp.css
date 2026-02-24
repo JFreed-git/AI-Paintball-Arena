@@ -1786,7 +1786,8 @@ body {
 }
 
 #heroEditorView.viewport-mode #heroEditorForm {
-    max-width: 600px;
+    max-width: none;
+    max-height: none;
 }
 
 #heroEditorView.viewport-mode .dev-section-header {
@@ -1934,6 +1935,13 @@ body {
     border-radius: 4px;
     font-size: 12px;
     outline: none;
+}
+
+.ability-param-row input[type="checkbox"] {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    accent-color: #00ff88;
 }
 
 .ability-param-row input:focus {

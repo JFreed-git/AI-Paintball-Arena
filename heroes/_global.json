@@ -6,5 +6,7 @@
   "sprintStamina": 100,
   "staminaDrain": 25,
   "staminaRegen": 15,
-  "staminaRegenDelay": 2
+  "staminaRegenDelay": 2,
+  "healthRegen": 10,
+  "healthRegenDelay": 5
 }

@@ -51,12 +51,15 @@ Each hero defines an array of named hitbox segments in their JSON. Segments have
 | `cylinder` | radius, height | Y-axis aligned finite cylinder with flat caps |
 | `capsule` | radius, height | Y-axis aligned, height includes hemispherical caps. Enforces `height >= 2*radius`. |
 
-**Common fields (all shapes):** name, shape, offsetX, offsetY, offsetZ, damageMultiplier.
+**Common fields (all shapes):** name, shape, offsetX, offsetY, offsetZ, damageMultiplier, isHead.
 
 - Offsets position the segment center relative to the player's feet. Offsets are **rotated by the player's yaw** so off-center hitboxes follow the player's facing direction.
 - `damageMultiplier` scales damage on hit (e.g. headshots deal more, legshots deal less)
-- Segments are repositioned each frame in `Player._updateHitboxes()`: reads yaw from `_hitboxYaw`, rotates offsets by yaw, updates center Vector3 for all shapes. `_hitboxYaw` is set by each game mode from the player's camera direction (human players) or by `faceToward()` (AI/bots).
+- `isHead` (boolean, optional) — designates the head segment. Only one segment per hero should have `isHead: true`. Used by lock-on projectile targeting and debug hitbox coloring (always red regardless of segment name). At runtime, `Player._buildHitSegments()` propagates `isHead` from the config and stores a `_headSegment` reference.
+- Segments are repositioned each frame in `Player._updateHitboxes()`: reads yaw from `_hitboxYaw`, rotates offsets by yaw, updates center Vector3 for all shapes. After positioning all segments, computes `_bodyCenter` (average of all segment centers) for use by lock-on targeting. `_hitboxYaw` is set by each game mode from the player's camera direction (human players) or by `faceToward()` (AI/bots).
 - `Player.getHitSegments()` returns the positioned segments — `testHitSegments()` in `projectiles.js` dispatches by shape to the appropriate ray intersection function
+- `Player.getBodyCenter()` returns the computed body center of mass (live Vector3, no allocation)
+- `Player.getHeadPosition()` returns the head segment center, or falls back to body center if no head segment is designated
 - Ray intersection functions in `projectiles.js`: `rayHitsSphereDetailed()`, `rayHitsCylinder()`, `rayHitsCapsule()`, `rayHitsOBB()`
 - `buildCapsuleGeometry()` in `player.js` — Three.js r128 has no CapsuleGeometry, so this uses `LatheGeometry`
 
@@ -69,9 +72,9 @@ Weapons can fire either visible traveling projectiles or instant hitscan, contro
 - `updateProjectiles(dt)` advances all projectiles each frame: applies gravity, ray-tests against solids (wall collision) and target segments (hit test), calls `onHit` with `damageMultiplier`
 - `clearAllProjectiles()` removes all on round/mode end
 
-**Lock-on projectile tracking:** A weapon's config can include a `lockOn` object with `coneAngle`, `maxRange`, and `turnRate`. When present, `sharedFireWeapon()` finds the nearest enemy within the cone at fire time and stores `lockOnTarget` on the projectile. `updateProjectiles()` slerp-blends the projectile's velocity toward the target each frame. See the Mage's weapon modifiers for an example.
+**Lock-on projectile tracking:** A weapon's config can include a `lockOn` object with `coneAngle`, `maxRange`, `turnRate`, and `targetHead`. When present, `sharedFireWeapon()` finds the nearest enemy within the cone at fire time (using `getBodyCenter()` for target position) and stores `lockOnTarget` on the projectile. `updateProjectiles()` slerp-blends the projectile's velocity toward the target each frame. Default guidance aims at the target's body center (`getBodyCenter()`); when `targetHead: true`, guidance aims at the head segment center (`getHeadPosition()`). See the Mage's weapon modifiers for an example.
 
-**LAN networking:** Host sends `{o, d, c, s, g}` (origin, direction, color, speed, gravity) for projectile shots; client spawns visual-only projectiles. Legacy hitscan format `{o, e, c}` still supported.
+**LAN networking:** Host sends `{o, d, c, s, g}` (origin, direction, color, speed, gravity) for projectile shots, plus lock-on fields `{lt, ltr, lth}` (target player ID, turn rate, target-head flag) when applicable. Client spawns visual-only projectiles with the same tracking behavior. Legacy hitscan format `{o, e, c}` still supported.
 
 ### Melee System
 
@@ -104,7 +107,7 @@ Centralized, mode-agnostic target discovery. Each game mode registers a provider
 **Provider signature:** `function(excludeEntity, team) → [{ entity, id, team }]`
 
 **Return shape:** Each element has:
-- `entity` — the hittable object. Implements `.alive`, `.position`, `.getHitSegments()`, `.takeDamage()`.
+- `entity` — the hittable object. Implements `.alive`, `.position`, `.getHitSegments()`, `.takeDamage()`. Optionally `.getBodyCenter()` and `.getHeadPosition()` for lock-on projectile targeting (both `Player` and `TrainingBot` provide these).
 - `id` — string for kill attribution. FFA socket ID, or synthetic `"bot_0"` / `"target_3"`.
 - `team` — number (0 = no team). Used for TDM teammate filtering.
 
@@ -215,7 +218,7 @@ Each modifier has an `id` and optional `params`. Handlers are registered statica
 | `meleeOnly` | (Legacy) | Left-click triggers melee swing instead of firing. Sets `weapon.meleeOnly` and `weapon.isMelee`. |
 | `meleeWeapon` | Slicer | Weapon fires through the standard weapon pipeline as short-range hitscan. Sets `weapon.isMelee`. |
 | `ignoreHeadshots` | Slicer | All hits deal base damage — headshot multipliers are ignored. Sets `weapon.ignoreHeadshots`. |
-| `lockOnTracking` | Mage | Projectiles track nearest enemy in aim cone. Sets `weapon.lockOn`. |
+| `lockOnTracking` | Mage | Projectiles track nearest enemy in aim cone. Sets `weapon.lockOn`. Params: `coneAngle`, `maxRange`, `turnRate`, `targetHead` (boolean — aim at head segment instead of body center). |
 | `burstFire` | Marksman | Multiple shots per trigger pull. Sets `weapon.burst`. |
 | `manaCostPerShot` | Mage | Gates firing on mana instead of ammo. Sets `weapon.manaCostPerShot`. |
 | `multiPellet` | Brawler | Multiple pellets per shot. Sets `weapon.pellets`. |

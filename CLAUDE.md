@@ -23,7 +23,7 @@ All JS files use IIFEs `(function() { ... })()` for scope isolation. Public APIs
 
 ### Shared Globals
 
-`game.js` creates the Three.js `scene`, `camera`, and `renderer` as bare globals. Every other module reads/writes these directly. The camera position doubles as the local player's world position — there is no separate player entity for the local player in single-player mode.
+`game.js` creates the Three.js `scene`, `camera`, and `renderer` as bare globals. Every other module reads/writes these directly. The local player is a full `Player` instance (same as bots/remote players) with `cameraAttached: true` — this hides the mesh and syncs the camera position to/from the player entity. Look direction comes from the camera rotation rather than the mesh.
 
 ## Key Rules
 

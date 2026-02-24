@@ -530,7 +530,8 @@
           for (var li = 0; li < projTargetEntities.length; li++) {
             var le = projTargetEntities[li];
             if (!le || !le.alive) continue;
-            var lePos = (typeof le.getPosition === 'function') ? le.getPosition() : (le.position || null);
+            var lePos = (typeof le.getBodyCenter === 'function') ? le.getBodyCenter() :
+                        ((typeof le.getPosition === 'function') ? le.getPosition() : (le.position || null));
             if (!lePos) continue;
             var toEnemy = lePos.clone().sub(origin);
             var enemyDist = toEnemy.length();
@@ -555,10 +556,11 @@
           tracerColor: tracerColor,
           origin: origin.clone(),
           lockOnTarget: lockOnTarget,
-          lockOnTurnRate: weapon.lockOn ? (weapon.lockOn.turnRate || 3.0) : 0
+          lockOnTurnRate: weapon.lockOn ? (weapon.lockOn.turnRate || 3.0) : 0,
+          lockOnTargetHead: weapon.lockOn ? !!weapon.lockOn.targetHead : false
         });
 
-        var projResult = { hit: false, dir: projDir, lockOnTarget: lockOnTarget, lockOnTurnRate: weapon.lockOn ? (weapon.lockOn.turnRate || 3.0) : 0 };
+        var projResult = { hit: false, dir: projDir, lockOnTarget: lockOnTarget, lockOnTurnRate: weapon.lockOn ? (weapon.lockOn.turnRate || 3.0) : 0, lockOnTargetHead: weapon.lockOn ? !!weapon.lockOn.targetHead : false };
         projResults.push(projResult);
 
         if (onPelletFired) {
@@ -710,7 +712,8 @@
       onHit: opts.onHit || null,
       origin: opts.origin ? opts.origin.clone() : opts.position.clone(),
       lockOnTarget: opts.lockOnTarget || null,
-      lockOnTurnRate: opts.lockOnTurnRate || 0
+      lockOnTurnRate: opts.lockOnTurnRate || 0,
+      lockOnTargetHead: opts.lockOnTargetHead || false
     });
   }
 
@@ -739,7 +742,8 @@
       origin: opts.position.clone(),
       visualOnly: true,
       lockOnTarget: opts.lockOnTarget || null,
-      lockOnTurnRate: opts.lockOnTurnRate || 0
+      lockOnTurnRate: opts.lockOnTurnRate || 0,
+      lockOnTargetHead: opts.lockOnTargetHead || false
     });
   }
 
@@ -760,7 +764,14 @@
         var lt = proj.lockOnTarget;
         var ltAlive = lt.alive !== undefined ? lt.alive : true;
         if (ltAlive) {
-          var ltPos = (typeof lt.getPosition === 'function') ? lt.getPosition() : (lt.position || null);
+          var ltPos;
+          if (proj.lockOnTargetHead && typeof lt.getHeadPosition === 'function') {
+            ltPos = lt.getHeadPosition();
+          } else if (typeof lt.getBodyCenter === 'function') {
+            ltPos = lt.getBodyCenter();
+          } else {
+            ltPos = (typeof lt.getPosition === 'function') ? lt.getPosition() : (lt.position || null);
+          }
           if (ltPos) {
             var toTarget = ltPos.clone().sub(proj.position).normalize();
             var speed = proj.velocity.length();

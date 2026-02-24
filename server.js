@@ -343,7 +343,9 @@ function ensureHeroesDir() {
       sprintStamina: 100,
       staminaDrain: 10,
       staminaRegen: 15,
-      staminaRegenDelay: 0
+      staminaRegenDelay: 0,
+      healthRegen: 10,
+      healthRegenDelay: 5
     }, null, 2), 'utf8');
   }
   var builtins = [

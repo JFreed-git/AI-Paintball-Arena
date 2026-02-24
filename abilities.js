@@ -371,7 +371,8 @@
     weapon.lockOn = {
       coneAngle: params.coneAngle || 15,
       maxRange: params.maxRange || 60,
-      turnRate: params.turnRate || 3.0
+      turnRate: params.turnRate || 3.0,
+      targetHead: !!params.targetHead
     };
   });
 

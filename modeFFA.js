@@ -1180,6 +1180,7 @@
                   if (state.players[pids[li]] && state.players[pids[li]].entity === pelletResult.lockOnTarget) {
                     shotData.lt = pids[li];
                     shotData.ltr = pelletResult.lockOnTurnRate || 0;
+                    if (pelletResult.lockOnTargetHead) shotData.lth = true;
                     break;
                   }
                 }
@@ -2255,6 +2256,7 @@
           if (data.lt && data.ltr && state.players[data.lt] && state.players[data.lt].entity) {
             vpOpts.lockOnTarget = state.players[data.lt].entity;
             vpOpts.lockOnTurnRate = data.ltr;
+            if (data.lth) vpOpts.lockOnTargetHead = true;
           }
           spawnVisualProjectile(vpOpts);
         }

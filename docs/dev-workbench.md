@@ -26,7 +26,7 @@ Four-view flow: **Gallery → Hub → Editor / Ability Sub-view**.
 - **Gallery**: All heroes as cards with rename/delete. "Create New Hero" button.
 - **Hub**: Full summary card (identity, stats as baseline + delta + effective, weapon, abilities with icons, action buttons). Click "Edit" for full editor, or click an ability for the Ability Sub-view.
 - **Ability Sub-view**: Dedicated editor for individual abilities (params, key, cooldown, duration).
-- **Editor**: Three-column layout — left sidebar (character/stats/weapon form), 3D viewport (orbit camera with floating toolbar for view mode/FP View), right panel (hitbox segments or body parts with undo/redo, click-to-select, drag-to-move, shape-specific resize handles). Both sidebars collapsible.
+- **Editor**: Three-column layout — left sidebar (character/stats/weapon form), 3D viewport (orbit camera with floating toolbar for view mode/FP View), right panel (hitbox segments or body parts with undo/redo, click-to-select, drag-to-move, shape-specific resize handles, isHead checkbox for head designation). Both sidebars collapsible.
 
 ### Weapon Model Builder (in `devHeroEditor.js`)
 Compose weapon models from box/cylinder parts with a live orbit-camera 3D preview. Register models into `WEAPON_MODEL_REGISTRY`.

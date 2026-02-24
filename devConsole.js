@@ -320,7 +320,7 @@
         var segments = (typeof p.getHitSegments === 'function') ? p.getHitSegments() : [];
         for (var s = 0; s < segments.length; s++) {
           var seg = segments[s];
-          var segColor = segColorMap[seg.name] || defaultSegColor;
+          var segColor = seg.isHead ? 0xff4444 : (segColorMap[seg.name] || defaultSegColor);
           var shape = seg.shape || 'box';
           var geom;
 

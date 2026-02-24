@@ -340,6 +340,15 @@ function updateFullPhysics(state, input, arena, dt) {
     }
   }
 
+  // Health regen: restore HP after delay since last damage
+  var hpRegenRate = state.healthRegen || 0;
+  if (hpRegenRate > 0 && state.alive && state.health < state.maxHealth) {
+    var secSinceDamage = (performance.now() - (state.lastDamagedAt || -Infinity)) / 1000;
+    if (secSinceDamage >= (state.healthRegenDelay || 5)) {
+      state.health = Math.min(state.maxHealth, state.health + hpRegenRate * dt);
+    }
+  }
+
   // Apply horizontal movement
   var speed = canSprint ? state.sprintSpeed : state.walkSpeed;
   if (dir.lengthSq() > 0) {

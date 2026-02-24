@@ -66,7 +66,9 @@
     sprintStamina: 100,
     staminaDrain: 10,
     staminaRegen: 15,
-    staminaRegenDelay: 0
+    staminaRegenDelay: 0,
+    healthRegen: 10,
+    healthRegenDelay: 5
   };
   window.HERO_BASELINE = DEFAULT_BASELINE;
 
@@ -305,6 +307,8 @@
       player.staminaDrain = (bl.staminaDrain || 10) + (hero.staminaDrain || 0);
       player.staminaRegen = (bl.staminaRegen || 15) + (hero.staminaRegen || 0);
       player.staminaRegenDelay = (bl.staminaRegenDelay || 0) + (hero.staminaRegenDelay || 0);
+      player.healthRegen = (bl.healthRegen || 10) + (hero.healthRegen || 0);
+      player.healthRegenDelay = (bl.healthRegenDelay || 5) + (hero.healthRegenDelay || 0);
     } else {
       player.walkSpeed = hero.walkSpeed;
       player.sprintSpeed = hero.sprintSpeed;
@@ -313,6 +317,8 @@
       player.staminaDrain = (typeof hero.staminaDrain === 'number') ? hero.staminaDrain : 10;
       player.staminaRegen = (typeof hero.staminaRegen === 'number') ? hero.staminaRegen : 15;
       player.staminaRegenDelay = (typeof hero.staminaRegenDelay === 'number') ? hero.staminaRegenDelay : 0;
+      player.healthRegen = (typeof hero.healthRegen === 'number') ? hero.healthRegen : 10;
+      player.healthRegenDelay = (typeof hero.healthRegenDelay === 'number') ? hero.healthRegenDelay : 5;
     }
     player._currentStamina = player.sprintStamina;
     player._staminaRegenTimer = 0;

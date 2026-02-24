@@ -149,7 +149,7 @@ Storage: `weapon-models/files/`
 |-------|-----------|-------------|
 | `input` | client → server → host | Client input forwarded to host each frame. `{ clientId, ...inputState }` |
 | `snapshot` | host → server → clients | Host broadcasts game state at a fixed rate |
-| `shot` | host → server → clients | Shot visual event. Projectile: `{o, d, c, s, g}` (origin, direction, color, speed, gravity). Legacy hitscan: `{o, e, c}` (origin, endpoint, color). |
+| `shot` | host → server → clients | Shot visual event. Projectile: `{o, d, c, s, g}` (origin, direction, color, speed, gravity) plus optional lock-on fields `{lt, ltr, lth}` (target player ID, turn rate, target-head flag). Legacy hitscan: `{o, e, c}` (origin, endpoint, color). |
 | `melee` | host → server → clients | Melee visual event `{playerId, swingMs}` |
 | `ffaKill` | host → server → clients | Kill event for kill feed |
 
