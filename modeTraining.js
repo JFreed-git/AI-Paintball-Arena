@@ -534,6 +534,13 @@
     if (typeof updateProjectiles === 'function') updateProjectiles(dt);
     if (typeof window.sharedUpdateBursts === 'function') window.sharedUpdateBursts(performance.now());
 
+    // Update 3D health bars after combat so damage shows on the same frame
+    for (var hbi = 0; hbi < state.bots.length; hbi++) {
+      if (state.bots[hbi].alive) {
+        state.bots[hbi].player.update3DHealthBar(camera.position, state.arena ? state.arena.solids : []);
+      }
+    }
+
     // Update hitbox visualization after all positions are current
     if (window.devShowHitboxes && window.updateHitboxVisuals) window.updateHitboxVisuals();
 
@@ -562,48 +569,8 @@
 
   // ── Start / Stop ──
 
-  window.startTrainingRange = function (opts) {
-    if (window.trainingRangeActive) {
-      try { if (typeof stopTrainingRangeInternal === 'function') stopTrainingRangeInternal(); } catch (e) {}
-    }
-    // Cross-mode cleanup: stop FFA if active
-    if (window.ffaActive && typeof window.stopFFAInternal === 'function') {
-      try { window.stopFFAInternal(); } catch (e) {}
-    }
-    // Defensive cleanup: remove any leftover arena groups from the scene
-    if (typeof scene !== 'undefined' && scene) {
-      for (var ci = scene.children.length - 1; ci >= 0; ci--) {
-        var cname = scene.children[ci].name;
-        if (cname === 'PaintballArena' || cname === 'TrainingRangeArena') {
-          scene.remove(scene.children[ci]);
-        }
-      }
-    }
-    var requestedHeroId = (opts && opts._heroId) || (window.getCurrentHeroId ? window.getCurrentHeroId() : 'marksman');
-    var hero = window.getHeroById ? window.getHeroById(requestedHeroId) : null;
-    var weaponOpts = hero ? hero.weapon : {};
-    var tracerColor = hero ? hero.color : 0x66ffcc;
-    var heroId = hero ? hero.id : 'marksman';
-
-    var arena = buildTrainingRangeArena();
-
-    // Create targets
-    var targets = [];
-    for (var i = 0; i < arena.targetPositions.length; i++) {
-      targets.push(createTarget(arena.targetPositions[i]));
-    }
-
-    // Create bots
-    var bots = [];
-    for (var b = 0; b < arena.botPatrolPaths.length; b++) {
-      bots.push(new TrainingBot({
-        patrolPath: arena.botPatrolPaths[b],
-        arena: arena,
-        maxHealth: 60,
-        color: 0xff5555
-      }));
-    }
-
+  // Shared initialization: creates player, state, HUD, and starts tick loop
+  function finishTrainingInit(arena, targets, bots, heroId, tracerColor, weaponOpts) {
     // Create player
     var player = new Player({
       cameraAttached: true,
@@ -673,6 +640,98 @@
 
     state.lastTs = 0;
     state.loopHandle = requestAnimationFrame(tick);
+  }
+
+  // Build targets and bots from map data arrays
+  function buildFromMapData(mapData, arena) {
+    var targets = [];
+    var tgtArr = mapData.trainingTargets || [];
+    for (var i = 0; i < tgtArr.length; i++) {
+      var tp = tgtArr[i].position || [0, 0, 0];
+      targets.push(createTarget(new THREE.Vector3(tp[0], GROUND_Y + (tp[1] || 0), tp[2])));
+    }
+
+    var bots = [];
+    var botArr = mapData.trainingBots || [];
+    for (var b = 0; b < botArr.length; b++) {
+      var bd = botArr[b];
+      var path = [];
+      var pp = bd.patrolPath || [];
+      for (var p = 0; p < pp.length; p++) {
+        path.push(new THREE.Vector3(pp[p][0], GROUND_Y + EYE_HEIGHT + (pp[p][1] || 0), pp[p][2]));
+      }
+      bots.push(new TrainingBot({
+        patrolPath: path,
+        arena: arena,
+        maxHealth: 60,
+        color: 0xff5555,
+        heroId: bd.heroId || 'marksman',
+        patrolSpeed: bd.patrolSpeed || 3.0
+      }));
+    }
+    return { targets: targets, bots: bots };
+  }
+
+  window.startTrainingRange = function (opts) {
+    if (window.trainingRangeActive) {
+      try { if (typeof stopTrainingRangeInternal === 'function') stopTrainingRangeInternal(); } catch (e) {}
+    }
+    // Cross-mode cleanup: stop FFA if active
+    if (window.ffaActive && typeof window.stopFFAInternal === 'function') {
+      try { window.stopFFAInternal(); } catch (e) {}
+    }
+    // Defensive cleanup: remove any leftover arena groups from the scene
+    if (typeof scene !== 'undefined' && scene) {
+      for (var ci = scene.children.length - 1; ci >= 0; ci--) {
+        var cname = scene.children[ci].name;
+        if (cname === 'PaintballArena' || cname === 'TrainingRangeArena') {
+          scene.remove(scene.children[ci]);
+        }
+      }
+    }
+    var requestedHeroId = (opts && opts._heroId) || (window.getCurrentHeroId ? window.getCurrentHeroId() : 'marksman');
+    var hero = window.getHeroById ? window.getHeroById(requestedHeroId) : null;
+    var weaponOpts = hero ? hero.weapon : {};
+    var tracerColor = hero ? hero.color : 0x66ffcc;
+    var heroId = hero ? hero.id : 'marksman';
+
+    var mapName = (opts && opts.mapName) || 'training-range';
+    if (typeof window.fetchMapData === 'function') {
+      // Load from saved map (defaults to training-range)
+      window.fetchMapData(mapName).then(function (mapData) {
+        var arena = window.buildArenaFromMap(mapData, 'ffa');
+        var result = buildFromMapData(mapData, arena);
+        finishTrainingInit(arena, result.targets, result.bots, heroId, tracerColor, weaponOpts);
+      }).catch(function (err) {
+        console.warn('Training range: failed to load map "' + mapName + '", falling back to default', err);
+        startDefault();
+      });
+    } else {
+      startDefault();
+    }
+
+    function startDefault() {
+      var arena = buildTrainingRangeArena();
+
+      // Create targets
+      var targets = [];
+      for (var i = 0; i < arena.targetPositions.length; i++) {
+        targets.push(createTarget(arena.targetPositions[i]));
+      }
+
+      // Create bots
+      var bots = [];
+      for (var b = 0; b < arena.botPatrolPaths.length; b++) {
+        bots.push(new TrainingBot({
+          patrolPath: arena.botPatrolPaths[b],
+          arena: arena,
+          maxHealth: 60,
+          color: 0xff5555
+        }));
+      }
+
+      finishTrainingInit(arena, targets, bots, heroId, tracerColor, weaponOpts);
+    }
   };
 
   window.stopTrainingRangeInternal = function (showMenu) {

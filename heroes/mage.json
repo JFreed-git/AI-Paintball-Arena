@@ -79,7 +79,7 @@
         "coneAngle": 5,
         "maxRange": 100,
         "turnRate": 20,
-        "targetHead": true
+        "targetHead": false
       }
     },
     {

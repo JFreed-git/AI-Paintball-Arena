@@ -1,0 +1,166 @@
+{
+  "name": "training-range",
+  "version": 2,
+  "arena": {
+    "width": 80,
+    "length": 100,
+    "wallHeight": 90
+  },
+  "spawns": {
+    "ffa": [
+      {
+        "id": "spawn_1",
+        "position": [
+          -32,
+          0,
+          -41.5
+        ],
+        "team": 0
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "obj_14",
+      "type": "box",
+      "position": [
+        -22,
+        0,
+        -47
+      ],
+      "rotation": 0,
+      "color": "#6B5B4F",
+      "size": [
+        3.5,
+        1,
+        5.5
+      ]
+    },
+    {
+      "id": "obj_16",
+      "type": "box",
+      "position": [
+        -17,
+        2.5,
+        -47
+      ],
+      "rotation": 0,
+      "color": "#6B5B4F",
+      "size": [
+        3.5,
+        1,
+        5.5
+      ]
+    },
+    {
+      "id": "obj_17",
+      "type": "box",
+      "position": [
+        -11.5,
+        4.5,
+        -47
+      ],
+      "rotation": 0,
+      "color": "#6B5B4F",
+      "size": [
+        3.5,
+        1,
+        5.5
+      ]
+    },
+    {
+      "id": "obj_19",
+      "type": "box",
+      "position": [
+        4.25,
+        4.5,
+        -23.625
+      ],
+      "rotation": 0,
+      "color": "#6B5B4F",
+      "size": [
+        28,
+        1,
+        52.25
+      ]
+    }
+  ],
+  "trainingTargets": [],
+  "trainingBots": [
+    {
+      "id": "bot_1",
+      "heroId": "marksman",
+      "patrolSpeed": 3,
+      "patrolPath": [
+        [
+          -14,
+          0,
+          -42
+        ]
+      ]
+    },
+    {
+      "id": "bot_2",
+      "heroId": "brawler",
+      "patrolSpeed": 3,
+      "patrolPath": [
+        [
+          -12.5,
+          0,
+          -39.5
+        ]
+      ]
+    },
+    {
+      "id": "bot_3",
+      "heroId": "mage",
+      "patrolSpeed": 3,
+      "patrolPath": [
+        [
+          -11.5,
+          0,
+          -36.5
+        ]
+      ]
+    },
+    {
+      "id": "bot_4",
+      "heroId": "slicer",
+      "patrolSpeed": 3,
+      "patrolPath": [
+        [
+          -11,
+          0,
+          -33
+        ]
+      ]
+    },
+    {
+      "id": "bot_5",
+      "heroId": "sniper",
+      "patrolSpeed": 3,
+      "patrolPath": [
+        [
+          -11.5,
+          0,
+          -30.5
+        ]
+      ]
+    },
+    {
+      "id": "bot_6",
+      "heroId": "gunner",
+      "patrolSpeed": 3,
+      "patrolPath": [
+        [
+          -13,
+          0,
+          -29
+        ]
+      ]
+    }
+  ],
+  "supportedModes": [
+    "ffa"
+  ]
+}

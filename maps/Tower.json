@@ -1,0 +1,392 @@
+{
+  "name": "Tower",
+  "version": 2,
+  "arena": {
+    "width": 60,
+    "length": 90,
+    "wallHeight": 3.5
+  },
+  "spawns": {
+    "ffa": [],
+    "tdm": [
+      {
+        "id": "spawn_3",
+        "position": [
+          4,
+          0,
+          -41.5
+        ],
+        "team": 1,
+        "mirrorPairId": "smp_1",
+        "mirrorAxis": "z"
+      },
+      {
+        "id": "spawn_4",
+        "position": [
+          4,
+          0,
+          41.5
+        ],
+        "team": 2,
+        "mirrorPairId": "smp_1",
+        "mirrorAxis": "z"
+      },
+      {
+        "id": "spawn_5",
+        "position": [
+          -4,
+          0,
+          -41.5
+        ],
+        "team": 1,
+        "mirrorPairId": "smp_2",
+        "mirrorAxis": "z"
+      },
+      {
+        "id": "spawn_6",
+        "position": [
+          -4,
+          0,
+          41.5
+        ],
+        "team": 2,
+        "mirrorPairId": "smp_2",
+        "mirrorAxis": "z"
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "obj_2",
+      "type": "cylinder",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": 0,
+      "color": "#6b5b4f",
+      "radius": 12,
+      "height": 37,
+      "mirrorPairId": "mp_1",
+      "mirrorAxis": "z"
+    },
+    {
+      "id": "obj_3",
+      "type": "cylinder",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": 0,
+      "color": "#6B5B4F",
+      "radius": 12,
+      "height": 37,
+      "mirrorPairId": "mp_1",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    },
+    {
+      "id": "obj_4",
+      "type": "box",
+      "position": [
+        0.625,
+        0,
+        -13
+      ],
+      "rotation": 0,
+      "color": "#6B5B4F",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_2",
+      "mirrorAxis": "z"
+    },
+    {
+      "id": "obj_5",
+      "type": "box",
+      "position": [
+        0.625,
+        0,
+        13
+      ],
+      "rotation": 0,
+      "color": "#6B5B4F",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_2",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    },
+    {
+      "id": "obj_6",
+      "type": "box",
+      "position": [
+        -2.5,
+        1,
+        -13
+      ],
+      "rotation": 12,
+      "color": "#6b5b4f",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_3",
+      "mirrorAxis": "z"
+    },
+    {
+      "id": "obj_7",
+      "type": "box",
+      "position": [
+        -2.5,
+        1,
+        13
+      ],
+      "rotation": 348,
+      "color": "#6B5B4F",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_3",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    },
+    {
+      "id": "obj_8",
+      "type": "box",
+      "position": [
+        -5.359105319715281,
+        2,
+        -11.891763020392704
+      ],
+      "rotation": 24,
+      "color": "#6b5b4f",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_4",
+      "mirrorAxis": "z"
+    },
+    {
+      "id": "obj_9",
+      "type": "box",
+      "position": [
+        -5.359105319715281,
+        2,
+        11.891763020392704
+      ],
+      "rotation": 336,
+      "color": "#6B5B4F",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_4",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    },
+    {
+      "id": "obj_10",
+      "type": "box",
+      "position": [
+        -8,
+        3,
+        -10.5
+      ],
+      "rotation": 36,
+      "color": "#6b5b4f",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_5",
+      "mirrorAxis": "z"
+    },
+    {
+      "id": "obj_11",
+      "type": "box",
+      "position": [
+        -8,
+        3,
+        10.5
+      ],
+      "rotation": 324,
+      "color": "#6B5B4F",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_5",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    },
+    {
+      "id": "obj_16",
+      "type": "box",
+      "position": [
+        -10.248239703938026,
+        4,
+        8.645900654811445
+      ],
+      "rotation": 312,
+      "color": "#6b5b4f",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_7",
+      "mirrorAxis": "z",
+      "mirrorFlip": false
+    },
+    {
+      "id": "obj_17",
+      "type": "box",
+      "position": [
+        -10.248239703938026,
+        4,
+        -8.645900654811445
+      ],
+      "rotation": 48,
+      "color": "#6b5b4f",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_7",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    },
+    {
+      "id": "obj_18",
+      "type": "box",
+      "position": [
+        -11.981019479749792,
+        5,
+        -5.901417367008595
+      ],
+      "rotation": 60,
+      "color": "#6b5b4f",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_8",
+      "mirrorAxis": "z"
+    },
+    {
+      "id": "obj_19",
+      "type": "box",
+      "position": [
+        -11.981019479749792,
+        5,
+        5.901417367008595
+      ],
+      "rotation": 300,
+      "color": "#6B5B4F",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_8",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    },
+    {
+      "id": "obj_20",
+      "type": "box",
+      "position": [
+        -13.213996284503642,
+        6,
+        -3.015222524823576
+      ],
+      "rotation": 72,
+      "color": "#6b5b4f",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_9",
+      "mirrorAxis": "z",
+      "mirrorFlip": false
+    },
+    {
+      "id": "obj_21",
+      "type": "box",
+      "position": [
+        -13.213996284503642,
+        6,
+        3.015222524823576
+      ],
+      "rotation": 288,
+      "color": "#6B5B4F",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_9",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    },
+    {
+      "id": "obj_22",
+      "type": "box",
+      "position": [
+        -13.663192924531407,
+        6.5,
+        0
+      ],
+      "rotation": 90,
+      "color": "#6b5b4f",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_10",
+      "mirrorAxis": "z"
+    },
+    {
+      "id": "obj_23",
+      "type": "box",
+      "position": [
+        -13.663192924531407,
+        6.5,
+        0
+      ],
+      "rotation": 270,
+      "color": "#6B5B4F",
+      "size": [
+        2.25,
+        0.75,
+        4
+      ],
+      "mirrorPairId": "mp_10",
+      "mirrorAxis": "z",
+      "mirrorFlip": true
+    }
+  ],
+  "supportedModes": [
+    "tdm"
+  ]
+}

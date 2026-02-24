@@ -31,6 +31,17 @@
   var selectedSpawnEntry = null;
   var _nextSpawnId = 1;
 
+  // Training targets
+  var targetEntries = [];       // { mesh, data }
+  var selectedTargetEntry = null;
+  var _nextTargetId = 1;
+
+  // Training bots
+  var botEntries = [];          // { mesh, data, waypointMeshes[], pathLine }
+  var selectedBotEntry = null;
+  var selectedWaypointIndex = -1; // -1 = bot body, >= 0 = waypoint
+  var _nextBotId = 1;
+
   // Clipboard
   var clipboard = null; // array of cloned object data
 
@@ -354,6 +365,31 @@
     _nextSpawnId = max + 1;
   }
 
+  function recalcNextTargetId() {
+    var max = 0;
+    var arr = (mapData && mapData.trainingTargets) || [];
+    for (var i = 0; i < arr.length; i++) {
+      var num = parseInt((arr[i].id || '').replace('tgt_', ''), 10);
+      if (num > max) max = num;
+    }
+    _nextTargetId = max + 1;
+  }
+
+  function recalcNextBotId() {
+    var max = 0;
+    var arr = (mapData && mapData.trainingBots) || [];
+    for (var i = 0; i < arr.length; i++) {
+      var num = parseInt((arr[i].id || '').replace('bot_', ''), 10);
+      if (num > max) max = num;
+    }
+    _nextBotId = max + 1;
+  }
+
+  function ensureTrainingArrays() {
+    if (!mapData.trainingTargets) mapData.trainingTargets = [];
+    if (!mapData.trainingBots) mapData.trainingBots = [];
+  }
+
   // ── Start / Stop ──
 
   window.stopMapEditor = stopEditor;
@@ -376,6 +412,9 @@
     recalcNextQuadGroupId();
     recalcNextSpawnId();
     recalcNextSpawnMirrorIds();
+    ensureTrainingArrays();
+    recalcNextTargetId();
+    recalcNextBotId();
 
     showOnlyMenu(null);
     setHUDVisible(false);
@@ -429,6 +468,9 @@
         recalcNextQuadGroupId();
         recalcNextSpawnId();
         recalcNextSpawnMirrorIds();
+        ensureTrainingArrays();
+        recalcNextTargetId();
+        recalcNextBotId();
         document.getElementById('esMapName').value = optMapName;
         rebuildEditorScene();
         syncSettingsUI();
@@ -486,9 +528,32 @@
     selectedObj = null;
     selectedObjects = [];
     selectedSpawnEntry = null;
+    selectedTargetEntry = null;
+    selectedBotEntry = null;
+    selectedWaypointIndex = -1;
     removeAllBoxHelpers();
     removeResizeHandles();
     spawnEntries = [];
+
+    // Clear target meshes
+    for (var ti = 0; ti < targetEntries.length; ti++) {
+      if (targetEntries[ti].mesh && targetEntries[ti].mesh.parent) targetEntries[ti].mesh.parent.remove(targetEntries[ti].mesh);
+    }
+    targetEntries = [];
+
+    // Clear bot meshes
+    for (var bi = 0; bi < botEntries.length; bi++) {
+      var be = botEntries[bi];
+      if (be.mesh && be.mesh.parent) be.mesh.parent.remove(be.mesh);
+      if (be.pathLine && be.pathLine.parent) be.pathLine.parent.remove(be.pathLine);
+      if (be.waypointMeshes) {
+        for (var wi = 0; wi < be.waypointMeshes.length; wi++) {
+          if (be.waypointMeshes[wi].parent) be.waypointMeshes[wi].parent.remove(be.waypointMeshes[wi]);
+        }
+      }
+    }
+    botEntries = [];
+
     arena = null;
 
     clearSceneArena();
@@ -520,6 +585,8 @@
     rebuildMirrorLines();
     rebuildBoundaryOutline();
     rebuildSpawnMeshes();
+    rebuildTargetMeshes();
+    rebuildBotMeshes();
     updateStatusBar();
   }
 
@@ -580,6 +647,134 @@
     rebuildSpawnMeshes();
     updateStatusBar();
     showEditorToast('Copied ' + dest.length + ' spawns from ' + sourceMode);
+  }
+
+  // ── Training target meshes ──
+
+  function rebuildTargetMeshes() {
+    for (var i = 0; i < targetEntries.length; i++) {
+      if (targetEntries[i].mesh && targetEntries[i].mesh.parent) targetEntries[i].mesh.parent.remove(targetEntries[i].mesh);
+    }
+    targetEntries = [];
+    selectedTargetEntry = null;
+
+    ensureTrainingArrays();
+    var targets = mapData.trainingTargets;
+    for (var ti = 0; ti < targets.length; ti++) {
+      var tgt = targets[ti];
+      var grp = new THREE.Group();
+      // Pedestal
+      var pedGeom = new THREE.CylinderGeometry(0.15, 0.2, 1.0, 12);
+      var pedMat = new THREE.MeshLambertMaterial({ color: 0x888888 });
+      var ped = new THREE.Mesh(pedGeom, pedMat);
+      ped.position.y = 0.5;
+      grp.add(ped);
+      // Red sphere
+      var headGeom = new THREE.SphereGeometry(0.35, 16, 16);
+      var headMat = new THREE.MeshLambertMaterial({ color: 0xff4444 });
+      var head = new THREE.Mesh(headGeom, headMat);
+      head.position.y = 1.35;
+      grp.add(head);
+      grp.position.set(tgt.position[0], -1 + (tgt.position[1] || 0), tgt.position[2]);
+      grp.name = 'EditorGroup';
+      editorScene.add(grp);
+      targetEntries.push({ mesh: grp, data: tgt });
+    }
+  }
+
+  // ── Training bot meshes ──
+
+  function getHeroColor(heroId) {
+    if (typeof window.getHeroById === 'function') {
+      var hero = window.getHeroById(heroId);
+      if (hero && hero.color !== undefined) return hero.color;
+    }
+    return 0x66ffcc;
+  }
+
+  function rebuildBotMeshes() {
+    for (var i = 0; i < botEntries.length; i++) {
+      var be = botEntries[i];
+      if (be.mesh && be.mesh.parent) be.mesh.parent.remove(be.mesh);
+      if (be.pathLine && be.pathLine.parent) be.pathLine.parent.remove(be.pathLine);
+      if (be.waypointMeshes) {
+        for (var wi = 0; wi < be.waypointMeshes.length; wi++) {
+          if (be.waypointMeshes[wi].parent) be.waypointMeshes[wi].parent.remove(be.waypointMeshes[wi]);
+        }
+      }
+    }
+    botEntries = [];
+    selectedBotEntry = null;
+    selectedWaypointIndex = -1;
+
+    ensureTrainingArrays();
+    var bots = mapData.trainingBots;
+    for (var bi = 0; bi < bots.length; bi++) {
+      var bot = bots[bi];
+      var color = getHeroColor(bot.heroId);
+      // Body marker
+      var grp = new THREE.Group();
+      var bodyGeom = new THREE.CylinderGeometry(0.3, 0.3, 1.4, 12);
+      var bodyMat = new THREE.MeshLambertMaterial({ color: color });
+      var body = new THREE.Mesh(bodyGeom, bodyMat);
+      body.position.y = 0.7;
+      grp.add(body);
+      var headGeom = new THREE.SphereGeometry(0.3, 16, 16);
+      var headMat = new THREE.MeshLambertMaterial({ color: color });
+      var head = new THREE.Mesh(headGeom, headMat);
+      head.position.y = 1.7;
+      grp.add(head);
+      // Position at first waypoint or [0,0,0]
+      var firstWp = (bot.patrolPath && bot.patrolPath.length > 0) ? bot.patrolPath[0] : [0, 0, 0];
+      grp.position.set(firstWp[0], -1 + (firstWp[1] || 0), firstWp[2]);
+      grp.name = 'EditorGroup';
+      editorScene.add(grp);
+
+      // Waypoint spheres
+      var wpMeshes = [];
+      var path = bot.patrolPath || [];
+      for (var wi = 0; wi < path.length; wi++) {
+        var wpGeom = new THREE.SphereGeometry(0.25, 12, 8);
+        var wpMat = new THREE.MeshBasicMaterial({ color: 0x4488ff, transparent: true, opacity: 0.85 });
+        var wpMesh = new THREE.Mesh(wpGeom, wpMat);
+        wpMesh.position.set(path[wi][0], -0.6 + (path[wi][1] || 0), path[wi][2]);
+        wpMesh.name = 'EditorGroup';
+        wpMesh.userData.botEntryIndex = bi;
+        wpMesh.userData.waypointIndex = wi;
+        editorScene.add(wpMesh);
+        wpMeshes.push(wpMesh);
+      }
+
+      // Path line
+      var pathLine = buildBotPathLine(path);
+      if (pathLine) {
+        pathLine.name = 'EditorGroup';
+        editorScene.add(pathLine);
+      }
+
+      botEntries.push({ mesh: grp, data: bot, waypointMeshes: wpMeshes, pathLine: pathLine });
+    }
+  }
+
+  function buildBotPathLine(path) {
+    if (!path || path.length < 2) return null;
+    var pts = [];
+    for (var i = 0; i < path.length; i++) {
+      pts.push(new THREE.Vector3(path[i][0], -0.6 + (path[i][1] || 0), path[i][2]));
+    }
+    var geom = new THREE.BufferGeometry().setFromPoints(pts);
+    var mat = new THREE.LineBasicMaterial({ color: 0x4488ff, transparent: true, opacity: 0.7 });
+    return new THREE.Line(geom, mat);
+  }
+
+  function rebuildBotPathLine(entry) {
+    if (entry.pathLine && entry.pathLine.parent) entry.pathLine.parent.remove(entry.pathLine);
+    var path = entry.data.patrolPath || [];
+    entry.pathLine = buildBotPathLine(path);
+    if (entry.pathLine) {
+      entry.pathLine.name = 'EditorGroup';
+      editorScene.add(entry.pathLine);
+    }
   }
 
   // ── Mirror axis lines ──
@@ -1212,6 +1407,24 @@
       editorScene.add(spawnHelper);
       boxHelpers.push(spawnHelper);
     }
+    // Target selection outline
+    if (selectedTargetEntry && selectedTargetEntry.mesh) {
+      var tgtHelper = new THREE.BoxHelper(selectedTargetEntry.mesh, 0xff4444);
+      editorScene.add(tgtHelper);
+      boxHelpers.push(tgtHelper);
+    }
+    // Bot selection outline
+    if (selectedBotEntry) {
+      if (selectedWaypointIndex >= 0 && selectedBotEntry.waypointMeshes && selectedBotEntry.waypointMeshes[selectedWaypointIndex]) {
+        var wpHelper = new THREE.BoxHelper(selectedBotEntry.waypointMeshes[selectedWaypointIndex], 0xffff00);
+        editorScene.add(wpHelper);
+        boxHelpers.push(wpHelper);
+      } else if (selectedBotEntry.mesh) {
+        var botHelper = new THREE.BoxHelper(selectedBotEntry.mesh, 0x4488ff);
+        editorScene.add(botHelper);
+        boxHelpers.push(botHelper);
+      }
+    }
     // Only show resize handles for single object selection
     if (selectedObjects.length === 1) {
       createResizeHandles(selectedObjects[0]);
@@ -1308,6 +1521,9 @@
     selectedObj = null;
     selectedObjects = [];
     selectedSpawnEntry = null;
+    selectedTargetEntry = null;
+    selectedBotEntry = null;
+    selectedWaypointIndex = -1;
     removeAllBoxHelpers();
     removeResizeHandles();
     propsPanel.classList.add('hidden');
@@ -1329,6 +1545,7 @@
     document.getElementById('epropColor').value = data.color || '#6B5B4F';
     document.getElementById('epropSpawnTeamRow').style.display = 'none';
     document.getElementById('epropMirror').style.display = '';
+    hideBotRows();
 
     var usesRadius = (data.type === 'cylinder' || data.type === 'sphere');
     document.getElementById('epropSizeRow').style.display = usesRadius ? 'none' : '';
@@ -1368,6 +1585,13 @@
     document.getElementById('epropRotRow').style.display = 'none';
     document.getElementById('epropSpawnTeamRow').style.display = 'none';
     document.getElementById('epropMirror').style.display = 'none';
+    hideBotRows();
+  }
+
+  function hideBotRows() {
+    document.getElementById('epropHeroRow').style.display = 'none';
+    document.getElementById('epropPatrolSpeedRow').style.display = 'none';
+    document.getElementById('epropWaypointRow').style.display = 'none';
   }
 
   function showSpawnPropsPanel(data) {
@@ -1389,9 +1613,118 @@
     document.getElementById('epropSpawnTeamRow').style.display = '';
     document.getElementById('epropSpawnTeam').value = data.team || 0;
     document.getElementById('epropMirror').style.display = '';
+    hideBotRows();
+  }
+
+  // ── Target selection & properties ──
+
+  function selectTargetEntry(entry) {
+    deselectAll();
+    selectedTargetEntry = entry;
+    refreshSelectionVisuals();
+    showTargetPropsPanel(entry.data);
+  }
+
+  function showTargetPropsPanel(data) {
+    propsPanel.classList.remove('hidden');
+    document.getElementById('epropTypeRow').style.display = '';
+    document.getElementById('epropMultiRow').style.display = 'none';
+    document.getElementById('epropType').textContent = 'Target';
+    document.getElementById('epropXRow').style.display = '';
+    document.getElementById('epropZRow').style.display = '';
+    document.getElementById('epropYRow').style.display = '';
+    document.getElementById('epropX').value = data.position[0];
+    document.getElementById('epropZ').value = data.position[2];
+    document.getElementById('epropY').value = data.position[1] || 0;
+    document.getElementById('epropSizeRow').style.display = 'none';
+    document.getElementById('epropSYRow').style.display = 'none';
+    document.getElementById('epropSZRow').style.display = 'none';
+    document.getElementById('epropRadiusRow').style.display = 'none';
+    document.getElementById('epropThicknessRow').style.display = 'none';
+    document.getElementById('epropRotRow').style.display = 'none';
+    document.getElementById('epropSpawnTeamRow').style.display = 'none';
+    document.getElementById('epropMirror').style.display = 'none';
+    hideBotRows();
+  }
+
+  // ── Bot selection & properties ──
+
+  function selectBotEntry(entry, waypointIdx) {
+    deselectAll();
+    selectedBotEntry = entry;
+    selectedWaypointIndex = (waypointIdx !== undefined) ? waypointIdx : -1;
+    refreshSelectionVisuals();
+    showBotPropsPanel(entry.data);
+  }
+
+  function showBotPropsPanel(data) {
+    propsPanel.classList.remove('hidden');
+    document.getElementById('epropTypeRow').style.display = '';
+    document.getElementById('epropMultiRow').style.display = 'none';
+    document.getElementById('epropType').textContent = 'Bot';
+    document.getElementById('epropXRow').style.display = 'none';
+    document.getElementById('epropZRow').style.display = 'none';
+    // Show Y row for waypoint elevation editing
+    var path = data.patrolPath || [];
+    var wpIdx = (selectedBotEntry && selectedWaypointIndex >= 0) ? selectedWaypointIndex : 0;
+    if (path.length > 0 && wpIdx < path.length) {
+      document.getElementById('epropYRow').style.display = '';
+      document.getElementById('epropY').value = path[wpIdx][1] || 0;
+    } else {
+      document.getElementById('epropYRow').style.display = 'none';
+    }
+    document.getElementById('epropSizeRow').style.display = 'none';
+    document.getElementById('epropSYRow').style.display = 'none';
+    document.getElementById('epropSZRow').style.display = 'none';
+    document.getElementById('epropRadiusRow').style.display = 'none';
+    document.getElementById('epropThicknessRow').style.display = 'none';
+    document.getElementById('epropRotRow').style.display = 'none';
+    document.getElementById('epropSpawnTeamRow').style.display = 'none';
+    document.getElementById('epropMirror').style.display = 'none';
+    // Show bot-specific rows
+    document.getElementById('epropHeroRow').style.display = '';
+    document.getElementById('epropHeroSelect').value = data.heroId || 'marksman';
+    document.getElementById('epropPatrolSpeedRow').style.display = '';
+    document.getElementById('epropPatrolSpeed').value = data.patrolSpeed || 3.0;
+    document.getElementById('epropWaypointRow').style.display = '';
+    var wpCount = (data.patrolPath || []).length;
+    document.getElementById('epropWaypointCount').textContent = wpCount + ' waypoint' + (wpCount !== 1 ? 's' : '');
   }
 
   function applyPropsToSelected() {
+    // Target properties
+    if (selectedTargetEntry) {
+      pushUndo();
+      var tgt = selectedTargetEntry.data;
+      tgt.position[0] = parseFloat(document.getElementById('epropX').value) || 0;
+      tgt.position[1] = parseFloat(document.getElementById('epropY').value) || 0;
+      tgt.position[2] = parseFloat(document.getElementById('epropZ').value) || 0;
+      rebuildTargetMeshes();
+      for (var rti = 0; rti < targetEntries.length; rti++) {
+        if (targetEntries[rti].data === tgt) { selectTargetEntry(targetEntries[rti]); break; }
+      }
+      return;
+    }
+
+    // Bot properties
+    if (selectedBotEntry) {
+      pushUndo();
+      var bot = selectedBotEntry.data;
+      bot.heroId = document.getElementById('epropHeroSelect').value || 'marksman';
+      bot.patrolSpeed = parseFloat(document.getElementById('epropPatrolSpeed').value) || 3.0;
+      // Apply Y to selected waypoint (or first waypoint if body selected)
+      var yVal = parseFloat(document.getElementById('epropY').value) || 0;
+      var wpApplyIdx = (selectedWaypointIndex >= 0) ? selectedWaypointIndex : 0;
+      if (bot.patrolPath && wpApplyIdx < bot.patrolPath.length) {
+        bot.patrolPath[wpApplyIdx][1] = yVal;
+      }
+      rebuildBotMeshes();
+      for (var rbi = 0; rbi < botEntries.length; rbi++) {
+        if (botEntries[rbi].data === bot) { selectBotEntry(botEntries[rbi], selectedWaypointIndex); break; }
+      }
+      return;
+    }
+
     if (selectedSpawnEntry) {
       pushUndo();
       var sp = selectedSpawnEntry.data;
@@ -1700,7 +2033,102 @@
     updateStatusBar();
   }
 
+  // ── Training entity placement ──
+
+  function placeTargetAt(worldX, worldZ) {
+    pushUndo();
+    ensureTrainingArrays();
+    var data = {
+      id: 'tgt_' + (_nextTargetId++),
+      position: [snapToGrid(worldX), 0, snapToGrid(worldZ)]
+    };
+    mapData.trainingTargets.push(data);
+    rebuildTargetMeshes();
+    for (var i = 0; i < targetEntries.length; i++) {
+      if (targetEntries[i].data === data) { selectTargetEntry(targetEntries[i]); break; }
+    }
+    updateStatusBar();
+  }
+
+  function placeBotAt(worldX, worldZ) {
+    pushUndo();
+    ensureTrainingArrays();
+    var sx = snapToGrid(worldX);
+    var sz = snapToGrid(worldZ);
+    var data = {
+      id: 'bot_' + (_nextBotId++),
+      heroId: 'marksman',
+      patrolSpeed: 3.0,
+      patrolPath: [[sx, 0, sz]]
+    };
+    mapData.trainingBots.push(data);
+    rebuildBotMeshes();
+    for (var i = 0; i < botEntries.length; i++) {
+      if (botEntries[i].data === data) { selectBotEntry(botEntries[i], 0); break; }
+    }
+    updateStatusBar();
+  }
+
+  function addWaypointToSelectedBot() {
+    if (!selectedBotEntry) return;
+    pushUndo();
+    var path = selectedBotEntry.data.patrolPath;
+    if (!path) { path = []; selectedBotEntry.data.patrolPath = path; }
+    var last = path.length > 0 ? path[path.length - 1] : [0, 0, 0];
+    var newWp = [last[0] + 5, last[1] || 0, last[2]];
+    path.push(newWp);
+    var botData = selectedBotEntry.data;
+    rebuildBotMeshes();
+    for (var i = 0; i < botEntries.length; i++) {
+      if (botEntries[i].data === botData) { selectBotEntry(botEntries[i], path.length - 1); break; }
+    }
+    updateStatusBar();
+  }
+
   function deleteSelected() {
+    // Delete target
+    if (selectedTargetEntry) {
+      pushUndo();
+      var tgtIdx = mapData.trainingTargets.indexOf(selectedTargetEntry.data);
+      if (tgtIdx >= 0) mapData.trainingTargets.splice(tgtIdx, 1);
+      rebuildTargetMeshes();
+      deselectAll();
+      updateStatusBar();
+      return;
+    }
+
+    // Delete bot or bot waypoint
+    if (selectedBotEntry) {
+      pushUndo();
+      if (selectedWaypointIndex >= 0) {
+        // Delete individual waypoint
+        var path = selectedBotEntry.data.patrolPath;
+        if (path && path.length > 1) {
+          path.splice(selectedWaypointIndex, 1);
+          var botData = selectedBotEntry.data;
+          rebuildBotMeshes();
+          // Re-select the bot body
+          for (var rbi = 0; rbi < botEntries.length; rbi++) {
+            if (botEntries[rbi].data === botData) { selectBotEntry(botEntries[rbi], -1); break; }
+          }
+        } else {
+          // Last waypoint: delete entire bot
+          var bIdx = mapData.trainingBots.indexOf(selectedBotEntry.data);
+          if (bIdx >= 0) mapData.trainingBots.splice(bIdx, 1);
+          rebuildBotMeshes();
+          deselectAll();
+        }
+      } else {
+        // Delete entire bot
+        var bIdx2 = mapData.trainingBots.indexOf(selectedBotEntry.data);
+        if (bIdx2 >= 0) mapData.trainingBots.splice(bIdx2, 1);
+        rebuildBotMeshes();
+        deselectAll();
+      }
+      updateStatusBar();
+      return;
+    }
+
     if (selectedSpawnEntry) {
       pushUndo();
       var spawns = getCurrentSpawns();
@@ -1983,6 +2411,9 @@
     recalcNextQuadGroupId();
     recalcNextSpawnId();
     recalcNextSpawnMirrorIds();
+    ensureTrainingArrays();
+    recalcNextTargetId();
+    recalcNextBotId();
     rebuildEditorScene();
   }
 
@@ -1996,6 +2427,9 @@
     recalcNextQuadGroupId();
     recalcNextSpawnId();
     recalcNextSpawnMirrorIds();
+    ensureTrainingArrays();
+    recalcNextTargetId();
+    recalcNextBotId();
     rebuildEditorScene();
   }
 
@@ -2018,7 +2452,51 @@
     mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(mouse, editorCamera);
 
-    // Check spawns first
+    // Check bot waypoints first (small, highest priority)
+    var wpMeshArr = [];
+    for (var bwi = 0; bwi < botEntries.length; bwi++) {
+      var wps = botEntries[bwi].waypointMeshes || [];
+      for (var wwi = 0; wwi < wps.length; wwi++) wpMeshArr.push(wps[wwi]);
+    }
+    if (wpMeshArr.length > 0) {
+      var wpHits = raycaster.intersectObjects(wpMeshArr, false);
+      if (wpHits.length > 0) {
+        var wpObj = wpHits[0].object;
+        var bIdx = wpObj.userData.botEntryIndex;
+        var wIdx = wpObj.userData.waypointIndex;
+        if (bIdx !== undefined && botEntries[bIdx]) {
+          return { botEntry: botEntries[bIdx], waypointIndex: wIdx };
+        }
+      }
+    }
+
+    // Check target meshes
+    var tgtMeshArr = targetEntries.map(function (e) { return e.mesh; });
+    if (tgtMeshArr.length > 0) {
+      var tgtHits = raycaster.intersectObjects(tgtMeshArr, true);
+      if (tgtHits.length > 0) {
+        for (var thi = 0; thi < targetEntries.length; thi++) {
+          if (targetEntries[thi].mesh === tgtHits[0].object || isDescendant(tgtHits[0].object, targetEntries[thi].mesh)) {
+            return { targetEntry: targetEntries[thi] };
+          }
+        }
+      }
+    }
+
+    // Check bot body meshes
+    var botMeshArr = botEntries.map(function (e) { return e.mesh; });
+    if (botMeshArr.length > 0) {
+      var botHits = raycaster.intersectObjects(botMeshArr, true);
+      if (botHits.length > 0) {
+        for (var bhi = 0; bhi < botEntries.length; bhi++) {
+          if (botEntries[bhi].mesh === botHits[0].object || isDescendant(botHits[0].object, botEntries[bhi].mesh)) {
+            return { botEntry: botEntries[bhi], waypointIndex: -1 };
+          }
+        }
+      }
+    }
+
+    // Check spawns
     var spawnMeshArr = spawnEntries.map(function (e) { return e.mesh; });
     var spawnHits = raycaster.intersectObjects(spawnMeshArr, true);
     if (spawnHits.length > 0) {
@@ -2134,9 +2612,11 @@
     addUI('esCloseX', 'click', function () { settingsPanel.classList.add('hidden'); });
     addUI('editorLoadCloseX', 'click', function () { loadPanel.classList.add('hidden'); });
 
-    ['epropX', 'epropZ', 'epropY', 'epropSX', 'epropSY', 'epropSZ', 'epropRadius', 'epropThickness', 'epropRot', 'epropColor', 'epropSpawnTeam'].forEach(function (id) {
+    ['epropX', 'epropZ', 'epropY', 'epropSX', 'epropSY', 'epropSZ', 'epropRadius', 'epropThickness', 'epropRot', 'epropColor', 'epropSpawnTeam', 'epropHeroSelect', 'epropPatrolSpeed'].forEach(function (id) {
       addUI(id, 'change', applyPropsToSelected);
     });
+
+    addUI('epropAddWaypoint', 'click', addWaypointToSelectedBot);
 
     addUI('esApply', 'click', onSettingsApply);
     addUI('esClose', 'click', function () { settingsPanel.classList.add('hidden'); });
@@ -2272,7 +2752,29 @@
 
     if (currentTool === 'select') {
       var hit = getHitObject(e);
-      if (hit && hit.spawnEntry) {
+      if (hit && hit.targetEntry) {
+        pushUndo();
+        selectTargetEntry(hit.targetEntry);
+        isDragging = true;
+        dragObjStart.set(hit.targetEntry.data.position[0], 0, hit.targetEntry.data.position[2]);
+        var gpT = getGroundPoint(e);
+        if (gpT) dragGroundStart.copy(gpT);
+        dragStart.set(e.clientX, e.clientY);
+      } else if (hit && hit.botEntry) {
+        pushUndo();
+        selectBotEntry(hit.botEntry, hit.waypointIndex);
+        isDragging = true;
+        if (hit.waypointIndex >= 0) {
+          var wp = hit.botEntry.data.patrolPath[hit.waypointIndex];
+          dragObjStart.set(wp[0], 0, wp[2]);
+        } else {
+          var fwp = (hit.botEntry.data.patrolPath && hit.botEntry.data.patrolPath.length > 0) ? hit.botEntry.data.patrolPath[0] : [0, 0, 0];
+          dragObjStart.set(fwp[0], 0, fwp[2]);
+        }
+        var gpB = getGroundPoint(e);
+        if (gpB) dragGroundStart.copy(gpB);
+        dragStart.set(e.clientX, e.clientY);
+      } else if (hit && hit.spawnEntry) {
         pushUndo();
         selectSpawnEntry(hit.spawnEntry);
         isDragging = true;
@@ -2308,6 +2810,12 @@
     } else if (currentTool === 'spawn') {
       var gp3 = getGroundPoint(e);
       if (gp3) placeSpawnAt(gp3.x, gp3.z);
+    } else if (currentTool === 'target') {
+      var gp5 = getGroundPoint(e);
+      if (gp5) placeTargetAt(gp5.x, gp5.z);
+    } else if (currentTool === 'bot') {
+      var gp6 = getGroundPoint(e);
+      if (gp6) placeBotAt(gp6.x, gp6.z);
     } else {
       var gp4 = getGroundPoint(e);
       if (gp4) placeObjectAt(currentTool, gp4.x, gp4.z);
@@ -2342,14 +2850,64 @@
       return;
     }
 
-    if (isDragging && (selectedObjects.length > 0 || selectedSpawnEntry)) {
+    if (isDragging && (selectedObjects.length > 0 || selectedSpawnEntry || selectedTargetEntry || selectedBotEntry)) {
       var gp = getGroundPoint(e);
       if (!gp) return;
 
       var dx = gp.x - dragGroundStart.x;
       var dz = gp.z - dragGroundStart.z;
 
-      if (selectedSpawnEntry) {
+      if (selectedTargetEntry) {
+        var ntx = snapToGrid(dragObjStart.x + dx);
+        var ntz = snapToGrid(dragObjStart.z + dz);
+        selectedTargetEntry.data.position[0] = ntx;
+        selectedTargetEntry.data.position[2] = ntz;
+        selectedTargetEntry.mesh.position.x = ntx;
+        selectedTargetEntry.mesh.position.z = ntz;
+        refreshSelectionVisuals();
+        showTargetPropsPanel(selectedTargetEntry.data);
+      } else if (selectedBotEntry) {
+        var nbx = snapToGrid(dragObjStart.x + dx);
+        var nbz = snapToGrid(dragObjStart.z + dz);
+        if (selectedWaypointIndex >= 0) {
+          // Drag individual waypoint
+          var wp = selectedBotEntry.data.patrolPath[selectedWaypointIndex];
+          wp[0] = nbx;
+          wp[2] = nbz;
+          // Update waypoint mesh
+          if (selectedBotEntry.waypointMeshes && selectedBotEntry.waypointMeshes[selectedWaypointIndex]) {
+            selectedBotEntry.waypointMeshes[selectedWaypointIndex].position.x = nbx;
+            selectedBotEntry.waypointMeshes[selectedWaypointIndex].position.z = nbz;
+          }
+          // Move bot body to first waypoint
+          if (selectedWaypointIndex === 0) {
+            selectedBotEntry.mesh.position.x = nbx;
+            selectedBotEntry.mesh.position.z = nbz;
+          }
+          rebuildBotPathLine(selectedBotEntry);
+        } else {
+          // Drag bot body: move all waypoints by the same delta
+          var path = selectedBotEntry.data.patrolPath || [];
+          var bdx = nbx - (path.length > 0 ? path[0][0] : 0);
+          var bdz = nbz - (path.length > 0 ? path[0][2] : 0);
+          for (var wi = 0; wi < path.length; wi++) {
+            path[wi][0] += bdx;
+            path[wi][2] += bdz;
+            if (selectedBotEntry.waypointMeshes && selectedBotEntry.waypointMeshes[wi]) {
+              selectedBotEntry.waypointMeshes[wi].position.x = path[wi][0];
+              selectedBotEntry.waypointMeshes[wi].position.z = path[wi][2];
+            }
+          }
+          selectedBotEntry.mesh.position.x = path.length > 0 ? path[0][0] : 0;
+          selectedBotEntry.mesh.position.z = path.length > 0 ? path[0][2] : 0;
+          // Update dragObjStart so subsequent moves are relative
+          dragObjStart.set(path.length > 0 ? path[0][0] : 0, 0, path.length > 0 ? path[0][2] : 0);
+          dragGroundStart.copy(gp);
+          rebuildBotPathLine(selectedBotEntry);
+        }
+        refreshSelectionVisuals();
+        showBotPropsPanel(selectedBotEntry.data);
+      } else if (selectedSpawnEntry) {
         var newX = snapToGrid(dragObjStart.x + dx);
         var newZ = snapToGrid(dragObjStart.z + dz);
         selectedSpawnEntry.mesh.position.x = newX;
@@ -2564,6 +3122,9 @@
       recalcNextQuadGroupId();
       recalcNextSpawnId();
       recalcNextSpawnMirrorIds();
+      ensureTrainingArrays();
+      recalcNextTargetId();
+      recalcNextBotId();
       document.getElementById('esMapName').value = name;
       rebuildEditorScene();
       loadPanel.classList.add('hidden');
@@ -2586,13 +3147,17 @@
           { id: 'spawn_1', position: [0, 0, -37], team: 0 },
           { id: 'spawn_2', position: [0, 0, 37], team: 0 }
         ]},
-        objects: []
+        objects: [],
+        trainingTargets: [],
+        trainingBots: []
       };
       _currentSpawnMode = 'ffa';
       _nextId = 1;
       _nextMirrorPairId = 1;
       _nextQuadGroupId = 1;
       _nextSpawnId = 3;
+      _nextTargetId = 1;
+      _nextBotId = 1;
       document.getElementById('esMapName').value = 'new-map';
       rebuildEditorScene();
       settingsPanel.classList.add('hidden');
@@ -2613,13 +3178,17 @@
           { id: 'spawn_2', position: [0, 0, 37], team: 0 }
         ]
       },
-      objects: []
+      objects: [],
+      trainingTargets: [],
+      trainingBots: []
     };
     _currentSpawnMode = 'ffa';
     _nextId = 1;
     _nextMirrorPairId = 1;
     _nextQuadGroupId = 1;
     _nextSpawnId = 3;
+    _nextTargetId = 1;
+    _nextBotId = 1;
     document.getElementById('esMapName').value = 'new-map';
     rebuildEditorScene();
     syncSettingsUI();
@@ -2684,7 +3253,11 @@
     toolText += '  |  Snap: ' + snapLabel;
     if (toolLabel) toolLabel.textContent = toolText;
     var spawnCount = mapData ? getCurrentSpawns().length : 0;
-    if (objCount) objCount.textContent = 'Objects: ' + (mapData ? mapData.objects.length : 0) + '  |  Spawns (' + _currentSpawnMode + '): ' + spawnCount;
+    var tgtCount = mapData && mapData.trainingTargets ? mapData.trainingTargets.length : 0;
+    var botCount = mapData && mapData.trainingBots ? mapData.trainingBots.length : 0;
+    var countText = 'Objects: ' + (mapData ? mapData.objects.length : 0) + '  |  Spawns (' + _currentSpawnMode + '): ' + spawnCount;
+    if (tgtCount > 0 || botCount > 0) countText += '  |  Targets: ' + tgtCount + '  Bots: ' + botCount;
+    if (objCount) objCount.textContent = countText;
   }
 
   function showEditorToast(msg) {

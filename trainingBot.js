@@ -38,13 +38,17 @@
     this._respawnTimer = 0;
     this._respawnDelay = 3.0; // seconds
 
+    // Configurable hero and patrol speed (defaults to marksman @ 3.0 m/s)
+    this._heroId = opts.heroId || 'marksman';
+    this._patrolSpeed = opts.patrolSpeed || 3.0;
+
     // Create Player instance
     var spawnPos = this.patrolPath.length > 0 ? this.patrolPath[0] : new THREE.Vector3(0, GROUND_Y + EYE_HEIGHT, 0);
     this.player = new Player({
       position: spawnPos.clone(),
       feetY: GROUND_Y,
-      walkSpeed: 3.0,
-      sprintSpeed: 3.0,
+      walkSpeed: this._patrolSpeed,
+      sprintSpeed: this._patrolSpeed,
       radius: 0.5,
       maxHealth: opts.maxHealth || 60,
       color: opts.color || 0xff5555,
@@ -52,10 +56,13 @@
       weapon: new Weapon()
     });
 
-    // Apply Marksman hero for proper model, hitbox, health, and weapon
+    // Apply hero for proper model, hitbox, health, and weapon
     if (typeof window.applyHeroToPlayer === 'function') {
-      window.applyHeroToPlayer(this.player, 'marksman');
+      window.applyHeroToPlayer(this.player, this._heroId);
     }
+    // Re-apply patrol speed after hero application (applyHeroToPlayer resets speeds)
+    this.player.walkSpeed = this._patrolSpeed;
+    this.player.sprintSpeed = this._patrolSpeed;
 
     // Expose player.position directly so lock-on target acquisition can find this bot
     this.position = this.player.position;
@@ -148,8 +155,11 @@
     var spawnPos = this.patrolPath.length > 0 ? this.patrolPath[0] : new THREE.Vector3(0, GROUND_Y + EYE_HEIGHT, 0);
     this.player.resetForRound(spawnPos);
     if (typeof window.applyHeroToPlayer === 'function') {
-      window.applyHeroToPlayer(this.player, 'marksman');
+      window.applyHeroToPlayer(this.player, this._heroId);
     }
+    // Re-apply patrol speed after hero re-application (applyHeroToPlayer resets speeds)
+    this.player.walkSpeed = this._patrolSpeed;
+    this.player.sprintSpeed = this._patrolSpeed;
     this.player.setVisible(true);
     this.alive = true;
     this._pathIndex = 0;

@@ -1076,6 +1076,14 @@ function ensureMapEditorExitHook() {
     }
   }
 
+  // Edit Training Range button
+  var mapTrainingBtn = document.getElementById('mapEditTrainingRange');
+  if (mapTrainingBtn) {
+    mapTrainingBtn.addEventListener('click', function () {
+      openMapFromGallery('training-range');
+    });
+  }
+
   // Create New Map button
   var mapNewBtn = document.getElementById('mapGalleryNew');
   if (mapNewBtn) {
