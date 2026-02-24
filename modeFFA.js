@@ -37,6 +37,7 @@
   var _handlersAttached = false;
   var _usingLobbySocket = false;
   var state = null;
+  var _ffaHitProvider = null;
 
   // ── Client-side prediction state ──
   var _predictedPos = null;
@@ -384,23 +385,21 @@
   }
 
   function buildAITargetList(excludeId) {
-    var targets = [];
-    if (!state) return targets;
+    if (!state) return [];
     var excludeEntry = state.players[excludeId];
+    var excludeEntity = excludeEntry ? excludeEntry.entity : null;
     var shooterTeam = excludeEntry ? excludeEntry.team : 0;
-    var ids = Object.keys(state.players);
-    for (var i = 0; i < ids.length; i++) {
-      if (ids[i] === excludeId) continue;
-      var entry = state.players[ids[i]];
-      if (!entry || !entry.entity || !entry.alive) continue;
-      // In TDM, skip teammates
-      if (state.mode === 'tdm' && shooterTeam && entry.team === shooterTeam) continue;
-      var pos = (ids[i] === state.localId) ? camera.position.clone() : entry.entity.position.clone();
+    var candidates = window.getAllHitCandidates(excludeEntity, shooterTeam);
+    var targets = [];
+    for (var i = 0; i < candidates.length; i++) {
+      var c = candidates[i];
+      // Override position for the local player (use camera position for AI targeting)
+      var pos = (c.id === state.localId) ? camera.position.clone() : c.entity.position.clone();
       targets.push({
         position: pos,
-        entity: entry.entity,
-        id: ids[i],
-        alive: entry.alive
+        entity: c.entity,
+        id: c.id,
+        alive: c.entity.alive
       });
     }
     return targets;
@@ -923,21 +922,46 @@
     }
   }
 
+  // ── Hit Candidate Provider ──
+  function _registerFFAHitProvider() {
+    if (_ffaHitProvider) window.unregisterHitCandidateProvider(_ffaHitProvider);
+    _ffaHitProvider = function (excludeEntity, team) {
+      if (!state) return [];
+      var results = [];
+      var excludeTeam = team || 0;
+      var ids = Object.keys(state.players);
+      for (var i = 0; i < ids.length; i++) {
+        var entry = state.players[ids[i]];
+        if (!entry || !entry.entity || !entry.entity.alive) continue;
+        if (entry.entity === excludeEntity) continue;
+        // In TDM, skip same-team entities
+        if (state.mode === 'tdm' && excludeTeam && entry.team === excludeTeam) continue;
+        results.push({ entity: entry.entity, id: ids[i], team: entry.team || 0 });
+      }
+      return results;
+    };
+    window.registerHitCandidateProvider(_ffaHitProvider);
+  }
+
+  function _unregisterFFAHitProvider() {
+    if (_ffaHitProvider) {
+      window.unregisterHitCandidateProvider(_ffaHitProvider);
+      _ffaHitProvider = null;
+    }
+  }
+
   // Build all other players' hit targets (excluding the shooter and teammates in TDM)
   function buildHitTargets(shooterId) {
+    var shooterEntry = state.players[shooterId];
+    var shooterEntity = shooterEntry ? shooterEntry.entity : null;
+    var shooterTeam = shooterEntry ? shooterEntry.team : 0;
+    var candidates = window.getAllHitCandidates(shooterEntity, shooterTeam);
     var targets = [];
     var entities = [];
-    var shooterEntry = state.players[shooterId];
-    var shooterTeam = shooterEntry ? shooterEntry.team : 0;
-    var ids = Object.keys(state.players);
-    for (var i = 0; i < ids.length; i++) {
-      if (ids[i] === shooterId) continue;
-      var entry = state.players[ids[i]];
-      if (!entry || !entry.entity || !entry.entity.alive) continue;
-      // In TDM, skip teammates
-      if (state.mode === 'tdm' && shooterTeam && entry.team === shooterTeam) continue;
-      targets.push({ segments: entry.entity.getHitSegments(), entity: entry.entity, playerId: ids[i] });
-      entities.push(entry.entity);
+    for (var i = 0; i < candidates.length; i++) {
+      var c = candidates[i];
+      targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, playerId: c.id });
+      entities.push(c.entity);
     }
     return { targets: targets, entities: entities };
   }
@@ -2538,6 +2562,7 @@
     camera.rotation.set(0, 0, 0, 'YXZ');
 
     window.ffaActive = true;
+    _registerFFAHitProvider();
     if (typeof window.startFFAScoreboardPolling === 'function') window.startFFAScoreboardPolling();
     state.lastTs = 0;
     lastSnapshotMs = 0;
@@ -2698,6 +2723,7 @@
       camera.rotation.set(0, 0, 0, 'YXZ');
 
       window.ffaActive = true;
+      _registerFFAHitProvider();
       if (typeof window.startFFAScoreboardPolling === 'function') window.startFFAScoreboardPolling();
       state.lastTs = 0;
       state.loopHandle = requestAnimationFrame(tick);
@@ -2827,6 +2853,7 @@
     _prevLocalReloading = false;
     _remoteInterp = {};
 
+    _unregisterFFAHitProvider();
     window.ffaActive = false;
     if (typeof window.stopFFAScoreboardPolling === 'function') window.stopFFAScoreboardPolling();
     lastSnapshotMs = 0;

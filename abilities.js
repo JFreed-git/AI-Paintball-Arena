@@ -475,31 +475,7 @@
     return null;
   }
 
-  function _getGrappleCandidates() {
-    var candidates = [];
-    // FFA mode players
-    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
-    if (ffaState && ffaState.players) {
-      var ids = Object.keys(ffaState.players);
-      for (var i = 0; i < ids.length; i++) {
-        var entry = ffaState.players[ids[i]];
-        if (entry && entry.entity && entry.entity.alive) {
-          candidates.push(entry.entity);
-        }
-      }
-    }
-    // Training mode bots
-    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
-    if (trainState && trainState.bots) {
-      for (var b = 0; b < trainState.bots.length; b++) {
-        var bot = trainState.bots[b];
-        if (bot && bot.alive && bot.player && bot.player.position) {
-          candidates.push(bot.player);
-        }
-      }
-    }
-    return candidates;
-  }
+  // _getGrappleCandidates removed — use window.getAllHitCandidates() instead
 
   // ── Grapple visual helpers ──────────────────────────────────────
   var GRAPPLE_CHAIN_SEGMENTS = 16;
@@ -588,13 +564,12 @@
       var origin = player.position.clone();
 
       // Find best target in cone
-      var candidates = _getGrappleCandidates();
+      var hitCandidates = window.getAllHitCandidates(player);
       var bestTarget = null;
       var bestDist = maxRange + 1;
 
-      for (var i = 0; i < candidates.length; i++) {
-        var candidate = candidates[i];
-        if (candidate === player) continue; // don't grapple self
+      for (var i = 0; i < hitCandidates.length; i++) {
+        var candidate = hitCandidates[i].entity;
 
         var toTarget = candidate.position.clone().sub(origin);
         var dist = toTarget.length();
@@ -691,7 +666,8 @@
       var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
       // Stop pulling if target is close enough
-      if (dist < 3) {
+      var stopDist = params.pullStopDistance || 3;
+      if (dist < stopDist) {
         _cleanupGrappleVisuals(player);
         player._grappleTarget = null;
         return;
@@ -1282,13 +1258,12 @@
     var origin = player.position.clone();
 
     // Simple hitscan: check all enemy candidates
-    var candidates = _getGrappleCandidates();
+    var hitCandidates = window.getAllHitCandidates(player);
     var bestHit = null;
     var bestDist = beamRange + 1;
 
-    for (var i = 0; i < candidates.length; i++) {
-      var c = candidates[i];
-      if (c === player) continue;
+    for (var i = 0; i < hitCandidates.length; i++) {
+      var c = hitCandidates[i].entity;
       if (!c.alive) continue;
 
       // Sphere intersection test — use getHitTarget for accurate bounding if available

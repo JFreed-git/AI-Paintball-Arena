@@ -89,6 +89,36 @@ Every weapon has melee stats (damage, range, cooldown, swing duration, whether h
 
 Per-weapon scope config is defined in the hero JSON under `weapon.scope`. Right-click to ADS (unless the hero has an ability bound to `secondaryDown`, e.g., Mage's Piercing Blast). See [`docs/input-and-ui.md`](input-and-ui.md) for the crosshair/ADS system.
 
+## Hit Candidate Registry (`config.js`)
+
+Centralized, mode-agnostic target discovery. Each game mode registers a provider when it starts and unregisters when it stops. Any code that needs hittable entities calls `getAllHitCandidates()` instead of manually iterating mode-specific state.
+
+### API
+
+| Function | Description |
+|----------|-------------|
+| `window.registerHitCandidateProvider(fn)` | Register a provider callback |
+| `window.unregisterHitCandidateProvider(fn)` | Unregister a provider callback |
+| `window.getAllHitCandidates(excludeEntity, team)` | Returns all hittable entities from all active providers |
+
+**Provider signature:** `function(excludeEntity, team) → [{ entity, id, team }]`
+
+**Return shape:** Each element has:
+- `entity` — the hittable object. Implements `.alive`, `.position`, `.getHitSegments()`, `.takeDamage()`.
+- `id` — string for kill attribution. FFA socket ID, or synthetic `"bot_0"` / `"target_3"`.
+- `team` — number (0 = no team). Used for TDM teammate filtering.
+
+### Registered Providers
+
+| Mode | File | Entities returned |
+|------|------|-------------------|
+| Training Range | `modeTraining.js` | Training bots (`TrainingBot`) + static targets |
+| FFA / TDM | `modeFFA.js` | All players (human + AI), filtered by team in TDM |
+
+### Consumers
+
+Abilities (`abilities.js`): grapple hook target acquisition, piercing beam hitscan. Mode files: melee target lists, weapon fire hit targets, AI target discovery.
+
 ## Ability System (`abilities.js`)
 
 ### AbilityManager

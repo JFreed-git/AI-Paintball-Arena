@@ -26,6 +26,7 @@
   var TARGET_TILT_DURATION = 2000; // ms before target pops back up
 
   var state = null;
+  var _trainingHitProvider = null;
 
   // ── Static Target ──
 
@@ -202,31 +203,29 @@
     var dir = new THREE.Vector3();
     camera.getWorldDirection(dir);
 
-    // Build melee targets from bots
+    // Build melee targets from all hit candidates
+    var candidates = window.getAllHitCandidates(state.player);
     var meleeTargets = [];
-    for (var bi = 0; bi < state.bots.length; bi++) {
-      var bot = state.bots[bi];
-      if (bot.alive && bot.player) {
-        meleeTargets.push({ segments: bot.player.getHitSegments(), entity: bot, type: 'bot' });
+    for (var ci = 0; ci < candidates.length; ci++) {
+      var c = candidates[ci];
+      var segs = c.entity.getHitSegments ? c.entity.getHitSegments() : [];
+      if (segs.length > 0) {
+        meleeTargets.push({ segments: segs, entity: c.entity });
+      } else {
+        var ht = c.entity.getHitTarget ? c.entity.getHitTarget() : null;
+        if (ht) meleeTargets.push({ position: ht.position, radius: ht.radius, entity: c.entity });
       }
-    }
-    // Also include static targets
-    for (var ti = 0; ti < state.targets.length; ti++) {
-      var tgt = state.targets[ti];
-      var ht = tgt.getHitTarget();
-      if (ht) meleeTargets.push({ position: ht.position, radius: ht.radius, entity: tgt, type: 'target' });
     }
 
     sharedMeleeAttack(w, camera.position.clone(), dir, {
       solids: state.arena.solids,
       targets: meleeTargets,
       onHit: function (target, point, dist, totalDamage) {
-        if (target.type === 'target') {
-          target.entity.onHit();
-        } else if (target.type === 'bot') {
-          target.entity.takeDamage(totalDamage);
-        } else if (typeof target.takeDamage === 'function') {
-          target.takeDamage(totalDamage);
+        var ent = target.entity || target;
+        if (typeof ent.takeDamage === 'function') {
+          ent.takeDamage(totalDamage);
+        } else if (typeof ent.onHit === 'function') {
+          ent.onHit();
         }
         state.stats.hits++;
       }
@@ -286,21 +285,20 @@
     }
 
     if (input.fireDown && sharedCanShoot(w, now, w.cooldownMs)) {
-      // Build multi-target array from static targets and bots
+      // Build multi-target array from all hit candidates
+      var candidates = window.getAllHitCandidates(state.player);
       var allTargets = [];
       var allEntities = [];
-      for (var ti = 0; ti < state.targets.length; ti++) {
-        var tgt = state.targets[ti];
-        var ht = tgt.getHitTarget();
-        if (ht) allTargets.push({ position: ht.position, radius: ht.radius, entity: tgt, type: 'target' });
-        if (tgt.alive) allEntities.push(tgt);
-      }
-      for (var bi = 0; bi < state.bots.length; bi++) {
-        var bot = state.bots[bi];
-        if (bot.alive && bot.player) {
-          allTargets.push({ segments: bot.player.getHitSegments(), entity: bot, type: 'bot' });
-          allEntities.push(bot);
+      for (var ci = 0; ci < candidates.length; ci++) {
+        var c = candidates[ci];
+        var segs = c.entity.getHitSegments ? c.entity.getHitSegments() : [];
+        if (segs.length > 0) {
+          allTargets.push({ segments: segs, entity: c.entity });
+        } else {
+          var ht = c.entity.getHitTarget ? c.entity.getHitTarget() : null;
+          if (ht) allTargets.push({ position: ht.position, radius: ht.radius, entity: c.entity });
         }
+        allEntities.push(c.entity);
       }
 
       // Compute effective spread (scope reduces spread)
@@ -317,12 +315,11 @@
         tracerColor: state.tracerColor,
         onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
           var mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
-          if (target.type === 'target') {
-            target.entity.onHit();
-          } else if (target.type === 'bot') {
-            target.entity.takeDamage(w.damage * mult);
-          } else if (typeof target.takeDamage === 'function') {
-            target.takeDamage(w.damage * mult);
+          var ent = target.entity || target;
+          if (typeof ent.takeDamage === 'function') {
+            ent.takeDamage(w.damage * mult);
+          } else if (typeof ent.onHit === 'function') {
+            ent.onHit();
           }
           if (typeof playGameSound === 'function') playGameSound('hit_marker', { heroId: state.currentHeroId || undefined, headshot: mult > 1 });
           state.stats.hits++;
@@ -655,6 +652,25 @@
     }
 
     window.trainingRangeActive = true;
+
+    // Register hit candidate provider so abilities (grapple, piercing beam) find our entities
+    _trainingHitProvider = function (excludeEntity) {
+      if (!state) return [];
+      var results = [];
+      for (var bi = 0; bi < state.bots.length; bi++) {
+        var bot = state.bots[bi];
+        if (!bot.alive || bot === excludeEntity || bot.player === excludeEntity) continue;
+        results.push({ entity: bot, id: 'bot_' + bi, team: 0 });
+      }
+      for (var ti = 0; ti < state.targets.length; ti++) {
+        var tgt = state.targets[ti];
+        if (!tgt.alive || tgt === excludeEntity) continue;
+        results.push({ entity: tgt, id: 'target_' + ti, team: 0 });
+      }
+      return results;
+    };
+    window.registerHitCandidateProvider(_trainingHitProvider);
+
     state.lastTs = 0;
     state.loopHandle = requestAnimationFrame(tick);
   };
@@ -709,6 +725,12 @@
     setCrosshairDimmed(false);
     setCrosshairSpread(0);
     if (typeof clearFirstPersonWeapon === 'function') clearFirstPersonWeapon();
+
+    // Unregister hit candidate provider
+    if (_trainingHitProvider) {
+      window.unregisterHitCandidateProvider(_trainingHitProvider);
+      _trainingHitProvider = null;
+    }
 
     _meleeSwinging = false;
     _meleeSwingEnd = 0;

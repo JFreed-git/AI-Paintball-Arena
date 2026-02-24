@@ -59,7 +59,22 @@
 
     // Expose player.position directly so lock-on target acquisition can find this bot
     this.position = this.player.position;
+
+    // Copy radius so physics (resolveCollisions3D) works when bot is a grapple target
+    this.radius = this.player.radius;
   }
+
+  // Proxy properties needed when bot is used as a grapple target entity
+  // (resolveCollisions3D reads feetY/grounded; grapple onTick calls _syncMeshPosition/faceToward)
+  Object.defineProperty(TrainingBot.prototype, 'feetY', {
+    get: function () { return this.player ? this.player.feetY : GROUND_Y; },
+    set: function (v) { if (this.player) this.player.feetY = v; }
+  });
+  Object.defineProperty(TrainingBot.prototype, 'grounded', {
+    get: function () { return this.player ? this.player.grounded : true; }
+  });
+  TrainingBot.prototype._syncMeshPosition = function () { if (this.player) this.player._syncMeshPosition(); };
+  TrainingBot.prototype.faceToward = function (pos) { if (this.player) this.player.faceToward(pos); };
 
   TrainingBot.prototype.update = function (dt, cameraPos) {
     if (!this.alive) {

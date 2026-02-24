@@ -8,6 +8,9 @@
  *
  * EXPORTS (window):
  *   GAME_CONFIG — frozen object with shared constants
+ *   registerHitCandidateProvider(fn) — register a mode's hit-candidate provider
+ *   unregisterHitCandidateProvider(fn) — unregister a provider
+ *   getAllHitCandidates(excludeEntity, team) — returns [{entity, id, team}] from all providers
  *
  * DEPENDENCIES: None (loads first)
  *
@@ -39,5 +42,38 @@
   Object.freeze(GAME_CONFIG);
 
   window.GAME_CONFIG = GAME_CONFIG;
+
+  // ── Hit Candidate Provider Registry ──────────────────────────────
+  // Each game mode registers a provider that returns hittable entities.
+  // getAllHitCandidates() concatenates results from all active providers.
+  //
+  // Provider signature: function(excludeEntity, team) → [{ entity, id, team }]
+  //   entity — hittable object with .alive, .position, .getHitSegments(), .takeDamage()
+  //   id     — string for kill attribution (socket ID, "bot_0", "target_3", etc.)
+  //   team   — number (0 = no team)
+
+  var _hitCandidateProviders = [];
+
+  window.registerHitCandidateProvider = function (fn) {
+    if (typeof fn === 'function' && _hitCandidateProviders.indexOf(fn) === -1) {
+      _hitCandidateProviders.push(fn);
+    }
+  };
+
+  window.unregisterHitCandidateProvider = function (fn) {
+    var idx = _hitCandidateProviders.indexOf(fn);
+    if (idx !== -1) _hitCandidateProviders.splice(idx, 1);
+  };
+
+  window.getAllHitCandidates = function (excludeEntity, team) {
+    var results = [];
+    for (var i = 0; i < _hitCandidateProviders.length; i++) {
+      var batch = _hitCandidateProviders[i](excludeEntity, team);
+      if (batch) {
+        for (var j = 0; j < batch.length; j++) results.push(batch[j]);
+      }
+    }
+    return results;
+  };
 
 })();

@@ -8,7 +8,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 
 | File | Purpose |
 |------|---------|
-| `config.js` | Shared constants (`GAME_CONFIG`) |
+| `config.js` | Shared constants (`GAME_CONFIG`), hit candidate provider registry (`registerHitCandidateProvider`, `unregisterHitCandidateProvider`, `getAllHitCandidates`) |
 | `audio.js` | Web Audio sound engine: synthesis playback, file-based hero sounds via `hero_sounds.json`, spatial audio |
 | `weapon.js` | `Weapon` class — stats + state, `reset()` for rounds |
 | `weaponModels.js` | `WEAPON_MODEL_REGISTRY` — model type keys → `THREE.Group` builders; GLTF/GLB loading |
