@@ -11,7 +11,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Start dev workbench:** `/opt/homebrew/bin/npm run dev` (launches Electron desktop app — no server needed)
 - **Production build:** `/opt/homebrew/bin/node build.js` (concatenates + minifies to `bundle.min.js`; server auto-detects and serves it)
 - **Install dependencies:** `/opt/homebrew/bin/npm install` (express, socket.io, electron)
-- **No linter or test suite** — vanilla JS loaded directly via `<script>` tags in index.html
+- **Run tests:** `/opt/homebrew/bin/npm test` (runs `validate.js` — static analysis + Puppeteer headless smoke tests; ~8s)
+- **Static checks only:** `/opt/homebrew/bin/node validate.js --tier1` (JSON schemas, script order, cross-module refs; <1s, no browser)
+- No linter — vanilla JS loaded directly via `<script>` tags in index.html
 
 ## Architecture
 

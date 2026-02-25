@@ -147,7 +147,7 @@ Storage: `weapon-models/files/`
 
 | Event | Direction | Description |
 |-------|-----------|-------------|
-| `input` | client → server → host | Client input forwarded to host each frame. `{ clientId, ...inputState }` |
+| `input` | client → server → host | Per-frame input from non-host players, forwarded to host. `{ clientId, moveX, moveZ, sprint, jump, jumpHeld, fireDown, reloadPressed, meleeDown, forward, ability1-3, secondaryDown }`. Host writes these into `entity.input` — the same structure used for its own local input — so all downstream combat/ability processing is unified. |
 | `snapshot` | host → server → clients | Host broadcasts game state at a fixed rate |
 | `shot` | host → server → clients | Shot visual event. Projectile: `{o, d, c, s, g}` (origin, direction, color, speed, gravity) plus optional lock-on fields `{lt, ltr, lth}` (target player ID, turn rate, target-head flag). Legacy hitscan: `{o, e, c}` (origin, endpoint, color). |
 | `melee` | host → server → clients | Melee visual event `{playerId, swingMs}` |

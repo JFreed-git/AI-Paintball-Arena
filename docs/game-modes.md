@@ -10,8 +10,21 @@ The primary competitive mode. Host-authoritative architecture supporting 2-8 pla
 
 - **Host** runs all game logic: physics, hit detection, damage, scoring, round flow. Broadcasts `snapshot` events at a fixed rate.
 - **Client** sends `input` events each frame. Receives snapshots and applies them with client-side prediction (lerp reconciliation with a snap threshold for large teleports).
+- **Unified input pipeline:** All players — including the host's own local player — are processed through the same `entity.input` interface. Input sources differ (host reads keyboard via `applyLocalInput()`, remote players read from socket `input` events), but both paths write to the same `entity.input` fields. All downstream processing (combat, abilities, melee, reload) is then completely uniform for every player with no host special-casing.
 - Game mode logic runs in its own `requestAnimationFrame` loop, separate from the main `animate()` loop in `game.js`.
 - See `modeFFA.js` for lerp/snap constants and snapshot rate.
+
+### Host Tick Phases (`simulateHostTick`)
+
+The host tick runs in ordered phases to ensure hitboxes are current before ray tests:
+
+1. **Phase 1 — Input + Physics:** For each human player, apply input to `entity.input`, run `updateFullPhysics()`, sync mesh/hitboxes. Local player uses `applyLocalInput()`; remote players read from `state._remoteInputs[]`.
+2. **Phase 1b — AI:** `tickAIPlayers()` runs AI state machines, physics, and shooting for bot players.
+3. **Phase 1c — Abilities:** `abilityManager.update(dt)` and `activateAbilitiesForPlayer()` for all players (human + AI) in a single loop.
+4. **Phase 1d — Death sweep:** Catches kills from ability damage (abilities call `takeDamage()` but don't handle death/respawn directly).
+5. **Phase 2 — Combat:** `handleMelee()`, `handleShooting()`, `handleReload()` for all human players in a single loop — no distinction between host and remote.
+6. **Phase 3 — Projectiles:** `updateProjectiles(dt)` advances all live projectiles.
+7. **Phase 4+:** Hitbox viz, 3D health bars, HUD updates, snapshot broadcast.
 
 ### Game Modes
 
@@ -62,15 +75,17 @@ window.isSettingsOpen()                — check if settings overlay is open
 
 Free practice mode with no rounds, scoring, or networking. Runs entirely client-side.
 
-- Arena built by `arenaTraining.js` with shooting lanes at varying distances, open field with cover, and patrol bot routes (see that file for dimensions)
-- Simple patrol bots (`trainingBot.js`) walk predetermined paths; respawn after being killed
+- **Map-based loading**: By default loads `maps/training-range.json` via `fetchMapData()`. Falls back to the hardcoded `arenaTraining.js` arena if the map file can't be loaded. Custom maps with `trainingTargets`/`trainingBots` arrays can be played by passing `opts.mapName`.
+- **Static targets**: Placed via map data's `trainingTargets` array. Each has a position `[x, yOffset, z]` where Y offset is relative to `GROUND_Y`.
+- **Patrol bots** (`trainingBot.js`): Configurable per-bot `heroId` and `patrolSpeed`. Walk patrol paths defined in map data's `trainingBots` array. Respawn after being killed with full hero re-application.
 - Stats display: shots fired, hits, kills, accuracy
 - Hero selection available (untimed) at start and via H key during play
+- Targets and bots can be designed in the Map Editor (see `docs/dev-workbench.md`)
 
 ### Key Exports
 
 ```
-window.startTrainingRange()           — start training mode
+window.startTrainingRange(opts)       — start training mode (opts.mapName defaults to 'training-range')
 window.stopTrainingRangeInternal()    — clean shutdown
 window.trainingRangeActive            — true while training is running
 window.getTrainingRangeState()        — current state (arena, bots, etc.)
@@ -106,4 +121,4 @@ window.startFFAScoreboardPolling() / window.stopFFAScoreboardPolling()
 | `menuNavigation.js` | Menu navigation, game setup UI, lobby UI |
 | `heroSelectUI.js` | Timed/untimed hero selection overlay |
 | `aiOpponent.js` | 7-state AI with A* pathfinding (used as bots in FFA and training) |
-| `trainingBot.js` | Simple patrol bots for training range |
+| `trainingBot.js` | Configurable patrol bots for training range (hero, speed, patrol path) |

@@ -19,7 +19,7 @@ Hero JSON files live in `heroes/`. Built-in heroes (marksman, brawler) are seede
 
 ### Global Baseline System
 
-Movement and stamina stats use a **baseline + delta** model. The global baseline is stored in `heroes/_global.json` and includes: walkSpeed, sprintSpeed, jumpVelocity, sprintStamina, staminaDrain, staminaRegen, staminaRegenDelay.
+Movement and stamina stats use a **baseline + delta** model. The global baseline is stored in `heroes/_global.json` and includes: walkSpeed, sprintSpeed, jumpVelocity, sprintStamina, staminaDrain, staminaRegen, staminaRegenDelay, healthRegen, healthRegenDelay.
 
 Each hero stores **delta values** and sets `"_usesBaseline": true`. For example, a hero with `walkSpeed: -0.5` means `baseline + (-0.5)` = effective walk speed. This makes relative hero balance immediately visible and allows tuning all heroes at once by adjusting the baseline.
 
@@ -153,7 +153,7 @@ All effect implementations are in `abilities.js`. Cooldowns, durations, and para
 | Effect ID | Hero | Key | Description |
 |-----------|------|-----|-------------|
 | `dash` | Slicer | Q | Burst of velocity in look direction for a short duration. |
-| `grappleHook` | Brawler | Q | Fires a hook; pulls nearest enemy in aim cone toward caster. Target is stunned during pull (all input blocked, forced to face grappler, camera locked if local). Visual: catenary chain with sag + vibration, 3D hook mesh at target, energy nodes traveling along chain, impact burst on connect. Wall collision resolved on pulled target. |
+| `grappleHook` | Brawler | RMB | Fires a hook; pulls nearest enemy in aim cone toward caster. Target is stunned during pull (all input blocked, forced to face grappler, camera locked if local). Visual: catenary chain with sag + vibration, 3D hook mesh at target, energy nodes traveling along chain, impact burst on connect. Wall collision resolved on pulled target. |
 | `unlimitedAmmo` | Marksman | Q | "Overdrive" — weapon stops consuming ammo for the duration. |
 | `teleport` | Mage | Q | Two-phase: Q shows translucent ghost at cursor-targeted destination (updates each frame). Left-click or Q again to confirm and blink. Right-click cancels (no mana cost, clears cooldown). 3D raycast targeting: top surfaces → place on top; side surfaces → upper half on top, lower half beside on ground; no hit → horizontal max-range projection. |
 | `piercingBlast` | Mage | RMB | Hold right-click to charge (drains mana). Release to fire hitscan beam. Damage scales with mana spent. Purple charge sphere visual + screen edge tint. |

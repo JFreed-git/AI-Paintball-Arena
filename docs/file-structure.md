@@ -9,6 +9,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 | File | Purpose |
 |------|---------|
 | `config.js` | Shared constants (`GAME_CONFIG`), hit candidate provider registry (`registerHitCandidateProvider`, `unregisterHitCandidateProvider`, `getAllHitCandidates`) |
+| `vfxRegistry.js` | Centralized VFX lifecycle tracker — prevents orphaned RAF chains and DOM overlays during game transitions. `vfxCleanupAll()` force-cancels everything. |
 | `audio.js` | Web Audio sound engine: synthesis playback, file-based hero sounds via `hero_sounds.json`, spatial audio |
 | `weapon.js` | `Weapon` class — stats + state, `reset()` for rounds |
 | `weaponModels.js` | `WEAPON_MODEL_REGISTRY` — model type keys → `THREE.Group` builders; GLTF/GLB loading |
@@ -57,6 +58,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 
 | File | Purpose |
 |------|---------|
+| `validate.js` | Automated test script (`npm test`): Tier 1 static analysis (JSON schemas, script order, cross-module refs) + Tier 2 Puppeteer headless smoke tests |
 | `build.js` | Concatenates game scripts in order and minifies to `bundle.min.js` |
 | `devAudioManager.js` | Hero sound assignment UI for dev workbench |
 | `electron-main.js` | Electron entry point |
@@ -77,7 +79,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 
 ```
 Three.js (CDN) → GLTFLoader (CDN) → Socket.IO (CDN) →
-config.js → audio.js → weapon.js → weaponModels.js → physics.js → crosshair.js →
+config.js → vfxRegistry.js → audio.js → weapon.js → weaponModels.js → physics.js → crosshair.js →
 hud.js → roundFlow.js → heroes.js → abilities.js → heroSelectUI.js →
 menuRenderer.js →
 input.js → environment.js →
@@ -97,14 +99,15 @@ Loads the same shared scripts but replaces `game.js` with dev-specific bootstrap
 
 ```
 Three.js (CDN) → GLTFLoader (CDN) → electron-fetch-shim.js → interactionEngine.js →
-config.js → audio.js → weapon.js → weaponModels.js → physics.js → crosshair.js →
+config.js → vfxRegistry.js → audio.js → weapon.js → weaponModels.js → physics.js → crosshair.js →
 hud.js → roundFlow.js → heroes.js → abilities.js → heroSelectUI.js →
-menuRenderer.js → menuNavigation.js → input.js → environment.js →
+menuRenderer.js →
+input.js → environment.js →
 player.js → arenaBuilder.js → arenaCompetitive.js → arenaTraining.js →
-mapFormat.js → mapEditor.js →
+mapFormat.js → menuNavigation.js → mapEditor.js →
 projectiles.js → weaponModifiers.js → aiOpponent.js → trainingBot.js →
 modeTraining.js →
 menuBuilder.js → devAudioManager.js → devSplitScreen.js → devHeroEditor.js → devConsole.js → devApp.js
 ```
 
-Note: `menuNavigation.js` loads earlier here (before `input.js`) than in index.html.
+Note: dev.html omits `modeFFA.js`, `ffaScoreboard.js`, `mapThumbnail.js`, and `game.js` (replaced by dev-specific bootstrap). It adds `mapEditor.js`, `menuBuilder.js`, and other dev-only files.
