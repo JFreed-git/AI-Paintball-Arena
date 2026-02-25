@@ -192,6 +192,9 @@
       var overlay = document.createElement('div');
       overlay.className = 'cooldown-overlay';
       slot.appendChild(overlay);
+      var chargeBadge = document.createElement('span');
+      chargeBadge.className = 'charge-badge';
+      slot.appendChild(chargeBadge);
       container.appendChild(slot);
     }
 
@@ -227,10 +230,21 @@
         cdOverlay.style.display = 'none';
       }
 
+      // Charge badge
+      var chargeBadge = el.querySelector('.charge-badge');
+      if (chargeBadge) {
+        if (state.maxCharges != null) {
+          chargeBadge.textContent = state.charges;
+          chargeBadge.style.display = '';
+        } else {
+          chargeBadge.style.display = 'none';
+        }
+      }
+
       // Toggle state classes
       el.classList.toggle('ready', !!state.isReady);
       el.classList.toggle('active', !!state.isActive);
-      el.classList.toggle('on-cooldown', pct > 0 && !state.isActive);
+      el.classList.toggle('on-cooldown', pct > 0 && !state.isActive && !state.isReady);
     }
   };
 

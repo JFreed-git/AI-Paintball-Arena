@@ -12,10 +12,8 @@ Heroes define a character's complete profile: health, movement speeds, jump velo
 |------|----|------|-------------|
 | **Marksman** | `marksman` | Mid-range burst rifle | Scope, burst-fire modifier, Overdrive ability (unlimited ammo) |
 | **Brawler** | `brawler` | Close-range shotgun | Iron sights, multi-pellet modifier, Grapple Hook ability |
-| **Mage** | `mage` | Ability-focused caster | Mana system, lock-on tracking projectiles, Teleport, Piercing Blast, Meditate |
+| **Mage** | `mage` | Ability-focused caster | Mana system, lock-on tracking projectiles, Teleport, Piercing Blast, Meditate, Fire Pool |
 | **Slicer** | `slicer` | Melee assassin | Double jump passive, meleeWeapon + ignoreHeadshots modifiers, Dash ability |
-| **Sniper** | `sniper` | Long-range hitscan | High-zoom scope, high single-shot damage, small magazine |
-| **Gunner** | `gunner` | Heavy suppression tank | Highest HP, massive magazine, rapid fire, sprint lockout passive |
 
 Hero JSON files live in `heroes/`. Built-in heroes (marksman, brawler) are seeded by `server.js` on startup if not present. All heroes can be edited via the dev workbench hero editor.
 
@@ -120,7 +118,7 @@ Centralized, mode-agnostic target discovery. Each game mode registers a provider
 
 ### Consumers
 
-Abilities (`abilities.js`): grapple hook target acquisition, piercing beam hitscan. Mode files: melee target lists, weapon fire hit targets, AI target discovery.
+Abilities (`abilities.js`): grapple hook target acquisition, piercing beam hitscan, fire pool AoE damage. Mode files: melee target lists, weapon fire hit targets, AI target discovery.
 
 ## Ability System (`abilities.js`)
 
@@ -129,11 +127,12 @@ Abilities (`abilities.js`): grapple hook target acquisition, piercing beam hitsc
 Every `Player` instance has an `AbilityManager` (`player.abilityManager`). It handles:
 
 - **Registration**: `registerPassive(def)`, `registerAbility(def)` — called by `applyHeroToPlayer()`
-- **Activation**: `activate(abilityId)` — checks cooldown, dispatches `onActivate` callback, starts cooldown + duration tracking
-- **Update**: `update(dt)` — ticks cooldowns, ticks active effects (`onTick`), handles `onEnd` on expiry, mana regen
-- **Queries**: `isReady(id)`, `isActive(id)`, `getCooldownPercent(id)`, `hasPassive(id)`
-- **HUD**: `getHUDState()` → `[{id, name, key, cooldownPct, isActive, isReady}]`
-- **Lifecycle**: `reset()` (between rounds), `clearAbilities()` (hero switch — calls `onEnd` for all active effects)
+- **Activation**: `activate(abilityId)` — checks cooldown/charges, checks `preventWhileActive` param, dispatches `onActivate` callback, starts cooldown + duration tracking
+- **Update**: `update(dt)` — ticks cooldowns (restoring charges when cooldowns finish), ticks active effects (`onTick`), handles `onEnd` on expiry, mana regen
+- **Queries**: `isReady(id)`, `isActive(id)`, `getCooldownPercent(id)`, `hasPassive(id)`, `getPassive(id)`
+- **HUD**: `getHUDState()` → `[{id, name, key, cooldownPct, isActive, isReady, charges?, maxCharges?}]`
+- **Charges**: Abilities can define `maxCharges` in their JSON. Player spawns with max charges; each activation consumes 1 charge. When the cooldown finishes, 1 charge is restored. If still below max, another cooldown starts automatically. `isReady()` returns true when charges > 0.
+- **Lifecycle**: `reset()` (between rounds — restores charges to max), `clearAbilities()` (hero switch — calls `onEnd` for all active effects)
 
 ### Effect Registry
 
@@ -158,7 +157,8 @@ All effect implementations are in `abilities.js`. Cooldowns, durations, and para
 | `unlimitedAmmo` | Marksman | Q | "Overdrive" — weapon stops consuming ammo for the duration. |
 | `teleport` | Mage | Q | Two-phase: Q shows translucent ghost at cursor-targeted destination (updates each frame). Left-click or Q again to confirm and blink. Right-click cancels (no mana cost, clears cooldown). 3D raycast targeting: top surfaces → place on top; side surfaces → upper half on top, lower half beside on ground; no hit → horizontal max-range projection. |
 | `piercingBlast` | Mage | RMB | Hold right-click to charge (drains mana). Release to fire hitscan beam. Damage scales with mana spent. Purple charge sphere visual + screen edge tint. |
-| `meditate` | Mage | E | Channel to restore mana gradually. Freezes player movement (game mode handles). Interrupted by damage. Blue ring + light column visual. |
+| `meditate` | Mage | E | Channel to restore mana gradually. Freezes player movement (game mode handles). Interrupted by damage. Blue ring + light column visual. Uses charge system (see `maxCharges` in mage.json). |
+| `firePool` | Mage | F | Two-phase: F shows ghost preview at cursor-targeted ground position. Left-click or F to confirm (consumes mana, spawns pool). Right-click cancels (no mana cost, clears cooldown). Active pool deals DPS to enemies within radius + height. Multiple pools can be active simultaneously — confirmed pools are stored in `player._activeFirePools[]` and ticked by `AbilityManager.update()` independently of the ability effect lifecycle. Transparent cylinder visual shows pool height. |
 
 ### Registered Passives
 
@@ -168,7 +168,7 @@ Passives are registered via `AbilityManager.registerPassive()` and applied silen
 |------------|------|-------------|
 | `doubleJump` | Slicer | Allows a second jump while airborne. Handled in `physics.js`. |
 | `manaRegen` | Mage | Enables passive mana regeneration (configured via the hero's `mana` config). |
-| `sprintLockout` | Gunner | Prevents sprinting entirely. |
+| `manaSprint` | Mage | When stamina is depleted, consumes mana to continue sprinting. `params.manaDrainRate` controls mana consumed per second. Shows blue screen edge tint overlay while active. Handled in `physics.js`. |
 
 ### Mana System
 
@@ -205,7 +205,8 @@ Abilities are defined in the hero JSON under `abilities[]` and `passives[]`:
 
 - `key` maps to input actions: `ability1` (Q), `ability2` (E), `ability3` (F), `ability4` (C), `secondaryDown` (RMB)
 - `duration` controls how long the effect stays active (0 or absent = instant, no `onTick`/`onEnd`)
-- `params` is passed through to effect callbacks — see each effect's implementation in `abilities.js` for supported params
+- `maxCharges` (optional) — enables the charge system. Player spawns with this many charges; each use consumes 1, each cooldown completion restores 1.
+- `params` is passed through to effect callbacks — see each effect's implementation in `abilities.js` for supported params. The `preventWhileActive` param is checked by the AbilityManager itself to block reactivation while the effect duration is still running.
 
 ### Weapon Modifiers (`weaponModifiers[]`)
 

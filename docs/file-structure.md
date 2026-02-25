@@ -14,7 +14,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `weaponModels.js` | `WEAPON_MODEL_REGISTRY` — model type keys → `THREE.Group` builders; GLTF/GLB loading |
 | `physics.js` | 3D movement engine: gravity, jumping, sprint stamina, ground detection, collision |
 | `crosshair.js` | Crosshair rendering, spread, scope/ADS system, three-tier layered customization + persistence |
-| `hud.js` | Shared HUD: reload state machine, health/ammo/stamina/mana bars, ability cooldown icons, `ABILITY_ICONS` SVG registry |
+| `hud.js` | Shared HUD: reload state machine, health/ammo/stamina/mana bars, ability cooldown icons + charge badges, `ABILITY_ICONS` SVG registry |
 | `roundFlow.js` | Round banners and countdown sequence |
 | `heroes.js` | Hero registry, `applyHeroToPlayer()`, baseline system, `loadHeroesFromServer()` |
 | `abilities.js` | `AbilityManager` — effect registry, cooldowns, activation, mana system, weapon modifiers |
@@ -31,8 +31,8 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `menuNavigation.js` | Menu toggle via `showOnlyMenu(id)`, settings persistence, game setup UI, lobby UI |
 | `projectiles.js` | `sharedFireWeapon()`, projectile/hitscan, ray intersection per shape, lock-on tracking |
 | `aiOpponent.js` | Multi-state AI with A* pathfinding and playstyles |
-| `trainingBot.js` | Simple patrol bots for training range |
-| `modeTraining.js` | Training range mode — free practice, no rounds/networking |
+| `trainingBot.js` | Configurable patrol bots for training range (accepts heroId, patrolSpeed, patrol path) |
+| `modeTraining.js` | Training range mode — loads map data (defaults to `training-range`), spawns targets/bots, free practice |
 | `modeFFA.js` | FFA multiplayer — host-authoritative, client prediction, team/elimination, AI bots, lobby, round flow |
 | `ffaScoreboard.js` | Scoreboard overlay (Tab key) and post-match results |
 | `game.js` | Bootstrap: creates `scene`/`camera`/`renderer`, master render loop, first-person weapon viewmodel |
@@ -66,7 +66,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `devHeroEditor.js` | Hero/weapon editor with 3D preview, gallery, hub view |
 | `devSplitScreen.js` | Split-screen mode: two independent iframes |
 | `menuBuilder.js` | Visual menu builder with drag-and-drop |
-| `mapEditor.js` | Visual map editor with fly camera |
+| `mapEditor.js` | Visual map editor with fly camera, training target/bot placement, waypoint editing |
 | `devApp.css` | Dev workbench layout styles |
 | `dev.html` | Dev workbench HTML |
 

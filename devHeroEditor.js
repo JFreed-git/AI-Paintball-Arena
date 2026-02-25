@@ -4073,6 +4073,7 @@
     html += '</select></div>';
     html += '<div class="ability-edit-field"><label>Cooldown (ms)</label><input type="number" id="abEditCooldown" value="' + (ab.cooldownMs || 0) + '" min="0" step="100"></div>';
     html += '<div class="ability-edit-field"><label>Duration (ms)</label><input type="number" id="abEditDuration" value="' + (ab.duration || 0) + '" min="0" step="100"></div>';
+    html += '<div class="ability-edit-field"><label>Max Charges</label><input type="number" id="abEditMaxCharges" value="' + (ab.maxCharges || 0) + '" min="0" step="1"></div>';
     html += '</div>';
 
     // Icon selector
@@ -4129,6 +4130,7 @@
     wireAbilityField('abEditId', 'id', 'text', index);
     wireAbilityField('abEditCooldown', 'cooldownMs', 'int', index);
     wireAbilityField('abEditDuration', 'duration', 'int', index);
+    wireAbilityField('abEditMaxCharges', 'maxCharges', 'int', index);
 
     var keySelect = document.getElementById('abEditKey');
     if (keySelect) {

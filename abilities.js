@@ -40,6 +40,9 @@
     // Active effect tracking: { abilityId: { remaining: ms, params: {} } }
     this._activeEffects = {};
 
+    // Charge tracking: { abilityId: { current: n, max: n } }
+    this._charges = {};
+
     // Mana system (initialized via initMana if hero uses mana)
     this._mana = 0;
     this._maxMana = 0;
@@ -80,6 +83,13 @@
   AbilityManager.prototype.registerAbility = function (abilityDef) {
     if (!abilityDef || !abilityDef.id) return;
     this._abilities[abilityDef.id] = abilityDef;
+    // Initialize charges if ability defines maxCharges
+    if (abilityDef.maxCharges && abilityDef.maxCharges > 0) {
+      this._charges[abilityDef.id] = {
+        current: abilityDef.maxCharges,
+        max: abilityDef.maxCharges
+      };
+    }
   };
 
   /**
@@ -106,6 +116,7 @@
     this._passives = {};
     this._abilities = {};
     this._cooldowns = {};
+    this._charges = {};
   };
 
   // ─── Queries ───────────────────────────────────────────────────────
@@ -118,9 +129,21 @@
   };
 
   /**
+   * Get a registered passive definition by ID.
+   * @returns {Object|null} the passiveDef or null
+   */
+  AbilityManager.prototype.getPassive = function (passiveId) {
+    return this._passives[passiveId] || null;
+  };
+
+  /**
    * Check if an ability is ready to use (off cooldown).
    */
   AbilityManager.prototype.isReady = function (abilityId) {
+    // Charge-based: ready if charges > 0
+    var charges = this._charges[abilityId];
+    if (charges) return charges.current > 0;
+    // Standard: ready if off cooldown
     var cd = this._cooldowns[abilityId];
     return !cd || cd.remaining <= 0;
   };
@@ -157,6 +180,9 @@
     // Must be off cooldown
     if (!this.isReady(abilityId)) return false;
 
+    // Block reactivation while an instance is active (if configured)
+    if (def.params && def.params.preventWhileActive && this._activeEffects[abilityId]) return false;
+
     // Look up effect callbacks
     var effect = _effectRegistry[abilityId];
 
@@ -165,11 +191,24 @@
       if (effect.onActivate(this._player, def.params || {}) === false) return false;
     }
 
-    // Start cooldown
-    this._cooldowns[abilityId] = {
-      remaining: def.cooldownMs,
-      total: def.cooldownMs
-    };
+    // Start cooldown (charge-aware)
+    var charges = this._charges[abilityId];
+    if (charges) {
+      // Charge-based: consume 1 charge, start recharge cooldown if not already running
+      charges.current--;
+      if (!this._cooldowns[abilityId] || this._cooldowns[abilityId].remaining <= 0) {
+        this._cooldowns[abilityId] = {
+          remaining: def.cooldownMs,
+          total: def.cooldownMs
+        };
+      }
+    } else {
+      // Standard cooldown
+      this._cooldowns[abilityId] = {
+        remaining: def.cooldownMs,
+        total: def.cooldownMs
+      };
+    }
 
     // If the ability has a duration, track it as an active effect
     if (def.duration && def.duration > 0) {
@@ -192,10 +231,25 @@
    * @param {number} dt - delta time in milliseconds
    */
   AbilityManager.prototype.update = function (dt) {
-    // Tick down cooldowns
+    // Tick down cooldowns (with charge restoration)
     for (var id in this._cooldowns) {
       if (this._cooldowns[id].remaining > 0) {
         this._cooldowns[id].remaining -= dt;
+        if (this._cooldowns[id].remaining <= 0) {
+          // Restore a charge if this is a charge-based ability
+          var charges = this._charges[id];
+          if (charges) {
+            charges.current = Math.min(charges.current + 1, charges.max);
+            // If still below max, restart cooldown for next charge
+            if (charges.current < charges.max) {
+              var chargeDef = this._abilities[id];
+              if (chargeDef) {
+                this._cooldowns[id].remaining = chargeDef.cooldownMs;
+                this._cooldowns[id].total = chargeDef.cooldownMs;
+              }
+            }
+          }
+        }
       }
     }
 
@@ -242,14 +296,20 @@
     var result = [];
     for (var id in this._abilities) {
       var def = this._abilities[id];
-      result.push({
+      var chg = this._charges[def.id];
+      var entry = {
         id: def.id,
         name: def.name,
         key: def.key,
         cooldownPct: this.getCooldownPercent(def.id),
         isActive: this.isActive(def.id),
         isReady: this.isReady(def.id)
-      });
+      };
+      if (chg) {
+        entry.charges = chg.current;
+        entry.maxCharges = chg.max;
+      }
+      result.push(entry);
     }
     return result;
   };
@@ -262,6 +322,10 @@
   AbilityManager.prototype.reset = function () {
     this._cleanupActiveEffects();
     this._cooldowns = {};
+    // Restore all charges to max
+    for (var id in this._charges) {
+      this._charges[id].current = this._charges[id].max;
+    }
     if (this._hasMana) {
       this._mana = this._maxMana;
       this._manaRegenTimer = 0;

@@ -135,7 +135,7 @@ Weapon scope config lives in each hero's JSON under `weapon.scope` with fields: 
 
 ### Ability HUD
 
-`window.updateAbilityHUD(hudState)` takes an array of `{id, name, key, cooldownPct, isActive, isReady}` and renders ability slots with SVG icons from the `ABILITY_ICONS` registry, key labels, and cooldown overlays. CSS classes: `.ready`, `.active`, `.on-cooldown`.
+`window.updateAbilityHUD(hudState)` takes an array of `{id, name, key, cooldownPct, isActive, isReady, charges?, maxCharges?}` and renders ability slots with SVG icons from the `ABILITY_ICONS` registry, key labels, cooldown overlays, and charge badges. Charge-based abilities display a `.charge-badge` (top-right of slot) showing the current charge count. CSS classes: `.ready`, `.active`, `.on-cooldown`.
 
 ### ABILITY_ICONS Registry
 

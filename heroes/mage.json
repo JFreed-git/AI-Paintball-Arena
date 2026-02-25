@@ -92,6 +92,12 @@
   "passives": [
     {
       "id": "manaRegen"
+    },
+    {
+      "id": "manaSprint",
+      "params": {
+        "manaDrainRate": 25
+      }
     }
   ],
   "abilities": [
@@ -125,11 +131,13 @@
       "id": "meditate",
       "name": "Meditate",
       "key": "ability2",
-      "cooldownMs": 15000,
+      "cooldownMs": 7500,
+      "maxCharges": 3,
       "duration": 2000,
       "params": {
-        "manaRestoreAmount": 50,
-        "interruptOnDamage": true
+        "manaRestoreAmount": 25,
+        "interruptOnDamage": false,
+        "preventWhileActive": true
       }
     },
     {

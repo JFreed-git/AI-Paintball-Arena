@@ -328,9 +328,43 @@ function updateFullPhysics(state, input, arena, dt) {
         state._currentStamina = Math.max(0, state._currentStamina - drainRate * dt);
         if (state._currentStamina <= 0) canSprint = false;
       }
+      // Mana-sprint fallback: if stamina is empty but player has manaSprint passive, use mana
+      var _manaSprintActive = false;
+      if (!canSprint && state.abilityManager) {
+        var msp = state.abilityManager.getPassive && state.abilityManager.getPassive('manaSprint');
+        if (msp) {
+          var manaDrain = ((msp.params && msp.params.manaDrainRate) || 20) * dt;
+          if (state.abilityManager.consumeMana(manaDrain)) {
+            canSprint = true;
+            _manaSprintActive = true;
+          }
+        }
+      }
+      // Blue edge tint for local player while mana-sprinting
+      if (state.cameraAttached) {
+        var _msOverlay = document.getElementById('manaSprintOverlay');
+        if (_manaSprintActive) {
+          if (!_msOverlay) {
+            _msOverlay = document.createElement('div');
+            _msOverlay.id = 'manaSprintOverlay';
+            _msOverlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:50;transition:opacity 0.2s;';
+            document.body.appendChild(_msOverlay);
+          }
+          _msOverlay.style.background = 'radial-gradient(ellipse at center, transparent 55%, rgba(40,100,255,0.35) 100%)';
+          _msOverlay.style.opacity = '1';
+          _msOverlay.style.display = '';
+        } else if (_msOverlay) {
+          _msOverlay.style.display = 'none';
+        }
+      }
       // Reset regen delay timer whenever actively draining
       state._staminaRegenTimer = regenDelay;
     } else {
+      // Hide mana-sprint overlay when not sprinting
+      if (state.cameraAttached) {
+        var _msOff = document.getElementById('manaSprintOverlay');
+        if (_msOff) _msOff.style.display = 'none';
+      }
       // Count down regen delay, then regenerate
       if (state._staminaRegenTimer > 0) {
         state._staminaRegenTimer = Math.max(0, state._staminaRegenTimer - dt);
