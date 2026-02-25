@@ -53,7 +53,9 @@
 
     piercingBlast: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="16" cy="24" r="8" stroke="#aa88ff" stroke-width="2" fill="rgba(170,136,255,0.2)"/><line x1="24" y1="24" x2="44" y2="24" stroke="#aa88ff" stroke-width="3"/><path d="M40 20l4 4-4 4" stroke="#aa88ff" stroke-width="2" fill="none"/></svg>',
 
-    meditate: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="20" r="6" stroke="#4488ff" stroke-width="2" fill="none"/><path d="M18 30c0-3 3-4 6-4s6 1 6 4" stroke="#4488ff" stroke-width="2" fill="none"/><path d="M12 38c3-2 6-3 12-3s9 1 12 3" stroke="#4488ff" stroke-width="1.5" fill="none" opacity="0.5"/><path d="M20 14l4-4 4 4" stroke="#4488ff" stroke-width="1.5" fill="none" opacity="0.6"/></svg>'
+    meditate: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="20" r="6" stroke="#4488ff" stroke-width="2" fill="none"/><path d="M18 30c0-3 3-4 6-4s6 1 6 4" stroke="#4488ff" stroke-width="2" fill="none"/><path d="M12 38c3-2 6-3 12-3s9 1 12 3" stroke="#4488ff" stroke-width="1.5" fill="none" opacity="0.5"/><path d="M20 14l4-4 4 4" stroke="#4488ff" stroke-width="1.5" fill="none" opacity="0.6"/></svg>',
+
+    firePool: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><ellipse cx="24" cy="34" rx="14" ry="6" stroke="#2266ff" stroke-width="2" fill="rgba(34,102,255,0.25)"/><path d="M18 28c0-4 3-8 6-10 3 2 6 6 6 10" stroke="#44aaff" stroke-width="2" fill="rgba(68,170,255,0.3)"/><path d="M21 30c0-2 1.5-5 3-6 1.5 1 3 4 3 6" stroke="#66ccff" stroke-width="1.5" fill="rgba(100,200,255,0.3)"/></svg>'
   };
 
   window.ABILITY_ICONS = ABILITY_ICONS;

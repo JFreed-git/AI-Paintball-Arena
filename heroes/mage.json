@@ -128,8 +128,22 @@
       "cooldownMs": 15000,
       "duration": 2000,
       "params": {
-        "manaRestoreAmount": 75,
+        "manaRestoreAmount": 50,
         "interruptOnDamage": true
+      }
+    },
+    {
+      "id": "firePool",
+      "name": "Fire Pool",
+      "key": "ability3",
+      "cooldownMs": 0,
+      "duration": 10000,
+      "params": {
+        "manaCost": 25,
+        "radius": 4,
+        "height": 1,
+        "damagePerSecond": 20,
+        "castRange": 25
       }
     }
   ],

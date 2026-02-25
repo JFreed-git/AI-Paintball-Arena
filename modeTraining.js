@@ -393,6 +393,16 @@
 
     var input = window.getInputState ? window.getInputState() : { moveX: 0, moveZ: 0, sprint: false, fireDown: false, reloadPressed: false };
 
+    // Suppress fire/secondary until button release (set by ability confirm/cancel)
+    if (state.player._suppressFireUntilRelease) {
+      if (!input.fireDown) delete state.player._suppressFireUntilRelease;
+      else input.fireDown = false;
+    }
+    if (state.player._suppressSecondaryUntilRelease) {
+      if (!input.secondaryDown) delete state.player._suppressSecondaryUntilRelease;
+      else input.secondaryDown = false;
+    }
+
     // Ignore initial stuck fire
     if (!state.inputArmed) {
       if (input.fireDown) { input.fireDown = false; }
@@ -405,6 +415,7 @@
     state.player.input.moveZ = input.moveZ || 0;
     state.player.input.secondaryDown = !!input.secondaryDown;
     state.player.input.ability1 = !!input.ability1;
+    state.player.input.ability3 = !!input.ability3;
     state.player.input.fireDown = !!input.fireDown;
 
     // Meditate freeze: block movement BEFORE physics so player can't slide
@@ -465,7 +476,15 @@
     // Ability update + input activation
     if (state.player.abilityManager) {
       state.player.abilityManager.update(dt * 1000);
-      var secondaryJustPressed = !!input.secondaryDown && !state._prevSecondaryDown;
+      // Check if an ability consumed fire/secondary this frame (e.g., teleport/firePool confirm/cancel)
+      var _consumedSecondary = !!(state.player._consumedSecondary);
+      if (state.player._consumedSecondary) delete state.player._consumedSecondary;
+      if (state.player._consumedFire) {
+        input.fireDown = false;
+        state.player.input.fireDown = false;
+        delete state.player._consumedFire;
+      }
+      var secondaryJustPressed = !!input.secondaryDown && !state._prevSecondaryDown && !_consumedSecondary;
       var abilities = state.player.abilityManager.getHUDState();
       for (var ai = 0; ai < abilities.length; ai++) {
         var abilityKey = abilities[ai].key;
@@ -510,6 +529,12 @@
       input.fireDown = false;
       input.meleePressed = false;
     }
+    // Ability preview: block combat input while previewing placement (teleport/firePool)
+    if (state.player._teleportPreviewing || state.player._firePoolPreviewing) {
+      input.fireDown = false;
+      input.secondaryDown = false;
+      input.meleePressed = false;
+    }
     // Meditate freeze: block combat input (movement already blocked before physics)
     if (state.player._meditating) {
       input.fireDown = false;
@@ -523,6 +548,7 @@
       input.meleePressed = false;
       input.ability1 = false;
       input.ability2 = false;
+      input.ability3 = false;
     }
     handleMelee(input, now);
     // isMelee weapons: always call handlePlayerShooting (it has its own swing guard)

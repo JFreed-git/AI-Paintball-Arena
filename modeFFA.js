@@ -303,7 +303,7 @@
     p.input = {
       moveX: 0, moveZ: 0, sprint: false, jump: false,
       fireDown: false, reloadPressed: false, meleeDown: false,
-      secondaryDown: false, ability1: false, ability2: false,
+      secondaryDown: false, ability1: false, ability2: false, ability3: false,
       forward: new THREE.Vector3(0, 0, -1)
     };
     p.yaw = 0;
@@ -1272,6 +1272,15 @@
       if (id === state.localId) {
         var localInput = window.getInputState ? window.getInputState() : {};
         _cachedLocalInput = localInput; // cache for ability phase (one-shot flags consumed here)
+        // Suppress fire/secondary until button release (set by ability confirm/cancel)
+        if (entry.entity._suppressFireUntilRelease) {
+          if (!localInput.fireDown) delete entry.entity._suppressFireUntilRelease;
+          else localInput.fireDown = false;
+        }
+        if (entry.entity._suppressSecondaryUntilRelease) {
+          if (!localInput.secondaryDown) delete entry.entity._suppressSecondaryUntilRelease;
+          else localInput.secondaryDown = false;
+        }
         var enabledLocal = !!state.inputEnabled;
         entry.entity.input.moveX = enabledLocal ? (localInput.moveX || 0) : 0;
         entry.entity.input.moveZ = enabledLocal ? (localInput.moveZ || 0) : 0;
@@ -1282,6 +1291,7 @@
         entry.entity.input.secondaryDown = enabledLocal && !!localInput.secondaryDown;
         entry.entity.input.ability1 = enabledLocal && !!localInput.ability1;
         entry.entity.input.ability2 = enabledLocal && !!localInput.ability2;
+        entry.entity.input.ability3 = enabledLocal && !!localInput.ability3;
         if (enabledLocal && localInput.reloadPressed) entry.entity.input.reloadPressed = true;
 
         // Meditate freeze: block movement BEFORE physics so player can't slide
@@ -1348,7 +1358,17 @@
         entry.entity.input.reloadPressed = activeRound && !!(ri.reloadPressed || pending.reload);
         entry.entity.input.ability1 = activeRound && !!(ri.ability1 || pending.ability1);
         entry.entity.input.ability2 = activeRound && !!(ri.ability2 || pending.ability2);
+        entry.entity.input.ability3 = activeRound && !!(ri.ability3 || pending.ability3);
         entry.entity.input.secondaryDown = activeRound && !!ri.secondaryDown;
+        // Suppress fire/secondary until release for remote players
+        if (entry.entity._suppressFireUntilRelease) {
+          if (!ri.fireDown) delete entry.entity._suppressFireUntilRelease;
+          else entry.entity.input.fireDown = false;
+        }
+        if (entry.entity._suppressSecondaryUntilRelease) {
+          if (!ri.secondaryDown) delete entry.entity._suppressSecondaryUntilRelease;
+          else entry.entity.input.secondaryDown = false;
+        }
 
         // Meditate freeze: block movement for remote players too
         if (entry.entity._meditating) {
@@ -1418,6 +1438,7 @@
           state._remoteInputPending[id].melee = false;
           state._remoteInputPending[id].ability1 = false;
           state._remoteInputPending[id].ability2 = false;
+          state._remoteInputPending[id].ability3 = false;
         }
       }
     }
@@ -1441,7 +1462,14 @@
     if (localEntry && localEntry.entity && localEntry.entity.abilityManager && state.inputEnabled) {
       var localInput = _cachedLocalInput || {};
       _localSecondaryDown = !!localInput.secondaryDown;
-      var secondaryJustPressed = _localSecondaryDown && !state._prevSecondaryDown;
+      // Check if an ability consumed fire/secondary this frame (e.g., teleport/firePool confirm/cancel)
+      var _consumedSecondary = !!(localEntry.entity._consumedSecondary);
+      if (localEntry.entity._consumedSecondary) delete localEntry.entity._consumedSecondary;
+      if (localEntry.entity._consumedFire) {
+        localEntry.entity.input.fireDown = false;
+        delete localEntry.entity._consumedFire;
+      }
+      var secondaryJustPressed = _localSecondaryDown && !state._prevSecondaryDown && !_consumedSecondary;
       var abState = localEntry.entity.abilityManager.getHUDState();
       for (var ai = 0; ai < abState.length; ai++) {
         var abilityKey = abState[ai].key;
@@ -1463,7 +1491,10 @@
         if (!re || !re.entity || !re.entity.abilityManager || re.isAI) continue;
         var ri = re.entity.input;
         var remSecDown = !!ri.secondaryDown;
-        var remSecJust = remSecDown && !state._remoteSecondaryPrev[rid];
+        var _remConsumedSec = !!(re.entity._consumedSecondary);
+        if (re.entity._consumedSecondary) delete re.entity._consumedSecondary;
+        if (re.entity._consumedFire) { ri.fireDown = false; delete re.entity._consumedFire; }
+        var remSecJust = remSecDown && !state._remoteSecondaryPrev[rid] && !_remConsumedSec;
         state._remoteSecondaryPrev[rid] = remSecDown;
         var rabState = re.entity.abilityManager.getHUDState();
         for (var ai = 0; ai < rabState.length; ai++) {
@@ -1539,6 +1570,12 @@
         entry.entity.input.fireDown = false;
         entry.entity.input.meleeDown = false;
       }
+      // Ability preview: block combat input while previewing placement (teleport/firePool)
+      if (entry.entity._teleportPreviewing || entry.entity._firePoolPreviewing) {
+        entry.entity.input.fireDown = false;
+        entry.entity.input.secondaryDown = false;
+        entry.entity.input.meleeDown = false;
+      }
       // Meditate freeze: block combat input (movement already blocked before physics)
       if (entry.entity._meditating) {
         entry.entity.input.fireDown = false;
@@ -1552,6 +1589,7 @@
         entry.entity.input.meleeDown = false;
         entry.entity.input.ability1 = false;
         entry.entity.input.ability2 = false;
+        entry.entity.input.ability3 = false;
       }
       var ms = state._meleeSwingState[id];
       var canShoot = handleMelee(id, now);
@@ -1669,6 +1707,15 @@
 
     // Read local input
     var rawInput = window.getInputState ? window.getInputState() : {};
+    // Suppress fire/secondary until button release (set by ability confirm/cancel)
+    if (p._suppressFireUntilRelease) {
+      if (!rawInput.fireDown) delete p._suppressFireUntilRelease;
+      else rawInput.fireDown = false;
+    }
+    if (p._suppressSecondaryUntilRelease) {
+      if (!rawInput.secondaryDown) delete p._suppressSecondaryUntilRelease;
+      else rawInput.secondaryDown = false;
+    }
     var enabled = !!state.inputEnabled;
     p.input.moveX = enabled ? (rawInput.moveX || 0) : 0;
     p.input.moveZ = enabled ? (rawInput.moveZ || 0) : 0;
@@ -1679,6 +1726,7 @@
     p.input.secondaryDown = enabled && !!rawInput.secondaryDown;
     p.input.ability1 = enabled && !!rawInput.ability1;
     p.input.ability2 = enabled && !!rawInput.ability2;
+    p.input.ability3 = enabled && !!rawInput.ability3;
     if (enabled && rawInput.reloadPressed) p.input.reloadPressed = true;
     // isMelee weapons: V-key triggers weapon fire (same as left-click)
     if (p.weapon && p.weapon.isMelee && p.input.meleeDown) {
@@ -1707,6 +1755,7 @@
       p.input.meleeDown = false;
       p.input.ability1 = false;
       p.input.ability2 = false;
+      p.input.ability3 = false;
     }
 
     // Hide respawn hero prompt on first movement (500ms grace period for stale input)
@@ -1846,6 +1895,7 @@
         forward: [dir.x, dir.y, dir.z],
         ability1: enabled && !!rawInput.ability1,
         ability2: enabled && !!rawInput.ability2,
+        ability3: enabled && !!rawInput.ability3,
         secondaryDown: enabled && !!rawInput.secondaryDown
       };
       // Include precise aim data with melee so host can use client's exact position/direction
@@ -1862,7 +1912,11 @@
       p.abilityManager.update(dt * 1000);
       if (enabled) {
         var _cSecDown = !!rawInput.secondaryDown;
-        var _cSecJust = _cSecDown && !state._clientPrevSecondaryDown;
+        // Check if an ability consumed fire/secondary this frame
+        var _cConsumedSec = !!(p._consumedSecondary);
+        if (p._consumedSecondary) delete p._consumedSecondary;
+        if (p._consumedFire) { p.input.fireDown = false; delete p._consumedFire; }
+        var _cSecJust = _cSecDown && !state._clientPrevSecondaryDown && !_cConsumedSec;
         var abState = p.abilityManager.getHUDState();
         for (var ai = 0; ai < abState.length; ai++) {
           var abKey = abState[ai].key;
@@ -2173,7 +2227,7 @@
     socket.on('input', function (payload) {
       if (!state || !state.isHost || !payload || !payload.clientId) return;
       var cid = payload.clientId;
-      if (!state._remoteInputPending[cid]) state._remoteInputPending[cid] = { jump: false, reload: false, melee: false, ability1: false, ability2: false };
+      if (!state._remoteInputPending[cid]) state._remoteInputPending[cid] = { jump: false, reload: false, melee: false, ability1: false, ability2: false, ability3: false };
       if (payload.jump) state._remoteInputPending[cid].jump = true;
       if (payload.reloadPressed) state._remoteInputPending[cid].reload = true;
       if (payload.meleeDown) {
@@ -2184,6 +2238,7 @@
       }
       if (payload.ability1) state._remoteInputPending[cid].ability1 = true;
       if (payload.ability2) state._remoteInputPending[cid].ability2 = true;
+      if (payload.ability3) state._remoteInputPending[cid].ability3 = true;
       state._remoteInputs[cid] = payload;
     });
 
@@ -2429,7 +2484,7 @@
     state.match.scores[clientId] = { kills: 0, deaths: 0 };
     state._meleeSwingState[clientId] = { swinging: false, swingEnd: 0 };
     state._remoteInputs[clientId] = {};
-    state._remoteInputPending[clientId] = { jump: false, reload: false, melee: false, ability1: false, ability2: false };
+    state._remoteInputPending[clientId] = { jump: false, reload: false, melee: false, ability1: false, ability2: false, ability3: false };
     // Apply team outline
     if (team > 0 && typeof p.setTeamOutline === 'function') {
       p.setTeamOutline(getTeamColor(team));

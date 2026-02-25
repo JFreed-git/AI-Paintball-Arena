@@ -94,6 +94,8 @@
       }
     }
     this._activeEffects = {};
+    // Also clean up any active fire pools (decoupled from effect lifecycle)
+    _cleanupAllFirePools(this._player);
   };
 
   /**
@@ -225,6 +227,9 @@
         this._mana = Math.min(this._maxMana, this._mana + this._manaRegenRate * (dt / 1000));
       }
     }
+
+    // Tick active fire pools (decoupled from ability effect lifecycle)
+    _tickActiveFirePools(this._player, dt);
   };
 
   // ─── HUD State ─────────────────────────────────────────────────────
@@ -1130,12 +1135,14 @@
         var secondaryRising = !!inp.secondaryDown && !player._teleportPrevSecondary;
         if (secondaryRising) {
           player._teleportCancelled = true;
-          // Force-end the effect to trigger onEnd → cancel cleanup
+          inp.secondaryDown = false;
+          player._consumedSecondary = true;
+          player._suppressSecondaryUntilRelease = true;
           var am = player.abilityManager;
           if (am && am._activeEffects['teleport']) {
             am._activeEffects['teleport'].remaining = 0;
           }
-          player._teleportPrevSecondary = !!inp.secondaryDown;
+          player._teleportPrevSecondary = false;
           return;
         }
       }
@@ -1146,14 +1153,14 @@
         var fireRising = !!inp.fireDown && !player._teleportPrevFire;
         var abilityRising = !!inp.ability1 && !player._teleportPrevAbility1;
         if (abilityRising || fireRising) {
-          // Consume fireDown so weapon doesn't fire on the same frame
-          if (inp.fireDown) inp.fireDown = false;
-          // Force-end the effect to trigger onEnd → teleport
+          inp.fireDown = false;
+          player._consumedFire = true;
+          player._suppressFireUntilRelease = true;
           var am2 = player.abilityManager;
           if (am2 && am2._activeEffects['teleport']) {
             am2._activeEffects['teleport'].remaining = 0;
           }
-          player._teleportPrevFire = !!inp.fireDown;
+          player._teleportPrevFire = false;
           player._teleportPrevAbility1 = !!inp.ability1;
           player._teleportPrevSecondary = !!inp.secondaryDown;
           return;
@@ -1573,6 +1580,390 @@
 
       delete player._meditateLastHP;
       delete player._meditateStartMana;
+    }
+  });
+
+  // ─── Fire Pool Effect ──────────────────────────────────────────
+  // Mage F: Press F to show preview ghost of pool at target location.
+  // Left-click or F again to confirm (consumes mana, places pool).
+  // Right-click to cancel (no mana cost, no cooldown).
+  // While active the pool damages enemies standing in it.
+
+  // Calculate fire pool target position (reuses teleport's ground-finding patterns)
+  function _calcFirePoolDest(player, params) {
+    var castRange = params.castRange || 25;
+    if (typeof THREE === 'undefined') {
+      return { x: player.position.x, y: player.feetY || 0, z: player.position.z };
+    }
+
+    var dir = _getFullLookDir(player);
+    var origin = player.position.clone();
+    var solids = _getMageSolids();
+
+    if (solids.length > 0) {
+      var raycaster = new THREE.Raycaster(origin, dir, 0, castRange);
+      var hits = raycaster.intersectObjects(solids, true);
+      if (hits.length > 0) {
+        var hit = hits[0];
+        var hitNormal = hit.face ? hit.face.normal.clone() : new THREE.Vector3(0, 1, 0);
+        if (hit.object && hit.object.matrixWorld) {
+          hitNormal.transformDirection(hit.object.matrixWorld).normalize();
+        }
+        if (hitNormal.y > 0.5) {
+          return { x: hit.point.x, y: hit.point.y, z: hit.point.z };
+        } else {
+          return { x: hit.point.x, y: player.feetY || (window.GROUND_Y || 0), z: hit.point.z };
+        }
+      }
+    }
+
+    // Fallback: horizontal projection at feet height
+    var horizDir = _getHorizontalLookDir(player);
+    var dest = origin.clone().add(horizDir.multiplyScalar(castRange));
+    return { x: dest.x, y: player.feetY || (window.GROUND_Y || 0), z: dest.z };
+  }
+
+  function _createFirePoolGhost(radius, height) {
+    if (typeof THREE === 'undefined' || !window.scene) return null;
+    var group = new THREE.Group();
+
+    // Ground disc preview
+    var discGeom = new THREE.CircleGeometry(radius, 32);
+    var discMat = new THREE.MeshBasicMaterial({
+      color: 0x2266ff, transparent: true, opacity: 0.3, side: THREE.DoubleSide
+    });
+    var disc = new THREE.Mesh(discGeom, discMat);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = 0.05;
+    group.add(disc);
+
+    // Ring outline
+    var ringGeom = new THREE.RingGeometry(radius * 0.85, radius, 32);
+    var ringMat = new THREE.MeshBasicMaterial({
+      color: 0x44aaff, transparent: true, opacity: 0.4, side: THREE.DoubleSide
+    });
+    var ring = new THREE.Mesh(ringGeom, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    group.add(ring);
+
+    // Height cylinder
+    if (height > 0) {
+      var cylGeom = new THREE.CylinderGeometry(radius, radius, height, 32, 1, true);
+      var cylMat = new THREE.MeshBasicMaterial({
+        color: 0x2266ff, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false
+      });
+      var cyl = new THREE.Mesh(cylGeom, cylMat);
+      cyl.position.y = height / 2;
+      group.add(cyl);
+    }
+
+    group.traverse(function (c) { c.frustumCulled = false; });
+    window.scene.add(group);
+    return group;
+  }
+
+  function _removeFirePoolGhost(player) {
+    if (!player._firePoolGhost) return;
+    if (window.scene) window.scene.remove(player._firePoolGhost);
+    player._firePoolGhost.traverse(function (c) {
+      if (c.geometry) c.geometry.dispose();
+      if (c.material) c.material.dispose();
+    });
+    delete player._firePoolGhost;
+  }
+
+  function _cleanupSingleFirePool(pool) {
+    if (pool.disc && window.scene) {
+      window.scene.remove(pool.disc);
+      if (pool.disc.geometry) pool.disc.geometry.dispose();
+      if (pool.disc.material) pool.disc.material.dispose();
+    }
+    if (pool.ring && window.scene) {
+      window.scene.remove(pool.ring);
+      if (pool.ring.geometry) pool.ring.geometry.dispose();
+      if (pool.ring.material) pool.ring.material.dispose();
+    }
+    if (pool.cyl && window.scene) {
+      window.scene.remove(pool.cyl);
+      if (pool.cyl.geometry) pool.cyl.geometry.dispose();
+      if (pool.cyl.material) pool.cyl.material.dispose();
+    }
+  }
+
+  function _cleanupAllFirePools(player) {
+    if (!player._activeFirePools) return;
+    for (var i = 0; i < player._activeFirePools.length; i++) {
+      _cleanupSingleFirePool(player._activeFirePools[i]);
+    }
+    player._activeFirePools = [];
+  }
+
+  /** Tick all active fire pools for a player (damage, animation, expiry). */
+  function _tickActiveFirePools(player, dt) {
+    if (!player._activeFirePools || player._activeFirePools.length === 0) return;
+
+    // Clean up all pools if player is dead
+    if (!player.alive) {
+      _cleanupAllFirePools(player);
+      return;
+    }
+
+    var ffaState = window.getFFAState ? window.getFFAState() : null;
+    var isNonHostClient = ffaState && !ffaState.isHost;
+
+    for (var i = player._activeFirePools.length - 1; i >= 0; i--) {
+      var pool = player._activeFirePools[i];
+      pool.remainingMs -= dt;
+
+      if (pool.remainingMs <= 0) {
+        _cleanupSingleFirePool(pool);
+        player._activeFirePools.splice(i, 1);
+        continue;
+      }
+
+      // Damage enemies in radius + height (host only)
+      if (!isNonHostClient) {
+        var hitCandidates = window.getAllHitCandidates(player);
+        for (var j = 0; j < hitCandidates.length; j++) {
+          var candidate = hitCandidates[j].entity;
+          if (!candidate.alive) continue;
+          var dx = candidate.position.x - pool.pos.x;
+          var dz = candidate.position.z - pool.pos.z;
+          var horizDist = Math.sqrt(dx * dx + dz * dz);
+          // Check horizontal radius and vertical height (use feetY for actual vertical pos)
+          var cy = (typeof candidate.feetY === 'number') ? candidate.feetY : candidate.position.y;
+          var poolBottom = pool.pos.y - 0.5;
+          var poolTop = pool.pos.y + (pool.height || 3);
+          if (horizDist < pool.radius && cy >= poolBottom && cy <= poolTop) {
+            candidate._lastDamagedByEntity = player;
+            candidate.takeDamage(pool.dps * (dt / 1000));
+          }
+        }
+      }
+
+      // Animate visuals
+      var t = performance.now() * 0.003;
+      if (pool.disc) {
+        pool.disc.material.opacity = 0.3 + 0.15 * Math.sin(t + i);
+      }
+      if (pool.ring) {
+        pool.ring.material.opacity = 0.35 + 0.2 * Math.sin(t * 1.5 + i);
+        pool.ring.rotation.z += dt * 0.0008;
+      }
+      if (pool.cyl) {
+        pool.cyl.material.opacity = 0.07 + 0.04 * Math.sin(t * 1.2 + i);
+      }
+    }
+  }
+
+  AbilityManager.registerEffect('firePool', {
+
+    onActivate: function (player, params) {
+      var am = player.abilityManager;
+      var manaCost = params.manaCost || 40;
+      var radius = params.radius || 4;
+
+      // Mana check — return false to abort if not enough mana
+      // (mana is NOT consumed here; deferred to confirmation in onEnd)
+      if (am && am.hasMana && am.hasMana()) {
+        if (am.getMana() < manaCost) return false;
+      }
+
+      // Calculate initial destination
+      var dest = _calcFirePoolDest(player, params);
+      player._firePoolDest = dest;
+      player._firePoolPreviewing = true;
+      player._firePoolCancelled = false;
+      // Track input state for rising-edge detection
+      var inp = player.input || {};
+      player._fpPrevFire = !!inp.fireDown;
+      player._fpPrevAbility3 = !!inp.ability3;
+      player._fpPrevSecondary = !!inp.secondaryDown;
+      // Skip confirmation on the activation frame (F is still down)
+      player._fpActivatedFrame = true;
+
+      // Create ghost at destination
+      var height = params.height || 3;
+      player._firePoolGhost = _createFirePoolGhost(radius, height);
+      if (player._firePoolGhost) {
+        player._firePoolGhost.position.set(dest.x, dest.y, dest.z);
+      }
+
+      // Screen overlay
+      if (player.cameraAttached) {
+        _showScreenOverlay('firePoolOverlay', 'rgba(34,102,255,0.10)', 1);
+      }
+
+      if (typeof window.playSound === 'function') window.playSound('firePool');
+    },
+
+    onTick: function (player, params, dt) {
+      // ── Phase A: Preview mode (confirm/cancel) ──
+      if (player._firePoolPreviewing) {
+        var inp = player.input || {};
+
+        // Right-click cancel (rising edge)
+        if (!player._fpActivatedFrame) {
+          var secondaryRising = !!inp.secondaryDown && !player._fpPrevSecondary;
+          if (secondaryRising) {
+            player._firePoolCancelled = true;
+            inp.secondaryDown = false;
+            player._consumedSecondary = true;
+            player._suppressSecondaryUntilRelease = true;
+            var am = player.abilityManager;
+            if (am && am._activeEffects['firePool']) {
+              am._activeEffects['firePool'].remaining = 0;
+            }
+            player._fpPrevSecondary = false;
+            return;
+          }
+        }
+
+        // Confirm: NEW F press or NEW left-click (rising edge)
+        if (!player._fpActivatedFrame) {
+          var fireRising = !!inp.fireDown && !player._fpPrevFire;
+          var abilityRising = !!inp.ability3 && !player._fpPrevAbility3;
+          if (abilityRising || fireRising) {
+            inp.fireDown = false;
+            player._consumedFire = true;
+            player._suppressFireUntilRelease = true;
+            player._firePoolPreviewing = false;
+            // Remove ghost
+            _removeFirePoolGhost(player);
+            _hideScreenOverlay('firePoolOverlay');
+
+            // Consume mana NOW
+            var am2 = player.abilityManager;
+            var manaCost = params.manaCost || 40;
+            if (am2 && am2.hasMana && am2.hasMana()) {
+              if (!am2.consumeMana(manaCost)) {
+                // Can't afford — treat as cancel
+                player._firePoolCancelled = true;
+                if (am2 && am2._activeEffects['firePool']) {
+                  am2._activeEffects['firePool'].remaining = 0;
+                }
+                return;
+              }
+            }
+
+            var dest = player._firePoolDest;
+            var radius = params.radius || 4;
+            var poolHeight = params.height || 3;
+            var poolPos = new THREE.Vector3(dest.x, dest.y, dest.z);
+
+            // Build pool entry for the active-pools array
+            var poolEntry = {
+              pos: poolPos,
+              radius: radius,
+              height: poolHeight,
+              dps: params.damagePerSecond || 20,
+              remainingMs: params.duration || 10000,
+              disc: null,
+              ring: null,
+              cyl: null
+            };
+
+            // Create active pool visuals
+            if (typeof THREE !== 'undefined' && window.scene) {
+              var discGeom = new THREE.CircleGeometry(radius, 32);
+              var discMat = new THREE.MeshBasicMaterial({
+                color: 0x2266ff, transparent: true, opacity: 0.4, side: THREE.DoubleSide
+              });
+              poolEntry.disc = new THREE.Mesh(discGeom, discMat);
+              poolEntry.disc.rotation.x = -Math.PI / 2;
+              poolEntry.disc.position.set(dest.x, dest.y + 0.05, dest.z);
+              poolEntry.disc.frustumCulled = false;
+              window.scene.add(poolEntry.disc);
+
+              var ringGeom = new THREE.RingGeometry(radius * 0.8, radius, 32);
+              var ringMat = new THREE.MeshBasicMaterial({
+                color: 0x44aaff, transparent: true, opacity: 0.5, side: THREE.DoubleSide
+              });
+              poolEntry.ring = new THREE.Mesh(ringGeom, ringMat);
+              poolEntry.ring.rotation.x = -Math.PI / 2;
+              poolEntry.ring.position.set(dest.x, dest.y + 0.08, dest.z);
+              poolEntry.ring.frustumCulled = false;
+              window.scene.add(poolEntry.ring);
+
+              // Height cylinder
+              if (poolHeight > 0) {
+                var cylGeom = new THREE.CylinderGeometry(radius, radius, poolHeight, 32, 1, true);
+                var cylMat = new THREE.MeshBasicMaterial({
+                  color: 0x2266ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false
+                });
+                poolEntry.cyl = new THREE.Mesh(cylGeom, cylMat);
+                poolEntry.cyl.position.set(dest.x, dest.y + poolHeight / 2, dest.z);
+                poolEntry.cyl.frustumCulled = false;
+                window.scene.add(poolEntry.cyl);
+              }
+            }
+
+            if (!player._activeFirePools) player._activeFirePools = [];
+            player._activeFirePools.push(poolEntry);
+
+            _spawnBurstParticle(poolPos.clone().add(new THREE.Vector3(0, 0.2, 0)), 0x2266ff, 0.5, 350);
+
+            // End the ability effect immediately so it can be recast
+            if (am2 && am2._activeEffects['firePool']) {
+              am2._activeEffects['firePool'].remaining = 0;
+            }
+            return;
+          }
+        }
+
+        // Clear activation frame flag after first tick
+        delete player._fpActivatedFrame;
+        player._fpPrevFire = !!inp.fireDown;
+        player._fpPrevAbility3 = !!inp.ability3;
+        player._fpPrevSecondary = !!inp.secondaryDown;
+
+        // Recalculate destination each frame
+        var dest = _calcFirePoolDest(player, params);
+        player._firePoolDest = dest;
+
+        // Update ghost position
+        if (player._firePoolGhost) {
+          player._firePoolGhost.position.set(dest.x, dest.y, dest.z);
+          var t = performance.now() * 0.006;
+          var pulse = 0.25 + 0.15 * Math.sin(t);
+          player._firePoolGhost.traverse(function (c) {
+            if (c.material && c.material.opacity !== undefined) {
+              c.material.opacity = pulse;
+            }
+          });
+        }
+
+        // Pulse screen overlay
+        if (player.cameraAttached) {
+          var el = document.getElementById('firePoolOverlay');
+          if (el) {
+            var a = 0.07 + 0.05 * Math.sin(performance.now() * 0.004);
+            el.style.backgroundColor = 'rgba(34,102,255,' + a.toFixed(3) + ')';
+          }
+        }
+        return;
+      }
+      // Phase B (active pool ticking) is handled by _tickActiveFirePools in AbilityManager.update()
+    },
+
+    onEnd: function (player) {
+      if (player._firePoolCancelled) {
+        // Cancelled: no mana cost, clear cooldown
+        var am = player.abilityManager;
+        if (am) delete am._cooldowns['firePool'];
+      }
+
+      // Clean up ghost/preview only — active pools are managed by _tickActiveFirePools
+      _removeFirePoolGhost(player);
+      _hideScreenOverlay('firePoolOverlay');
+      delete player._firePoolDest;
+      delete player._firePoolPreviewing;
+      delete player._firePoolCancelled;
+      delete player._fpActivatedFrame;
+      delete player._fpPrevFire;
+      delete player._fpPrevAbility3;
+      delete player._fpPrevSecondary;
     }
   });
 
