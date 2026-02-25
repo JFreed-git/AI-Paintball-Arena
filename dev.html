@@ -623,6 +623,7 @@
 
     <!-- Core systems (no game-mode dependencies) -->
     <script src="config.js"></script>
+    <script src="vfxRegistry.js"></script>
     <script src="audio.js"></script>
     <script src="weapon.js"></script>
     <script src="weaponModels.js"></script>
@@ -638,7 +639,6 @@
     <script src="menuRenderer.js"></script>
 
     <!-- Input, UI, environment -->
-    <script src="menuNavigation.js"></script>
     <script src="input.js"></script>
     <script src="environment.js"></script>
 
@@ -648,6 +648,9 @@
     <script src="arenaCompetitive.js"></script>
     <script src="arenaTraining.js"></script>
     <script src="mapFormat.js"></script>
+
+    <!-- Menu navigation (after mapFormat which it depends on) -->
+    <script src="menuNavigation.js"></script>
     <script src="mapEditor.js"></script>
 
     <!-- Combat and AI -->
