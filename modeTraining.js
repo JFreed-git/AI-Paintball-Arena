@@ -28,6 +28,16 @@
   var state = null;
   var _trainingHitProvider = null;
 
+  // ── Weapon modifier helpers ──
+
+  function resolveTrainingVictimId(entity) {
+    if (!state) return null;
+    for (var i = 0; i < state.bots.length; i++) {
+      if (state.bots[i] === entity || state.bots[i].player === entity) return 'bot_' + i;
+    }
+    return null; // static targets — no lifesteal
+  }
+
   // ── Static Target ──
 
   function createTarget(position) {
@@ -179,6 +189,12 @@
     }
     if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
     if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
+    // Reset weapon modifier stacks and reinstall hook for new hero
+    if (window.clearWeaponModifierStacks) window.clearWeaponModifierStacks();
+    if (window.cleanupWeaponModifierOverlays) window.cleanupWeaponModifierOverlays();
+    if (state.player.weapon && state.player.weapon.lifestealStacks && window.installWeaponModDamageHook) {
+      window.installWeaponModDamageHook(state.player, '_local', resolveTrainingVictimId);
+    }
     updateWeaponNameDisplay();
     sharedSetMeleeOnlyHUD(!!state.player.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
     updateHUD();
@@ -226,6 +242,10 @@
           ent.takeDamage(totalDamage);
         } else if (typeof ent.onHit === 'function') {
           ent.onHit();
+        }
+        if (window.applyWeaponModifierEffects) {
+          var _vid = resolveTrainingVictimId(ent);
+          if (_vid) window.applyWeaponModifierEffects(state.player, '_local', ent, _vid, totalDamage);
         }
         state.stats.hits++;
       }
@@ -320,6 +340,10 @@
             ent.takeDamage(w.damage * mult);
           } else if (typeof ent.onHit === 'function') {
             ent.onHit();
+          }
+          if (window.applyWeaponModifierEffects) {
+            var _vid = resolveTrainingVictimId(ent);
+            if (_vid) window.applyWeaponModifierEffects(state.player, '_local', ent, _vid, w.damage * mult);
           }
           if (typeof playGameSound === 'function') playGameSound('hit_marker', { heroId: state.currentHeroId || undefined, headshot: mult > 1 });
           state.stats.hits++;
@@ -567,6 +591,17 @@
       }
     }
 
+    // Update weapon modifier overlays (lifesteal stack indicators)
+    if (window.updateWeaponModifierOverlays) {
+      window.updateWeaponModifierOverlays('_local', function (vid) {
+        if (vid.indexOf('bot_') === 0) {
+          var idx = parseInt(vid.substring(4), 10);
+          return (state.bots[idx] && state.bots[idx].alive) ? state.bots[idx].player : null;
+        }
+        return null;
+      }, camera.position, state.arena ? state.arena.solids : null);
+    }
+
     // Update hitbox visualization after all positions are current
     if (window.devShowHitboxes && window.updateHitboxVisuals) window.updateHitboxVisuals();
 
@@ -645,6 +680,11 @@
     }
 
     window.trainingRangeActive = true;
+
+    // Install weapon modifier damage hook if weapon has lifestealStacks
+    if (player.weapon && player.weapon.lifestealStacks && window.installWeaponModDamageHook) {
+      window.installWeaponModDamageHook(player, '_local', resolveTrainingVictimId);
+    }
 
     // Register hit candidate provider so abilities (grapple, piercing beam) find our entities
     _trainingHitProvider = function (excludeEntity) {
@@ -807,6 +847,8 @@
     if (typeof clearAllProjectiles === 'function') clearAllProjectiles();
     if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
     if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
+    if (window.clearWeaponModifierStacks) window.clearWeaponModifierStacks();
+    if (window.cleanupWeaponModifierOverlays) window.cleanupWeaponModifierOverlays();
     setCrosshairDimmed(false);
     setCrosshairSpread(0);
     if (typeof clearFirstPersonWeapon === 'function') clearFirstPersonWeapon();

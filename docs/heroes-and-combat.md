@@ -223,6 +223,7 @@ Each modifier has an `id` and optional `params`. Handlers are registered statica
 | `burstFire` | Marksman | Multiple shots per trigger pull. Sets `weapon.burst`. |
 | `manaCostPerShot` | Mage | Gates firing on mana instead of ammo. Sets `weapon.manaCostPerShot`. |
 | `multiPellet` | Brawler | Multiple pellets per shot. Sets `weapon.pellets`. |
+| `lifestealStacks` | Mage | Hits apply lifesteal stacks to enemies (max `maxStacks`). Each hit heals shooter for `damage * stacks * percentPerStack / 100`. Stacks expire after `timeoutMs`. Visual indicator shown above enemies. Sets `weapon.lifestealStacks`. Runtime logic lives in `weaponModifiers.js` and works in both FFA and Training modes. |
 
 **Backward compat:** `applyHeroToPlayer()` also checks for these properties directly on `hero.weapon` (old JSON format) and applies them if present.
 

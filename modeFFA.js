@@ -281,6 +281,23 @@
       player.weapon = new Weapon(hero.weapon);
     }
     player.weapon.reset();
+    // Install shared weapon modifier damage hook if weapon has lifestealStacks
+    if (player.weapon && player.weapon.lifestealStacks && state && window.installWeaponModDamageHook) {
+      var pid = null;
+      var pids = Object.keys(state.players);
+      for (var i = 0; i < pids.length; i++) {
+        if (state.players[pids[i]] && state.players[pids[i]].entity === player) { pid = pids[i]; break; }
+      }
+      if (pid) {
+        window.installWeaponModDamageHook(player, pid, function (victimEntity) {
+          var vids = Object.keys(state.players);
+          for (var j = 0; j < vids.length; j++) {
+            if (state.players[vids[j]] && state.players[vids[j]].entity === victimEntity) return vids[j];
+          }
+          return null;
+        });
+      }
+    }
     if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
     if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
   }
@@ -381,6 +398,18 @@
       };
       state.match.scores[aiId] = { kills: 0, deaths: 0 };
       state._meleeSwingState[aiId] = { swinging: false, swingEnd: 0 };
+      // Install shared weapon modifier hook for AI if weapon has lifestealStacks
+      if (ai.player.weapon && ai.player.weapon.lifestealStacks && window.installWeaponModDamageHook) {
+        (function (aid) {
+          window.installWeaponModDamageHook(ai.player, aid, function (victimEntity) {
+            var vids = Object.keys(state.players);
+            for (var j = 0; j < vids.length; j++) {
+              if (state.players[vids[j]] && state.players[vids[j]].entity === victimEntity) return vids[j];
+            }
+            return null;
+          });
+        })(aiId);
+      }
     }
   }
 
@@ -445,11 +474,18 @@
               updateHUDForLocalPlayer();
             }
 
+            // Weapon modifier effects (lifesteal stacks)
+            var aiShooterEntry = state.players[shooterId];
+            if (window.applyWeaponModifierEffects && aiShooterEntry) {
+              window.applyWeaponModifierEffects(aiShooterEntry.entity, shooterId, victimEntry.entity, victimId, damage);
+            }
+
             if (state.match.roundActive && !victimEntry.entity.alive) {
               victimEntry.alive = false;
               victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
               if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
               recordKill(shooterId, victimId, state.players[shooterId] && state.players[shooterId].aiInstance ? state.players[shooterId].aiInstance.weapon.modelType || 'gun' : 'gun');
+              if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
             }
           };
         }(id)
@@ -580,6 +616,8 @@
   function resetAllPlayersForRound() {
     if (!state) return;
     clearKillFeed();
+    if (window.clearWeaponModifierStacks) window.clearWeaponModifierStacks();
+    if (window.cleanupWeaponModifierOverlays) window.cleanupWeaponModifierOverlays();
     var ids = Object.keys(state.players);
     state._spawnIndex = 0;
     state._teamSpawnIndex = {};
@@ -1052,12 +1090,18 @@
         if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('damage_taken');
         if (victimId === state.localId) updateHUDForLocalPlayer();
 
+        // Weapon modifier effects (lifesteal stacks)
+        if (window.applyWeaponModifierEffects) {
+          window.applyWeaponModifierEffects(entry.entity, id, victimEntry.entity, victimId, totalDamage);
+        }
+
         if (state.match.roundActive && !victimEntry.entity.alive) {
           victimEntry.alive = false;
           victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
           if (id === state.localId && typeof playGameSound === 'function') playGameSound('elimination');
           if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
           recordKill(id, victimId, 'melee');
+          if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
         }
       }
     });
@@ -1150,12 +1194,19 @@
         if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('damage_taken');
         if (victimId === state.localId) updateHUDForLocalPlayer();
 
+        // Weapon modifier effects (lifesteal stacks)
+        if (window.applyWeaponModifierEffects) {
+          window.applyWeaponModifierEffects(entry.entity, id, victimEntry.entity, victimId, w.damage * mult);
+          if (id === state.localId) updateHUDForLocalPlayer();
+        }
+
         if (state.match.roundActive && !victimEntry.entity.alive) {
           victimEntry.alive = false;
           victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
           if (id === state.localId && typeof playGameSound === 'function') playGameSound('elimination');
           if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
           recordKill(id, victimId, w.modelType || 'gun');
+          if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
           return false;
         }
       },
@@ -1616,10 +1667,18 @@
       }
     }
 
+    // Phase 5b: Weapon modifier overlay updates (lifesteal stack indicators)
+    if (window.updateWeaponModifierOverlays) {
+      window.updateWeaponModifierOverlays(state.localId, function (vid) {
+        var e = state.players[vid]; return e ? e.entity : null;
+      }, camera.position, state.arena ? state.arena.solids : null);
+    }
+
     // Phase 6: Send snapshot
     maybeSendSnapshot(now);
 
-    // Phase 7: Update ability HUD + mana HUD for local player
+    // Phase 7: Update health/ability/mana HUD for local player
+    updateHUDForLocalPlayer();
     var localAbm = state.players[state.localId];
     if (localAbm && localAbm.entity && localAbm.entity.abilityManager && typeof window.updateAbilityHUD === 'function') {
       window.updateAbilityHUD(localAbm.entity.abilityManager.getHUDState());
@@ -2894,6 +2953,8 @@
       if (typeof window.updateAbilityHUD === 'function') window.updateAbilityHUD([]);
       if (typeof window.updateManaHUD === 'function') window.updateManaHUD(null);
       clearKillFeed();
+      if (window.clearWeaponModifierStacks) window.clearWeaponModifierStacks();
+      if (window.cleanupWeaponModifierOverlays) window.cleanupWeaponModifierOverlays();
       if (typeof clearAllProjectiles === 'function') clearAllProjectiles();
       if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
       if (typeof window.resetScopeADS === 'function') window.resetScopeADS();

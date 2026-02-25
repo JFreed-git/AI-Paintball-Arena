@@ -30,6 +30,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `mapThumbnail.js` | Overhead map thumbnail renderer (offscreen orthographic scene) |
 | `menuNavigation.js` | Menu toggle via `showOnlyMenu(id)`, settings persistence, game setup UI, lobby UI |
 | `projectiles.js` | `sharedFireWeapon()`, projectile/hitscan, ray intersection per shape, lock-on tracking |
+| `weaponModifiers.js` | Shared weapon modifier post-damage effects (lifesteal stacks, healing, overlays). Used by both FFA and Training modes. |
 | `aiOpponent.js` | Multi-state AI with A* pathfinding and playstyles |
 | `trainingBot.js` | Configurable patrol bots for training range (accepts heroId, patrolSpeed, patrol path) |
 | `modeTraining.js` | Training range mode — loads map data (defaults to `training-range`), spawns targets/bots, free practice |
@@ -83,7 +84,7 @@ input.js → environment.js →
 player.js → arenaBuilder.js → arenaCompetitive.js → arenaTraining.js →
 mapFormat.js → mapThumbnail.js →
 menuNavigation.js →
-projectiles.js → aiOpponent.js → trainingBot.js →
+projectiles.js → weaponModifiers.js → aiOpponent.js → trainingBot.js →
 modeTraining.js → modeFFA.js → ffaScoreboard.js →
 game.js → devConsole.js
 ```
@@ -101,7 +102,7 @@ hud.js → roundFlow.js → heroes.js → abilities.js → heroSelectUI.js →
 menuRenderer.js → menuNavigation.js → input.js → environment.js →
 player.js → arenaBuilder.js → arenaCompetitive.js → arenaTraining.js →
 mapFormat.js → mapEditor.js →
-projectiles.js → aiOpponent.js → trainingBot.js →
+projectiles.js → weaponModifiers.js → aiOpponent.js → trainingBot.js →
 modeTraining.js →
 menuBuilder.js → devAudioManager.js → devSplitScreen.js → devHeroEditor.js → devConsole.js → devApp.js
 ```

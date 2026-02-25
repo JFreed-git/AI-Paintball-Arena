@@ -37,6 +37,7 @@ const SCRIPTS = [
   'mapThumbnail.js',
   'menuNavigation.js',
   'projectiles.js',
+  'weaponModifiers.js',
   'aiOpponent.js',
   'trainingBot.js',
   'modeTraining.js',
