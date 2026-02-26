@@ -136,10 +136,6 @@
     // Sync mesh
     this.player._syncMeshPosition();
 
-    // Update 3D health bar
-    if (cameraPos) {
-      this.player.update3DHealthBar(cameraPos, this.arena ? this.arena.solids : []);
-    }
   };
 
   TrainingBot.prototype.takeDamage = function (amount) {

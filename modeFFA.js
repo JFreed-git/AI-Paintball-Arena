@@ -202,20 +202,6 @@
   }
 
   // Apply team-colored outlines to all non-local player meshes
-  function applyTeamOutlines() {
-    if (!state || !state.players) return;
-    var ids = Object.keys(state.players);
-    for (var i = 0; i < ids.length; i++) {
-      var entry = state.players[ids[i]];
-      if (!entry || !entry.entity) continue;
-      // Skip camera-attached (local) player — they can't see their own mesh
-      if (entry.entity.cameraAttached) continue;
-      if (entry.team > 0 && typeof entry.entity.setTeamOutline === 'function') {
-        entry.entity.setTeamOutline(getTeamColor(entry.team));
-      }
-    }
-  }
-
   // Compute team total kills
   function getTeamKills(team) {
     if (!state || !state.match || !state.match.scores) return 0;
@@ -385,6 +371,11 @@
         window.applyHeroToPlayer(ai.player, resolvedHeroId);
       }
       ai.applyHeroPlaystyle();
+
+      // Apply team outline after hero mesh is built
+      if (team > 0 && typeof ai.player.setTeamOutline === 'function') {
+        ai.player.setTeamOutline(getTeamColor(team));
+      }
 
       state.players[aiId] = {
         entity: ai.player,
@@ -626,6 +617,10 @@
       var entry = state.players[id];
       if (!entry || !entry.entity) continue;
       var spawnPos = (entry.team > 0) ? getTeamSpawnPosition(entry.team) : getSpawnPosition(state._spawnIndex++);
+      // Clean up Drone Pilot state before round reset
+      if (entry.entity._dpCC && typeof window._dpFullCleanup === 'function') {
+        window._dpFullCleanup(entry.entity);
+      }
       entry.entity.resetForRound(spawnPos);
       entry.alive = true;
       entry.respawnAt = 0;
@@ -648,6 +643,10 @@
   function respawnPlayer(id) {
     if (!state || !state.players[id]) return;
     var entry = state.players[id];
+    // Clean up Drone Pilot state on respawn
+    if (entry.entity && entry.entity._dpCC && typeof window._dpFullCleanup === 'function') {
+      window._dpFullCleanup(entry.entity);
+    }
     var spawnPos = (entry.team > 0) ? getTeamSpawnPosition(entry.team) : getSpawnPosition(state._spawnIndex++);
     entry.entity.resetForRound(spawnPos);
     entry.alive = true;
@@ -826,6 +825,7 @@
     window._roundTransition = true;
     if (typeof clearAllProjectiles === 'function') clearAllProjectiles();
     if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
+    if (window.vfxCleanupAll) window.vfxCleanupAll();
     if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
     if (typeof playGameSound === 'function') playGameSound('elimination');
 
@@ -1296,6 +1296,114 @@
     }
   }
 
+  // ── Shared Input / Ability Functions ──
+  // These are used by both simulateHostTick and simulateClientTick to ensure
+  // identical behavior for the local player regardless of host vs client role.
+
+  /**
+   * Apply local input to the player entity, run physics, sync mesh/camera.
+   * Returns the raw input object for use in ability activation.
+   */
+  function applyLocalInput(entry, dt) {
+    var p = entry.entity;
+    var rawInput = window.getInputState ? window.getInputState() : {};
+
+    // Suppress fire/secondary until button release (set by ability confirm/cancel)
+    if (p._suppressFireUntilRelease) {
+      if (!rawInput.fireDown) delete p._suppressFireUntilRelease;
+      else rawInput.fireDown = false;
+    }
+    if (p._suppressSecondaryUntilRelease) {
+      if (!rawInput.secondaryDown) delete p._suppressSecondaryUntilRelease;
+      else rawInput.secondaryDown = false;
+    }
+
+    var enabled = !!state.inputEnabled;
+    p.input.moveX = enabled ? (rawInput.moveX || 0) : 0;
+    p.input.moveZ = enabled ? (rawInput.moveZ || 0) : 0;
+    p.input.sprint = enabled && !!rawInput.sprint;
+    p.input.jump = enabled && !!rawInput.jump;
+    p.input.fireDown = enabled && !!rawInput.fireDown;
+    p.input.meleeDown = enabled && !!rawInput.meleePressed;
+    p.input.secondaryDown = enabled && !!rawInput.secondaryDown;
+    p.input.ability1 = enabled && !!rawInput.ability1;
+    p.input.ability2 = enabled && !!rawInput.ability2;
+    p.input.ability3 = enabled && !!rawInput.ability3;
+    if (enabled && rawInput.reloadPressed) p.input.reloadPressed = true;
+
+    // Movement freezes (meditating, building, grapple-stunned)
+    p.applyMovementFreezes(p.input);
+
+    // Hide respawn hero prompt on first movement (500ms grace period)
+    if (state._respawnHeroPromptActive
+        && (performance.now() - state._respawnHeroPromptShownAt > 500)
+        && (rawInput.moveX || rawInput.moveZ)) {
+      hideRespawnHeroPrompt();
+    }
+
+    sharedSetCrosshairBySprint(!!rawInput.sprint, p.weapon.spreadRad, p.weapon.sprintSpreadRad);
+
+    // Physics
+    var prevGrounded = p.grounded;
+    updateFullPhysics(
+      p,
+      { moveX: p.input.moveX, moveZ: p.input.moveZ, sprint: p.input.sprint, jump: p.input.jump, jumpHeld: !!rawInput.jumpHeld },
+      { colliders: state.arena.colliders, solids: state.arena.solids },
+      dt
+    );
+    p._hitboxYaw = camera.rotation.y;
+    p._syncMeshPosition();
+    p.syncCameraWithModeCheck();
+
+    // Stamina HUD
+    sharedUpdateStaminaUI(p._currentStamina, p.sprintStamina, !!rawInput.sprint, state.hud.staminaBarContainer, state.hud.staminaFill);
+
+    // Movement sounds
+    if (typeof playGameSound === 'function') {
+      var _hid = entry.heroId || undefined;
+      var now = performance.now();
+      if (prevGrounded && !p.grounded) playGameSound('jump', { heroId: _hid });
+      if (!prevGrounded && p.grounded) playGameSound('land', { heroId: _hid });
+      var moving = (p.input.moveX !== 0 || p.input.moveZ !== 0);
+      if (moving && p.grounded && typeof playFootstepIfDue === 'function') {
+        playFootstepIfDue(!!p.input.sprint, entry.heroId, now);
+      }
+    }
+
+    return rawInput;
+  }
+
+  /**
+   * Activate abilities for a player using input state and per-player secondary tracking.
+   * @param {Object} entry - player entry from state.players
+   * @param {Object} rawInput - input object (from applyLocalInput or entity.input)
+   * @param {Object} secondaryPrevRef - { prev: boolean } for tracking secondary rising edge
+   */
+  function activateAbilitiesForPlayer(entry, rawInput, secondaryPrevRef) {
+    var p = entry.entity;
+    if (!p || !p.abilityManager) return;
+
+    var secDown = !!rawInput.secondaryDown;
+    // Check if an ability consumed fire/secondary this frame
+    var consumedSec = !!(p._consumedSecondary);
+    if (p._consumedSecondary) delete p._consumedSecondary;
+    if (p._consumedFire) {
+      p.input.fireDown = false;
+      delete p._consumedFire;
+    }
+    var secJustPressed = secDown && !secondaryPrevRef.prev && !consumedSec;
+    secondaryPrevRef.prev = secDown;
+
+    var abState = p.abilityManager.getHUDState();
+    for (var i = 0; i < abState.length; i++) {
+      var abilityKey = abState[i].key;
+      var keyActive = abilityKey === 'secondaryDown' ? secJustPressed : rawInput[abilityKey];
+      if (keyActive) {
+        p.abilityManager.activate(abState[i].id);
+      }
+    }
+  }
+
   // ── Host Tick ──
 
   function simulateHostTick(dt) {
@@ -1303,6 +1411,9 @@
     var ids = Object.keys(state.players);
     var now = performance.now();
     var _cachedLocalInput = null; // cached for reuse in ability phase
+
+    // Initialize per-player secondary tracking
+    if (!state._secondaryPrev) state._secondaryPrev = {};
 
     // Phase 1: Apply inputs and update physics for all players
     for (var i = 0; i < ids.length; i++) {
@@ -1321,79 +1432,7 @@
 
       // Apply local or remote input
       if (id === state.localId) {
-        var localInput = window.getInputState ? window.getInputState() : {};
-        _cachedLocalInput = localInput; // cache for ability phase (one-shot flags consumed here)
-        // Suppress fire/secondary until button release (set by ability confirm/cancel)
-        if (entry.entity._suppressFireUntilRelease) {
-          if (!localInput.fireDown) delete entry.entity._suppressFireUntilRelease;
-          else localInput.fireDown = false;
-        }
-        if (entry.entity._suppressSecondaryUntilRelease) {
-          if (!localInput.secondaryDown) delete entry.entity._suppressSecondaryUntilRelease;
-          else localInput.secondaryDown = false;
-        }
-        var enabledLocal = !!state.inputEnabled;
-        entry.entity.input.moveX = enabledLocal ? (localInput.moveX || 0) : 0;
-        entry.entity.input.moveZ = enabledLocal ? (localInput.moveZ || 0) : 0;
-        entry.entity.input.sprint = enabledLocal && !!localInput.sprint;
-        entry.entity.input.jump = enabledLocal && !!localInput.jump;
-        entry.entity.input.fireDown = enabledLocal && !!localInput.fireDown;
-        entry.entity.input.meleeDown = enabledLocal && !!localInput.meleePressed;
-        entry.entity.input.secondaryDown = enabledLocal && !!localInput.secondaryDown;
-        entry.entity.input.ability1 = enabledLocal && !!localInput.ability1;
-        entry.entity.input.ability2 = enabledLocal && !!localInput.ability2;
-        entry.entity.input.ability3 = enabledLocal && !!localInput.ability3;
-        if (enabledLocal && localInput.reloadPressed) entry.entity.input.reloadPressed = true;
-
-        // Meditate freeze: block movement BEFORE physics so player can't slide
-        if (entry.entity._meditating) {
-          entry.entity.input.moveX = 0;
-          entry.entity.input.moveZ = 0;
-          entry.entity.input.sprint = false;
-          entry.entity.input.jump = false;
-        }
-        // Grapple stun: block all movement while being pulled
-        if (entry.entity._grappleStunned) {
-          entry.entity.input.moveX = 0;
-          entry.entity.input.moveZ = 0;
-          entry.entity.input.sprint = false;
-          entry.entity.input.jump = false;
-        }
-
-        // Hide respawn hero prompt on first movement (500ms grace period for stale input)
-        if (state._respawnHeroPromptActive
-            && (performance.now() - state._respawnHeroPromptShownAt > 500)
-            && (localInput.moveX || localInput.moveZ)) {
-          hideRespawnHeroPrompt();
-        }
-
-        sharedSetCrosshairBySprint(!!localInput.sprint, entry.entity.weapon.spreadRad, entry.entity.weapon.sprintSpreadRad);
-
-        // Physics
-        var prevGrounded = entry.entity.grounded;
-        updateFullPhysics(
-          entry.entity,
-          { moveX: entry.entity.input.moveX, moveZ: entry.entity.input.moveZ, sprint: entry.entity.input.sprint, jump: entry.entity.input.jump, jumpHeld: !!localInput.jumpHeld },
-          { colliders: state.arena.colliders, solids: state.arena.solids },
-          dt
-        );
-        entry.entity._hitboxYaw = camera.rotation.y;
-        entry.entity._syncMeshPosition();
-        entry.entity.syncCameraFromPlayer();
-
-        // Stamina HUD (after physics so _currentStamina is up to date)
-        sharedUpdateStaminaUI(entry.entity._currentStamina, entry.entity.sprintStamina, !!localInput.sprint, state.hud.staminaBarContainer, state.hud.staminaFill);
-
-        // Movement sounds
-        if (typeof playGameSound === 'function') {
-          var _hid = entry.heroId || undefined;
-          if (prevGrounded && !entry.entity.grounded) playGameSound('jump', { heroId: _hid });
-          if (!prevGrounded && entry.entity.grounded) playGameSound('land', { heroId: _hid });
-          var moving = (entry.entity.input.moveX !== 0 || entry.entity.input.moveZ !== 0);
-          if (moving && entry.entity.grounded && typeof playFootstepIfDue === 'function') {
-            playFootstepIfDue(!!entry.entity.input.sprint, entry.heroId, now);
-          }
-        }
+        _cachedLocalInput = applyLocalInput(entry, dt);
       } else {
         // Remote player
         var ri = state._remoteInputs[id] || {};
@@ -1421,20 +1460,8 @@
           else entry.entity.input.secondaryDown = false;
         }
 
-        // Meditate freeze: block movement for remote players too
-        if (entry.entity._meditating) {
-          entry.entity.input.moveX = 0;
-          entry.entity.input.moveZ = 0;
-          entry.entity.input.sprint = false;
-          entry.entity.input.jump = false;
-        }
-        // Grapple stun: block all movement for remote players while being pulled
-        if (entry.entity._grappleStunned) {
-          entry.entity.input.moveX = 0;
-          entry.entity.input.moveZ = 0;
-          entry.entity.input.sprint = false;
-          entry.entity.input.jump = false;
-        }
+        // Movement freezes (meditating, building, grapple-stunned)
+        entry.entity.applyMovementFreezes(entry.entity.input);
 
         if (ri.forward && Array.isArray(ri.forward) && ri.forward.length === 3) {
           entry.entity.input.forward = new THREE.Vector3(ri.forward[0], ri.forward[1], ri.forward[2]);
@@ -1499,62 +1526,25 @@
       tickAIPlayers(dt);
     }
 
-    // Phase 1c: Ability updates for all players
+    // Phase 1c: Ability updates and activation for all players
     var dtMs = dt * 1000;
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
       var entry = state.players[id];
       if (!entry || !entry.entity || !entry.entity.abilityManager) continue;
       entry.entity.abilityManager.update(dtMs);
-    }
-    // Ability input activation for local player (reuse cached input — getInputState() clears one-shot flags)
-    var localEntry = state.players[state.localId];
-    var _localSecondaryDown = false;
-    if (localEntry && localEntry.entity && localEntry.entity.abilityManager && state.inputEnabled) {
-      var localInput = _cachedLocalInput || {};
-      _localSecondaryDown = !!localInput.secondaryDown;
-      // Check if an ability consumed fire/secondary this frame (e.g., teleport/firePool confirm/cancel)
-      var _consumedSecondary = !!(localEntry.entity._consumedSecondary);
-      if (localEntry.entity._consumedSecondary) delete localEntry.entity._consumedSecondary;
-      if (localEntry.entity._consumedFire) {
-        localEntry.entity.input.fireDown = false;
-        delete localEntry.entity._consumedFire;
-      }
-      var secondaryJustPressed = _localSecondaryDown && !state._prevSecondaryDown && !_consumedSecondary;
-      var abState = localEntry.entity.abilityManager.getHUDState();
-      for (var ai = 0; ai < abState.length; ai++) {
-        var abilityKey = abState[ai].key;
-        var keyActive = abilityKey === 'secondaryDown' ? secondaryJustPressed : localInput[abilityKey];
-        if (keyActive) {
-          localEntry.entity.abilityManager.activate(abState[ai].id);
-        }
-      }
-    }
-    state._prevSecondaryDown = _localSecondaryDown;
 
-    // Ability input activation for remote (client) players on host
-    if (state.isHost) {
-      if (!state._remoteSecondaryPrev) state._remoteSecondaryPrev = {};
-      for (var i = 0; i < ids.length; i++) {
-        var rid = ids[i];
-        if (rid === state.localId) continue;
-        var re = state.players[rid];
-        if (!re || !re.entity || !re.entity.abilityManager || re.isAI) continue;
-        var ri = re.entity.input;
-        var remSecDown = !!ri.secondaryDown;
-        var _remConsumedSec = !!(re.entity._consumedSecondary);
-        if (re.entity._consumedSecondary) delete re.entity._consumedSecondary;
-        if (re.entity._consumedFire) { ri.fireDown = false; delete re.entity._consumedFire; }
-        var remSecJust = remSecDown && !state._remoteSecondaryPrev[rid] && !_remConsumedSec;
-        state._remoteSecondaryPrev[rid] = remSecDown;
-        var rabState = re.entity.abilityManager.getHUDState();
-        for (var ai = 0; ai < rabState.length; ai++) {
-          var rKey = rabState[ai].key;
-          var rActive = rKey === 'secondaryDown' ? remSecJust : ri[rKey];
-          if (rActive) {
-            re.entity.abilityManager.activate(rabState[ai].id);
-          }
+      // Initialize per-player secondary prev tracking
+      if (!state._secondaryPrev[id]) state._secondaryPrev[id] = { prev: false };
+
+      if (id === state.localId) {
+        // Local player ability activation (reuse cached input)
+        if (state.inputEnabled) {
+          activateAbilitiesForPlayer(entry, _cachedLocalInput || {}, state._secondaryPrev[id]);
         }
+      } else if (!entry.isAI) {
+        // Remote player ability activation (use entity.input already set from network)
+        activateAbilitiesForPlayer(entry, entry.entity.input, state._secondaryPrev[id]);
       }
     }
 
@@ -1591,6 +1581,8 @@
 
     // Scope/ADS for local player: if hero has weapon.scope and no ability consumed secondaryDown
     state._scopeResult = { adsActive: false, spreadMultiplier: 1.0 };
+    var localEntry = state.players[state.localId];
+    var _localSecondaryDown = _cachedLocalInput ? !!_cachedLocalInput.secondaryDown : false;
     if (localEntry && localEntry.entity && localEntry.alive) {
       var hasSecondaryAbility = false;
       if (localEntry.entity.abilityManager) {
@@ -1616,32 +1608,8 @@
         entry.entity.input.fireDown = true;
         entry.entity.input.meleeDown = false;
       }
-      // Sprint lockout: heroes with sprintLockout passive can't fire while sprinting
-      if (entry.entity.input.sprint && entry.entity.abilityManager && entry.entity.abilityManager.hasPassive('sprintLockout')) {
-        entry.entity.input.fireDown = false;
-        entry.entity.input.meleeDown = false;
-      }
-      // Ability preview: block combat input while previewing placement (teleport/firePool)
-      if (entry.entity._teleportPreviewing || entry.entity._firePoolPreviewing) {
-        entry.entity.input.fireDown = false;
-        entry.entity.input.secondaryDown = false;
-        entry.entity.input.meleeDown = false;
-      }
-      // Meditate freeze: block combat input (movement already blocked before physics)
-      if (entry.entity._meditating) {
-        entry.entity.input.fireDown = false;
-        entry.entity.input.secondaryDown = false;
-        entry.entity.input.meleeDown = false;
-      }
-      // Grapple stun: block all combat + ability input while being pulled
-      if (entry.entity._grappleStunned) {
-        entry.entity.input.fireDown = false;
-        entry.entity.input.secondaryDown = false;
-        entry.entity.input.meleeDown = false;
-        entry.entity.input.ability1 = false;
-        entry.entity.input.ability2 = false;
-        entry.entity.input.ability3 = false;
-      }
+      // Combat suppression (sprint lockout, ability preview, meditating, DP mode, building, grapple stun)
+      entry.entity.applyCombatSuppression(entry.entity.input);
       var ms = state._meleeSwingState[id];
       var canShoot = handleMelee(id, now);
       // isMelee weapons: always try handleShooting (cooldown guard is sufficient)
@@ -1658,16 +1626,7 @@
     // Phase 4: Hitbox viz
     if (window.devShowHitboxes && window.updateHitboxVisuals) window.updateHitboxVisuals();
 
-    // Phase 5: Update 3D health bars for remote players
-    for (var i = 0; i < ids.length; i++) {
-      if (ids[i] === state.localId) continue;
-      var entry = state.players[ids[i]];
-      if (entry && entry.entity && entry.entity.alive) {
-        entry.entity.update3DHealthBar(camera.position, state.arena.solids, { checkLOS: true });
-      }
-    }
-
-    // Phase 5b: Weapon modifier overlay updates (lifesteal stack indicators)
+    // Phase 5: Weapon modifier overlay updates (lifesteal stack indicators)
     if (window.updateWeaponModifierOverlays) {
       window.updateWeaponModifierOverlays(state.localId, function (vid) {
         var e = state.players[vid]; return e ? e.entity : null;
@@ -1764,106 +1723,30 @@
     var now = performance.now();
     var p = entry.entity;
 
-    // Read local input
-    var rawInput = window.getInputState ? window.getInputState() : {};
-    // Suppress fire/secondary until button release (set by ability confirm/cancel)
-    if (p._suppressFireUntilRelease) {
-      if (!rawInput.fireDown) delete p._suppressFireUntilRelease;
-      else rawInput.fireDown = false;
+    // Client-side prediction: restore predicted state before physics
+    if (entry.alive && _predictedPos) {
+      p.position.copy(_predictedPos);
+      p.feetY = _predictedFeetY;
+      p.verticalVelocity = _predictedVVel;
+      p.grounded = _predictedGrounded;
     }
-    if (p._suppressSecondaryUntilRelease) {
-      if (!rawInput.secondaryDown) delete p._suppressSecondaryUntilRelease;
-      else rawInput.secondaryDown = false;
-    }
+
+    // Shared input reading, stun blocking, physics, stamina, sounds
+    var rawInput = applyLocalInput(entry, dt);
     var enabled = !!state.inputEnabled;
-    p.input.moveX = enabled ? (rawInput.moveX || 0) : 0;
-    p.input.moveZ = enabled ? (rawInput.moveZ || 0) : 0;
-    p.input.sprint = enabled && !!rawInput.sprint;
-    p.input.jump = enabled && !!rawInput.jump;
-    p.input.fireDown = enabled && !!rawInput.fireDown;
-    p.input.meleeDown = enabled && !!rawInput.meleePressed;
-    p.input.secondaryDown = enabled && !!rawInput.secondaryDown;
-    p.input.ability1 = enabled && !!rawInput.ability1;
-    p.input.ability2 = enabled && !!rawInput.ability2;
-    p.input.ability3 = enabled && !!rawInput.ability3;
-    if (enabled && rawInput.reloadPressed) p.input.reloadPressed = true;
-    // isMelee weapons: V-key triggers weapon fire (same as left-click)
-    if (p.weapon && p.weapon.isMelee && p.input.meleeDown) {
-      p.input.fireDown = true;
-      p.input.meleeDown = false;
-    }
 
-    // Meditate freeze: block movement + combat BEFORE physics (client-side prediction)
-    if (p._meditating) {
-      p.input.moveX = 0;
-      p.input.moveZ = 0;
-      p.input.sprint = false;
-      p.input.jump = false;
-      p.input.fireDown = false;
-      p.input.secondaryDown = false;
-      p.input.meleeDown = false;
-    }
-    // Grapple stun: block everything while being pulled (client-side prediction)
-    if (p._grappleStunned) {
-      p.input.moveX = 0;
-      p.input.moveZ = 0;
-      p.input.sprint = false;
-      p.input.jump = false;
-      p.input.fireDown = false;
-      p.input.secondaryDown = false;
-      p.input.meleeDown = false;
-      p.input.ability1 = false;
-      p.input.ability2 = false;
-      p.input.ability3 = false;
-    }
-
-    // Hide respawn hero prompt on first movement (500ms grace period for stale input)
-    if (state._respawnHeroPromptActive
-        && (performance.now() - state._respawnHeroPromptShownAt > 500)
-        && (rawInput.moveX || rawInput.moveZ)) {
-      hideRespawnHeroPrompt();
-    }
-
-    sharedSetCrosshairBySprint(!!rawInput.sprint, p.weapon.spreadRad, p.weapon.sprintSpreadRad);
-
-    // Client-side prediction: run physics locally
+    // Save prediction state after physics
     if (entry.alive) {
-      var prevGrounded = p.grounded;
-      if (_predictedPos) {
-        p.position.copy(_predictedPos);
-        p.feetY = _predictedFeetY;
-        p.verticalVelocity = _predictedVVel;
-        p.grounded = _predictedGrounded;
-      }
-
-      updateFullPhysics(
-        p,
-        { moveX: p.input.moveX, moveZ: p.input.moveZ, sprint: p.input.sprint, jump: p.input.jump, jumpHeld: !!rawInput.jumpHeld },
-        { colliders: state.arena.colliders, solids: state.arena.solids },
-        dt
-      );
-
       _predictedPos = p.position.clone();
       _predictedFeetY = p.feetY;
       _predictedVVel = p.verticalVelocity;
       _predictedGrounded = p.grounded;
+    }
 
-      p._hitboxYaw = camera.rotation.y;
-      p._syncMeshPosition();
-      p.syncCameraFromPlayer();
-
-      // Stamina HUD (after physics so _currentStamina is up to date)
-      sharedUpdateStaminaUI(p._currentStamina, p.sprintStamina, !!rawInput.sprint, state.hud.staminaBarContainer, state.hud.staminaFill);
-
-      if (typeof playGameSound === 'function') {
-        var _chid = entry.heroId || undefined;
-        if (prevGrounded && !p.grounded) playGameSound('jump', { heroId: _chid });
-        if (!prevGrounded && p.grounded) playGameSound('land', { heroId: _chid });
-        var moving = (p.input.moveX !== 0 || p.input.moveZ !== 0);
-        if (moving && p.grounded && typeof playFootstepIfDue === 'function') {
-          playFootstepIfDue(!!p.input.sprint, entry.heroId, now);
-        }
-      }
+    // isMelee weapons: V-key triggers weapon fire (same as left-click)
+    if (p.weapon && p.weapon.isMelee && p.input.meleeDown) {
+      p.input.fireDown = true;
+      p.input.meleeDown = false;
     }
 
     // Handle local reload completion
@@ -1925,9 +1808,6 @@
         re.entity.feetY += (interp.toFeetY - re.entity.feetY) * LERP_RATE;
         re.entity._syncMeshPosition();
       }
-      if (re.entity.alive) {
-        re.entity.update3DHealthBar(camera.position, state.arena.solids, { checkLOS: true });
-      }
     }
 
     if (typeof updateProjectiles === 'function') updateProjectiles(dt);
@@ -1965,26 +1845,13 @@
       socket.emit('input', inputPacket);
     }
 
-    // Ability update + input activation + HUD for local player
-    if (state._clientPrevSecondaryDown === undefined) state._clientPrevSecondaryDown = false;
+    // Ability update + activation using shared function
+    if (!state._secondaryPrev) state._secondaryPrev = {};
+    if (!state._secondaryPrev[state.localId]) state._secondaryPrev[state.localId] = { prev: false };
     if (p.abilityManager) {
       p.abilityManager.update(dt * 1000);
       if (enabled) {
-        var _cSecDown = !!rawInput.secondaryDown;
-        // Check if an ability consumed fire/secondary this frame
-        var _cConsumedSec = !!(p._consumedSecondary);
-        if (p._consumedSecondary) delete p._consumedSecondary;
-        if (p._consumedFire) { p.input.fireDown = false; delete p._consumedFire; }
-        var _cSecJust = _cSecDown && !state._clientPrevSecondaryDown && !_cConsumedSec;
-        var abState = p.abilityManager.getHUDState();
-        for (var ai = 0; ai < abState.length; ai++) {
-          var abKey = abState[ai].key;
-          var abActive = abKey === 'secondaryDown' ? _cSecJust : rawInput[abKey];
-          if (abActive) {
-            p.abilityManager.activate(abState[ai].id);
-          }
-        }
-        state._clientPrevSecondaryDown = _cSecDown;
+        activateAbilitiesForPlayer(entry, rawInput, state._secondaryPrev[state.localId]);
       }
       if (typeof window.updateAbilityHUD === 'function') {
         window.updateAbilityHUD(p.abilityManager.getHUDState());
@@ -2658,9 +2525,6 @@
       }
     }
 
-    // Apply team outlines to all non-local players
-    applyTeamOutlines();
-
     // Setup HUD
     setHUDVisible(true);
     showOnlyMenu(null);
@@ -2940,6 +2804,10 @@
       var ids = Object.keys(state.players);
       for (var i = 0; i < ids.length; i++) {
         var entry = state.players[ids[i]];
+        // Clean up Drone Pilot state before destroying player
+        if (entry && entry.entity && entry.entity._dpCC && typeof window._dpFullCleanup === 'function') {
+          try { window._dpFullCleanup(entry.entity); } catch (e) { console.warn('ffa: dp cleanup failed:', e); }
+        }
         if (entry && entry.aiInstance) {
           try { entry.aiInstance.destroy(); } catch (e) { console.warn('ffa: ai.destroy failed:', e); }
         } else if (entry && entry.entity) {
@@ -2957,6 +2825,7 @@
       if (window.cleanupWeaponModifierOverlays) window.cleanupWeaponModifierOverlays();
       if (typeof clearAllProjectiles === 'function') clearAllProjectiles();
       if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
+      if (window.vfxCleanupAll) window.vfxCleanupAll();
       if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
       setCrosshairDimmed(false);
       setCrosshairSpread(0);

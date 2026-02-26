@@ -2919,3 +2919,17 @@ body {
     font-family: Consolas, 'Courier New', monospace;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
+.lifesteal-stack-indicator {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 600;
+    pointer-events: none;
+    font-size: 13px;
+    font-weight: bold;
+    color: #ff4455;
+    text-shadow: 0 0 4px rgba(255, 50, 50, 0.6);
+    background: rgba(0, 0, 0, 0.55);
+    padding: 1px 6px;
+    border-radius: 3px;
+}

@@ -1166,8 +1166,6 @@ class AIOpponent {
     // Face player
     this.player.faceToward(playerPos);
 
-    // Update 3D Health Bar (with LOS check)
-    this.player.update3DHealthBar(camera.position, solids, { checkLOS: true });
   }
 }
 

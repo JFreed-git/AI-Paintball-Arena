@@ -180,6 +180,10 @@
     if (!state) return;
     var hero = window.getHeroById ? window.getHeroById(heroId) : null;
     if (!hero) return;
+    // Drone Pilot cleanup before switching heroes
+    if (typeof window._dpFullCleanup === 'function') {
+      window._dpFullCleanup(state.player);
+    }
     state.currentHeroId = heroId;
     state.tracerColor = hero.color;
     if (typeof window.applyHeroToPlayer === 'function') {
@@ -442,20 +446,8 @@
     state.player.input.ability3 = !!input.ability3;
     state.player.input.fireDown = !!input.fireDown;
 
-    // Meditate freeze: block movement BEFORE physics so player can't slide
-    if (state.player._meditating) {
-      input.moveX = 0;
-      input.moveZ = 0;
-      input.sprint = false;
-      input.jump = false;
-    }
-    // Grapple stun: block all movement while being pulled
-    if (state.player._grappleStunned) {
-      input.moveX = 0;
-      input.moveZ = 0;
-      input.sprint = false;
-      input.jump = false;
-    }
+    // Movement freezes (meditating, building, grapple-stunned)
+    state.player.applyMovementFreezes(input);
 
     sharedSetCrosshairBySprint(!!input.sprint, state.player.weapon.spreadRad, state.player.weapon.sprintSpreadRad);
 
@@ -469,7 +461,7 @@
     );
     state.player._hitboxYaw = camera.rotation.y;
     state.player._syncMeshPosition();
-    state.player.syncCameraFromPlayer();
+    state.player.syncCameraWithModeCheck();
 
     // Stamina HUD (after physics so _currentStamina is up to date)
     sharedUpdateStaminaUI(state.player._currentStamina, state.player.sprintStamina, !!input.sprint, state.hud.staminaBarContainer, state.hud.staminaFill);
@@ -547,33 +539,8 @@
       input.meleePressed = true;
       input.fireDown = false;
     }
-    // Sprint lockout: heroes with sprintLockout passive can't fire while sprinting
-    var sprintLocked = input.sprint && state.player.abilityManager && state.player.abilityManager.hasPassive('sprintLockout');
-    if (sprintLocked) {
-      input.fireDown = false;
-      input.meleePressed = false;
-    }
-    // Ability preview: block combat input while previewing placement (teleport/firePool)
-    if (state.player._teleportPreviewing || state.player._firePoolPreviewing) {
-      input.fireDown = false;
-      input.secondaryDown = false;
-      input.meleePressed = false;
-    }
-    // Meditate freeze: block combat input (movement already blocked before physics)
-    if (state.player._meditating) {
-      input.fireDown = false;
-      input.secondaryDown = false;
-      input.meleePressed = false;
-    }
-    // Grapple stun: block all combat + ability input while being pulled
-    if (state.player._grappleStunned) {
-      input.fireDown = false;
-      input.secondaryDown = false;
-      input.meleePressed = false;
-      input.ability1 = false;
-      input.ability2 = false;
-      input.ability3 = false;
-    }
+    // Combat suppression (sprint lockout, ability preview, meditating, DP mode, building, grapple stun)
+    state.player.applyCombatSuppression(input);
     handleMelee(input, now);
     // isMelee weapons: always call handlePlayerShooting (it has its own swing guard)
     // non-isMelee: only call when not in V-key melee swing
@@ -583,13 +550,6 @@
     // Update live projectiles (all entity hitboxes are now fresh)
     if (typeof updateProjectiles === 'function') updateProjectiles(dt);
     if (typeof window.sharedUpdateBursts === 'function') window.sharedUpdateBursts(performance.now());
-
-    // Update 3D health bars after combat so damage shows on the same frame
-    for (var hbi = 0; hbi < state.bots.length; hbi++) {
-      if (state.bots[hbi].alive) {
-        state.bots[hbi].player.update3DHealthBar(camera.position, state.arena ? state.arena.solids : []);
-      }
-    }
 
     // Update weapon modifier overlays (lifesteal stack indicators)
     if (window.updateWeaponModifierOverlays) {
@@ -829,6 +789,11 @@
       state.targets = [];
     }
 
+    // Drone Pilot cleanup (remove CC colliders, drone, etc.)
+    if (state && state.player && typeof window._dpFullCleanup === 'function') {
+      try { window._dpFullCleanup(state.player); } catch (e) {}
+    }
+
     // Destroy player
     if (state && state.player) {
       try { state.player.destroy(); } catch (e) {}
@@ -846,6 +811,7 @@
 
     if (typeof clearAllProjectiles === 'function') clearAllProjectiles();
     if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
+    if (window.vfxCleanupAll) window.vfxCleanupAll();
     if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
     if (window.clearWeaponModifierStacks) window.clearWeaponModifierStacks();
     if (window.cleanupWeaponModifierOverlays) window.cleanupWeaponModifierOverlays();

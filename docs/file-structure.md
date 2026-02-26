@@ -23,7 +23,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `menuRenderer.js` | Menu config → DOM renderer, `loadCustomMenus()` |
 | `input.js` | Keyboard/mouse input, pointer lock, remappable keymap system (global + per-hero) |
 | `environment.js` | Scene setup — lights, sky, fog, ground plane |
-| `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon, `AbilityManager` |
+| `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon, `AbilityManager`, shared input pipeline (`applyMovementFreezes`, `applyCombatSuppression`, `syncCameraWithModeCheck`) |
 | `arenaBuilder.js` | Shared arena construction helpers |
 | `arenaCompetitive.js` | Competitive arena with waypoints and symmetric spawns |
 | `arenaTraining.js` | Training range with shooting lanes and bot patrol routes |

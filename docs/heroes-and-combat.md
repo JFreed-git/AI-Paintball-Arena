@@ -14,6 +14,7 @@ Heroes define a character's complete profile: health, movement speeds, jump velo
 | **Brawler** | `brawler` | Close-range shotgun | Iron sights, multi-pellet modifier, Grapple Hook ability |
 | **Mage** | `mage` | Ability-focused caster | Mana system, lock-on tracking projectiles, Teleport, Piercing Blast, Meditate, Fire Pool |
 | **Slicer** | `slicer` | Melee assassin | Double jump passive, meleeWeapon + ignoreHeadshots modifiers, Dash ability |
+| **Drone Pilot** | `dronePilot` | Fortification/remote warfare | Deployable command center, turret & drone control modes, 3D drone flight, multi-pool ammo regen |
 
 Hero JSON files live in `heroes/`. Built-in heroes (marksman, brawler) are seeded by `server.js` on startup if not present. All heroes can be edited via the dev workbench hero editor.
 
@@ -157,8 +158,19 @@ All effect implementations are in `abilities.js`. Cooldowns, durations, and para
 | `unlimitedAmmo` | Marksman | Q | "Overdrive" — weapon stops consuming ammo for the duration. |
 | `teleport` | Mage | Q | Two-phase: Q shows translucent ghost at cursor-targeted destination (updates each frame). Left-click or Q again to confirm and blink. Right-click cancels (no mana cost, clears cooldown). 3D raycast targeting: top surfaces → place on top; side surfaces → upper half on top, lower half beside on ground; no hit → horizontal max-range projection. |
 | `piercingBlast` | Mage | RMB | Hold right-click to charge (drains mana). Release to fire hitscan beam. Damage scales with mana spent. Purple charge sphere visual + screen edge tint. |
-| `meditate` | Mage | E | Channel to restore mana gradually. Freezes player movement (game mode handles). Interrupted by damage. Blue ring + light column visual. Uses charge system (see `maxCharges` in mage.json). |
+| `meditate` | Mage | E | Channel to restore mana gradually. Freezes movement and combat via `applyMovementFreezes()`/`applyCombatSuppression()` in `player.js`. Interrupted by damage. Blue ring + light column visual. Uses charge system (see `maxCharges` in mage.json). |
 | `firePool` | Mage | F | Two-phase: F shows ghost preview at cursor-targeted ground position. Left-click or F to confirm (consumes mana, spawns pool). Right-click cancels (no mana cost, clears cooldown). Active pool deals DPS to enemies within radius + height. Multiple pools can be active simultaneously — confirmed pools are stored in `player._activeFirePools[]` and ticked by `AbilityManager.update()` independently of the ability effect lifecycle. Transparent cylinder visual shows pool height. |
+| `deployCommandCenter` | Drone Pilot | Q | Master ability. Two-phase placement (ghost preview + confirm/cancel) then build timer. Spawns CC with walls/roof colliders, turret mount, and drone on launchpad. CC is a `DeployableEntity` with HP. All turret/drone stats in `params`. Manages ammo regen, drone flight physics, turret/drone weapon firing, drone rebuild, and CC destruction cascade. See `heroes/drone-pilot.json` for all param values. |
+| `dpEnterExit` | Drone Pilot | E | Enter/exit command center. Body near CC door → turret mode (door closes). Turret/drone → body mode (door opens). Proximity check (~2.5 units from door). |
+| `dpToggleDroneTurret` | Drone Pilot | F | Toggle between turret and drone control. Turret → drone (launches if landed). Drone → turret (drone hovers in place). Only works while inside CC. |
+
+### DeployableEntity
+
+`DeployableEntity` (defined in `abilities.js`) is a lightweight hittable entity used for the CC and drone. It implements the same interface as Player for hit testing: `alive`, `position`, `getHitSegments()`, `takeDamage()`, `getBodyCenter()`, `getHeadPosition()`, `_syncMeshPosition()`. Registered with `registerHitCandidateProvider()` so projectiles can hit it.
+
+### Drone Pilot Control Modes
+
+The Drone Pilot has three control modes stored in `player._dpMode`: `'body'` (normal pilot), `'turret'` (camera at CC turret mount), `'drone'` (camera follows drone, WASD/Space/Shift for 3D flight). In turret/drone mode, `applyCombatSuppression()` zeros normal weapon inputs and `syncCameraWithModeCheck()` skips the default camera sync — the ability's onTick handles both firing and camera positioning directly.
 
 ### Registered Passives
 

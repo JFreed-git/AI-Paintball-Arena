@@ -10,7 +10,7 @@ The primary competitive mode. Host-authoritative architecture supporting 2-8 pla
 
 - **Host** runs all game logic: physics, hit detection, damage, scoring, round flow. Broadcasts `snapshot` events at a fixed rate.
 - **Client** sends `input` events each frame. Receives snapshots and applies them with client-side prediction (lerp reconciliation with a snap threshold for large teleports).
-- **Unified input pipeline:** All players — including the host's own local player — are processed through the same `entity.input` interface. Input sources differ (host reads keyboard via `applyLocalInput()`, remote players read from socket `input` events), but both paths write to the same `entity.input` fields. All downstream processing (combat, abilities, melee, reload) is then completely uniform for every player with no host special-casing.
+- **Unified input pipeline:** All players — including the host's own local player — are processed through the same `entity.input` interface. Input sources differ (host reads keyboard via `applyLocalInput()`, remote players read from socket `input` events), but both paths write to the same `entity.input` fields. Shared `Player` prototype methods handle state-dependent input overrides: `applyMovementFreezes(input)` zeros movement when meditating/building/grapple-stunned, `applyCombatSuppression(input)` zeros fire/melee when in ability previews, DP turret/drone mode, sprint lockout, etc., and `syncCameraWithModeCheck()` delegates to `syncCameraFromPlayer()` unless the DP ability is controlling the camera. Both `modeFFA.js` and `modeTraining.js` call these same methods, so new freeze/suppression states only need to be added in `player.js`.
 - Game mode logic runs in its own `requestAnimationFrame` loop, separate from the main `animate()` loop in `game.js`.
 - See `modeFFA.js` for lerp/snap constants and snapshot rate.
 
@@ -18,13 +18,13 @@ The primary competitive mode. Host-authoritative architecture supporting 2-8 pla
 
 The host tick runs in ordered phases to ensure hitboxes are current before ray tests:
 
-1. **Phase 1 — Input + Physics:** For each human player, apply input to `entity.input`, run `updateFullPhysics()`, sync mesh/hitboxes. Local player uses `applyLocalInput()`; remote players read from `state._remoteInputs[]`.
+1. **Phase 1 — Input + Physics:** For each human player, apply input to `entity.input`, call `entity.applyMovementFreezes(input)`, run `updateFullPhysics()`, sync mesh/hitboxes, call `entity.syncCameraWithModeCheck()`. Local player uses `applyLocalInput()`; remote players read from `state._remoteInputs[]`.
 2. **Phase 1b — AI:** `tickAIPlayers()` runs AI state machines, physics, and shooting for bot players.
 3. **Phase 1c — Abilities:** `abilityManager.update(dt)` and `activateAbilitiesForPlayer()` for all players (human + AI) in a single loop.
 4. **Phase 1d — Death sweep:** Catches kills from ability damage (abilities call `takeDamage()` but don't handle death/respawn directly).
-5. **Phase 2 — Combat:** `handleMelee()`, `handleShooting()`, `handleReload()` for all human players in a single loop — no distinction between host and remote.
+5. **Phase 2 — Combat:** `entity.applyCombatSuppression(input)`, then `handleMelee()`, `handleShooting()`, `handleReload()` for all human players in a single loop — no distinction between host and remote.
 6. **Phase 3 — Projectiles:** `updateProjectiles(dt)` advances all live projectiles.
-7. **Phase 4+:** Hitbox viz, 3D health bars, HUD updates, snapshot broadcast.
+7. **Phase 4+:** Hitbox viz, weapon modifier overlays, HUD updates, snapshot broadcast.
 
 ### Game Modes
 

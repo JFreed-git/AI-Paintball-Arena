@@ -38,13 +38,15 @@
     lockOnTracking:  { name: 'Lock-On Tracking',  params: ['coneAngle', 'maxRange', 'turnRate', 'targetHead'] },
     burstFire:       { name: 'Burst Fire',         params: ['count', 'delayMs'] },
     manaCostPerShot: { name: 'Mana Cost/Shot',     params: ['cost'] },
-    multiPellet:     { name: 'Multi-Pellet',       params: ['count'] }
+    multiPellet:     { name: 'Multi-Pellet',       params: ['count'] },
+    lifestealStacks: { name: 'Lifesteal Stacks',  params: ['percentPerStack', 'maxStacks', 'timeoutMs'] }
   };
   var _weaponModifierDefaults = {
     lockOnTracking:  { coneAngle: 15, maxRange: 60, turnRate: 3.0, targetHead: false },
     burstFire:       { count: 3, delayMs: 80 },
     manaCostPerShot: { cost: 1 },
-    multiPellet:     { count: 1 }
+    multiPellet:     { count: 1 },
+    lifestealStacks: { percentPerStack: 2, maxStacks: 10, timeoutMs: 8000 }
   };
   // Stash mana config so it round-trips on save
   var _stashedMana = null;
@@ -818,9 +820,6 @@
           child.visible = visible;
         }
       });
-      if (_heroPreviewPlayer._healthBarGroup) {
-        _heroPreviewPlayer._healthBarGroup.visible = false;
-      }
     }
   }
 

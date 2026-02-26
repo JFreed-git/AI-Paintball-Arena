@@ -127,23 +127,17 @@
       var ent = resolveEntity(vid);
       if (!ent || !ent.alive) continue;
 
-      var sx, sy;
-      if (ent._healthBarScreenY !== undefined && ent._healthBar2D && ent._healthBar2D.style.display !== 'none') {
-        sx = ent._healthBarScreenX;
-        sy = ent._healthBarScreenY - 10;
-      } else {
-        var headPos = ent.getHeadPosition ? ent.getHeadPosition() : ent.position;
-        var indicatorPos = headPos.clone();
-        indicatorPos.y += 0.45;
-        if (solids && typeof hasBlockingBetween === 'function' && hasBlockingBetween(cameraPos, indicatorPos, solids)) continue;
-        var projected = indicatorPos.clone();
-        projected.project(camera);
-        if (projected.z > 1) continue;
-        var hw = window.innerWidth / 2;
-        var hh = window.innerHeight / 2;
-        sx = (projected.x * hw) + hw;
-        sy = -(projected.y * hh) + hh - 10;
-      }
+      var headPos = ent.getHeadPosition ? ent.getHeadPosition() : ent.position;
+      var indicatorPos = headPos.clone();
+      indicatorPos.y += 0.45;
+      if (solids && typeof hasBlockingBetween === 'function' && hasBlockingBetween(cameraPos, indicatorPos, solids)) continue;
+      var projected = indicatorPos.clone();
+      projected.project(camera);
+      if (projected.z > 1) continue;
+      var hw = window.innerWidth / 2;
+      var hh = window.innerHeight / 2;
+      var sx = (projected.x * hw) + hw;
+      var sy = -(projected.y * hh) + hh - 10;
 
       activeVictims[vid] = true;
       var div = ensureOverlay(vid);
