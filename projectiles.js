@@ -386,17 +386,24 @@
 
         var fadeMs = 1000;
         var fadeStart = performance.now();
+        var _vfxKey = window.vfxStartRAF ? window.vfxStartRAF(function () {
+          scene.remove(line);
+          try { lineGeom.dispose(); lineMat.dispose(); } catch(e) {}
+        }) : 0;
         function fadeStep() {
           var t = Math.min(1, (performance.now() - fadeStart) / fadeMs);
           lineMat.opacity = 0.6 * (1 - t);
           if (t < 1) {
-            requestAnimationFrame(fadeStep);
+            var _rid = requestAnimationFrame(fadeStep);
+            if (_vfxKey && window.vfxRAFStep) window.vfxRAFStep(_vfxKey, _rid);
           } else {
             scene.remove(line);
             try { lineGeom.dispose(); lineMat.dispose(); } catch(e) {}
+            if (_vfxKey && window.vfxEndRAF) window.vfxEndRAF(_vfxKey);
           }
         }
-        requestAnimationFrame(fadeStep);
+        var _rid0 = requestAnimationFrame(fadeStep);
+        if (_vfxKey && window.vfxRAFStep) window.vfxRAFStep(_vfxKey, _rid0);
         return;
       }
 
@@ -407,19 +414,26 @@
       var duration = Math.max(lifetimeMs, travelMs);
 
       var start = performance.now();
+      var _vfxKey2 = window.vfxStartRAF ? window.vfxStartRAF(function () {
+        scene.remove(bullet);
+        try { geom.dispose(); mat.dispose(); } catch(e) {}
+      }) : 0;
       function step() {
         var now = performance.now();
         var t = Math.min(1, (now - start) / duration);
         var pos = new THREE.Vector3().lerpVectors(origin, end, t);
         bullet.position.copy(pos);
         if (t < 1) {
-          requestAnimationFrame(step);
+          var _rid2 = requestAnimationFrame(step);
+          if (_vfxKey2 && window.vfxRAFStep) window.vfxRAFStep(_vfxKey2, _rid2);
         } else {
           scene.remove(bullet);
           try { geom.dispose(); mat.dispose(); } catch(e) {}
+          if (_vfxKey2 && window.vfxEndRAF) window.vfxEndRAF(_vfxKey2);
         }
       }
-      requestAnimationFrame(step);
+      var _rid20 = requestAnimationFrame(step);
+      if (_vfxKey2 && window.vfxRAFStep) window.vfxRAFStep(_vfxKey2, _rid20);
     } catch(e) { console.warn('projectiles: tracer spawn error', e); }
   }
 

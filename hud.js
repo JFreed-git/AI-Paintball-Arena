@@ -55,7 +55,14 @@
 
     meditate: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="20" r="6" stroke="#4488ff" stroke-width="2" fill="none"/><path d="M18 30c0-3 3-4 6-4s6 1 6 4" stroke="#4488ff" stroke-width="2" fill="none"/><path d="M12 38c3-2 6-3 12-3s9 1 12 3" stroke="#4488ff" stroke-width="1.5" fill="none" opacity="0.5"/><path d="M20 14l4-4 4 4" stroke="#4488ff" stroke-width="1.5" fill="none" opacity="0.6"/></svg>',
 
-    firePool: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><ellipse cx="24" cy="34" rx="14" ry="6" stroke="#2266ff" stroke-width="2" fill="rgba(34,102,255,0.25)"/><path d="M18 28c0-4 3-8 6-10 3 2 6 6 6 10" stroke="#44aaff" stroke-width="2" fill="rgba(68,170,255,0.3)"/><path d="M21 30c0-2 1.5-5 3-6 1.5 1 3 4 3 6" stroke="#66ccff" stroke-width="1.5" fill="rgba(100,200,255,0.3)"/></svg>'
+    firePool: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><ellipse cx="24" cy="34" rx="14" ry="6" stroke="#2266ff" stroke-width="2" fill="rgba(34,102,255,0.25)"/><path d="M18 28c0-4 3-8 6-10 3 2 6 6 6 10" stroke="#44aaff" stroke-width="2" fill="rgba(68,170,255,0.3)"/><path d="M21 30c0-2 1.5-5 3-6 1.5 1 3 4 3 6" stroke="#66ccff" stroke-width="1.5" fill="rgba(100,200,255,0.3)"/></svg>',
+
+    // Drone Pilot
+    deployCommandCenter: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="10" y="18" width="28" height="20" rx="2" stroke="#44ff66" stroke-width="2" fill="none"/><rect x="20" y="28" width="8" height="10" stroke="#44ff66" stroke-width="1.5" fill="rgba(68,255,102,0.2)"/><line x1="10" y1="18" x2="24" y2="10" stroke="#44ff66" stroke-width="2"/><line x1="38" y1="18" x2="24" y2="10" stroke="#44ff66" stroke-width="2"/><circle cx="24" cy="6" r="2" fill="#44ff66" opacity="0.6"/></svg>',
+
+    dpEnterExit: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="12" y="14" width="24" height="24" rx="2" stroke="#44ff66" stroke-width="2" fill="none"/><path d="M24 26l-6-6M24 26l6-6" stroke="#44ff66" stroke-width="2" fill="none" stroke-linecap="round"/><line x1="24" y1="26" x2="24" y2="38" stroke="#44ff66" stroke-width="2"/></svg>',
+
+    dpToggleDroneTurret: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="16" y="20" width="16" height="4" rx="1" stroke="#44ff66" stroke-width="2" fill="none"/><line x1="20" y1="24" x2="18" y2="30" stroke="#44ff66" stroke-width="1.5"/><line x1="28" y1="24" x2="30" y2="30" stroke="#44ff66" stroke-width="1.5"/><circle cx="18" cy="30" r="2" stroke="#44ff66" stroke-width="1" fill="none"/><circle cx="30" cy="30" r="2" stroke="#44ff66" stroke-width="1" fill="none"/><circle cx="20" cy="14" r="2" stroke="#44ff66" stroke-width="1" fill="none"/><circle cx="28" cy="14" r="2" stroke="#44ff66" stroke-width="1" fill="none"/><line x1="20" y1="16" x2="20" y2="20" stroke="#44ff66" stroke-width="1"/><line x1="28" y1="16" x2="28" y2="20" stroke="#44ff66" stroke-width="1"/></svg>'
   };
 
   window.ABILITY_ICONS = ABILITY_ICONS;
@@ -290,6 +297,58 @@
     var pct = Math.max(0, Math.min(100, (mana / maxMana) * 100));
     if (fill) fill.style.width = pct + '%';
     if (text) text.textContent = Math.floor(mana) + '/' + Math.floor(maxMana);
+  };
+
+  // ========== Enemy Health Bar ==========
+
+  var _enemyHealthTimer = 0;
+  var ENEMY_HEALTH_SHOW_MS = 2000;
+
+  /**
+   * Show the enemy health bar HUD when an entity is hit.
+   * @param {object} entity - The entity that was hit (must have .health and .maxHealth)
+   * @param {string} [heroId] - Hero ID for label display
+   */
+  window.sharedShowEnemyHealth = function (entity, heroId) {
+    var container = document.getElementById('enemyHealthContainer');
+    var fill = document.getElementById('enemyHealthFill');
+    var label = container ? container.querySelector('.label') : null;
+    if (!container || !fill || !entity) return;
+
+    var hp = entity.health != null ? entity.health : 0;
+    var maxHp = entity.maxHealth || 100;
+    var pct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
+
+    fill.style.width = pct + '%';
+    if (label) {
+      var name = 'Enemy';
+      if (heroId && typeof window.getHeroById === 'function') {
+        var hero = window.getHeroById(heroId);
+        if (hero && hero.name) name = hero.name;
+      }
+      label.textContent = name;
+    }
+    container.classList.remove('hidden');
+    _enemyHealthTimer = performance.now() + ENEMY_HEALTH_SHOW_MS;
+  };
+
+  /**
+   * Hide the enemy health bar if the display timer has expired.
+   * Call each frame from the game mode tick.
+   */
+  window.sharedTickEnemyHealth = function () {
+    if (_enemyHealthTimer > 0 && performance.now() >= _enemyHealthTimer) {
+      var container = document.getElementById('enemyHealthContainer');
+      if (container) container.classList.add('hidden');
+      _enemyHealthTimer = 0;
+    }
+  };
+
+  /** Force-hide the enemy health bar (mode shutdown). */
+  window.sharedHideEnemyHealth = function () {
+    var container = document.getElementById('enemyHealthContainer');
+    if (container) container.classList.add('hidden');
+    _enemyHealthTimer = 0;
   };
 
 })();

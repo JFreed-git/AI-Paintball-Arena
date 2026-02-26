@@ -1,9 +1,9 @@
 {
   "_isGlobalBaseline": true,
   "walkSpeed": 4.5,
-  "sprintSpeed": 8.5,
+  "sprintSpeed": 15,
   "jumpVelocity": 8.5,
-  "sprintStamina": 100,
+  "sprintStamina": 50,
   "staminaDrain": 25,
   "staminaRegen": 15,
   "staminaRegenDelay": 2,

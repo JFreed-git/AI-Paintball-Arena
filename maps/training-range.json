@@ -41,7 +41,7 @@
       "type": "box",
       "position": [
         -17,
-        2.5,
+        1.5,
         -47
       ],
       "rotation": 0,
@@ -57,7 +57,7 @@
       "type": "box",
       "position": [
         -11.5,
-        4.5,
+        3,
         -47
       ],
       "rotation": 0,
@@ -73,7 +73,7 @@
       "type": "box",
       "position": [
         4.25,
-        4.5,
+        3,
         -23.625
       ],
       "rotation": 0,
@@ -93,9 +93,9 @@
       "patrolSpeed": 3,
       "patrolPath": [
         [
-          -14,
-          0,
-          -42
+          -4.5,
+          4,
+          -49
         ]
       ]
     },
@@ -105,9 +105,9 @@
       "patrolSpeed": 3,
       "patrolPath": [
         [
-          -12.5,
-          0,
-          -39.5
+          -3,
+          4,
+          -49
         ]
       ]
     },
@@ -117,9 +117,9 @@
       "patrolSpeed": 3,
       "patrolPath": [
         [
-          -11.5,
-          0,
-          -36.5
+          -1.5,
+          4,
+          -49
         ]
       ]
     },
@@ -129,33 +129,9 @@
       "patrolSpeed": 3,
       "patrolPath": [
         [
-          -11,
           0,
-          -33
-        ]
-      ]
-    },
-    {
-      "id": "bot_5",
-      "heroId": "sniper",
-      "patrolSpeed": 3,
-      "patrolPath": [
-        [
-          -11.5,
-          0,
-          -30.5
-        ]
-      ]
-    },
-    {
-      "id": "bot_6",
-      "heroId": "gunner",
-      "patrolSpeed": 3,
-      "patrolPath": [
-        [
-          -13,
-          0,
-          -29
+          4,
+          -49
         ]
       ]
     }

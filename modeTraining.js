@@ -38,6 +38,15 @@
     return null; // static targets — no lifesteal
   }
 
+  function _resolveEntityHeroId(entity) {
+    if (!state) return null;
+    for (var i = 0; i < state.bots.length; i++) {
+      var bot = state.bots[i];
+      if (bot === entity || bot.player === entity) return bot._heroId || null;
+    }
+    return null;
+  }
+
   // ── Static Target ──
 
   function createTarget(position) {
@@ -152,9 +161,8 @@
     var hud = state.hud;
     if (hud.healthContainer) hud.healthContainer.classList.toggle('hidden', !show);
     if (hud.weaponNameDisplay) hud.weaponNameDisplay.classList.toggle('hidden', !show);
-    // Hide enemy health (not used in training)
-    var enemyHC = document.getElementById('enemyHealthContainer');
-    if (enemyHC) enemyHC.classList.add('hidden');
+    // Enemy health bar starts hidden, shown on hit
+    if (window.sharedHideEnemyHealth) window.sharedHideEnemyHealth();
   }
 
   function updateWeaponNameDisplay() {
@@ -251,6 +259,8 @@
           var _vid = resolveTrainingVictimId(ent);
           if (_vid) window.applyWeaponModifierEffects(state.player, '_local', ent, _vid, totalDamage);
         }
+        var _heroForBar = _resolveEntityHeroId(ent);
+        if (window.sharedShowEnemyHealth) window.sharedShowEnemyHealth(ent, _heroForBar);
         state.stats.hits++;
       }
     });
@@ -349,6 +359,9 @@
             var _vid = resolveTrainingVictimId(ent);
             if (_vid) window.applyWeaponModifierEffects(state.player, '_local', ent, _vid, w.damage * mult);
           }
+          // Show enemy health bar
+          var _heroForBar = _resolveEntityHeroId(ent);
+          if (window.sharedShowEnemyHealth) window.sharedShowEnemyHealth(ent, _heroForBar);
           if (typeof playGameSound === 'function') playGameSound('hit_marker', { heroId: state.currentHeroId || undefined, headshot: mult > 1 });
           state.stats.hits++;
         }
@@ -441,10 +454,15 @@
     if (!state.player.input) state.player.input = {};
     state.player.input.moveX = input.moveX || 0;
     state.player.input.moveZ = input.moveZ || 0;
+    state.player.input.sprint = !!input.sprint;
+    state.player.input.jump = !!input.jump;
     state.player.input.secondaryDown = !!input.secondaryDown;
     state.player.input.ability1 = !!input.ability1;
+    state.player.input.ability2 = !!input.ability2;
     state.player.input.ability3 = !!input.ability3;
     state.player.input.fireDown = !!input.fireDown;
+    state.player.input.meleePressed = !!input.meleePressed;
+    state.player.input.reloadPressed = !!input.reloadPressed;
 
     // Movement freezes (meditating, building, grapple-stunned)
     state.player.applyMovementFreezes(input);
@@ -566,6 +584,7 @@
     if (window.devShowHitboxes && window.updateHitboxVisuals) window.updateHitboxVisuals();
 
     updateHUD();
+    if (window.sharedTickEnemyHealth) window.sharedTickEnemyHealth();
 
     // Update ability HUD + mana HUD
     if (state.player.abilityManager && typeof window.updateAbilityHUD === 'function') {
@@ -806,6 +825,7 @@
     }
 
     if (state) showTrainingHUD(false);
+    if (window.sharedHideEnemyHealth) window.sharedHideEnemyHealth();
     if (typeof window.updateAbilityHUD === 'function') window.updateAbilityHUD([]);
     if (typeof window.updateManaHUD === 'function') window.updateManaHUD(null);
 

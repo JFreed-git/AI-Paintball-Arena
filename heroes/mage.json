@@ -87,6 +87,14 @@
       "params": {
         "cost": 1
       }
+    },
+    {
+      "id": "lifestealStacks",
+      "params": {
+        "percentPerStack": 2,
+        "maxStacks": 10,
+        "timeoutMs": 8000
+      }
     }
   ],
   "passives": [

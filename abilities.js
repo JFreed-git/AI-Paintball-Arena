@@ -457,6 +457,14 @@
     weapon.pellets = params.count || 1;
   });
 
+  AbilityManager.registerWeaponModifier('lifestealStacks', function (weapon, params) {
+    weapon.lifestealStacks = {
+      percentPerStack: params.percentPerStack || 2,
+      maxStacks: params.maxStacks || 10,
+      timeoutMs: params.timeoutMs || 8000
+    };
+  });
+
   window.AbilityManager = AbilityManager;
 
   // === ABILITY EFFECT IMPLEMENTATIONS BELOW ===
@@ -898,19 +906,27 @@
     mesh.position.copy(pos);
     window.scene.add(mesh);
     var start = performance.now();
+    var _bvfxKey = window.vfxStartRAF ? window.vfxStartRAF(function () {
+      window.scene.remove(mesh);
+      geom.dispose();
+      mat.dispose();
+    }) : 0;
     function fade() {
       var elapsed = performance.now() - start;
       if (elapsed >= lifetimeMs) {
         window.scene.remove(mesh);
         geom.dispose();
         mat.dispose();
+        if (_bvfxKey && window.vfxEndRAF) window.vfxEndRAF(_bvfxKey);
         return;
       }
       mat.opacity = 0.8 * (1 - elapsed / lifetimeMs);
       mesh.scale.setScalar(1 + elapsed / lifetimeMs);
-      requestAnimationFrame(fade);
+      var _brid = requestAnimationFrame(fade);
+      if (_bvfxKey && window.vfxRAFStep) window.vfxRAFStep(_bvfxKey, _brid);
     }
-    requestAnimationFrame(fade);
+    var _brid0 = requestAnimationFrame(fade);
+    if (_bvfxKey && window.vfxRAFStep) window.vfxRAFStep(_bvfxKey, _brid0);
   }
 
   // Helper: create/remove a screen-space color overlay for the local player
@@ -921,6 +937,7 @@
       el.id = id;
       el.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:50;transition:opacity 0.15s;';
       document.body.appendChild(el);
+      if (window.vfxTrackOverlay) window.vfxTrackOverlay(id);
     }
     el.style.backgroundColor = color;
     el.style.opacity = String(opacity);
@@ -1359,6 +1376,7 @@
     if (!isNonHostClient && bestHit && typeof bestHit.takeDamage === 'function' && damage > 0) {
       bestHit._lastDamagedByEntity = player; // for kill attribution in death sweep
       bestHit.takeDamage(damage);
+      if (player._onDamageDealt) player._onDamageDealt(bestHit, damage);
     }
 
     // Visual: beam line from player to hit/max range
@@ -1377,18 +1395,26 @@
 
       // Fade beam over 300ms
       var start = performance.now();
+      var _pbvfxKey = window.vfxStartRAF ? window.vfxStartRAF(function () {
+        window.scene.remove(beamLine);
+        geom.dispose();
+        mat.dispose();
+      }) : 0;
       function fadeBeam() {
         var elapsed = performance.now() - start;
         if (elapsed >= 300) {
           window.scene.remove(beamLine);
           geom.dispose();
           mat.dispose();
+          if (_pbvfxKey && window.vfxEndRAF) window.vfxEndRAF(_pbvfxKey);
           return;
         }
         mat.opacity = 1.0 - (elapsed / 300);
-        requestAnimationFrame(fadeBeam);
+        var _pbrid = requestAnimationFrame(fadeBeam);
+        if (_pbvfxKey && window.vfxRAFStep) window.vfxRAFStep(_pbvfxKey, _pbrid);
       }
-      requestAnimationFrame(fadeBeam);
+      var _pbrid0 = requestAnimationFrame(fadeBeam);
+      if (_pbvfxKey && window.vfxRAFStep) window.vfxRAFStep(_pbvfxKey, _pbrid0);
 
       // Impact burst if hit a target
       if (bestHit) {
@@ -1801,7 +1827,9 @@
           var poolTop = pool.pos.y + (pool.height || 3);
           if (horizDist < pool.radius && cy >= poolBottom && cy <= poolTop) {
             candidate._lastDamagedByEntity = player;
-            candidate.takeDamage(pool.dps * (dt / 1000));
+            var fireDmg = pool.dps * (dt / 1000);
+            candidate.takeDamage(fireDmg);
+            if (player._onDamageDealt) player._onDamageDealt(candidate, fireDmg);
           }
         }
       }
@@ -2030,5 +2058,1882 @@
       delete player._fpPrevSecondary;
     }
   });
+
+  // ═══════════════════════════════════════════════════════════════════
+  // ─── Drone Pilot — DeployableEntity + Ability Effects ─────────────
+  // ═══════════════════════════════════════════════════════════════════
+
+  // ── DeployableEntity ──────────────────────────────────────────────
+  // Lightweight hittable entity for CC and drone. Implements the same
+  // interface as Player for hit-testing: alive, position, getHitSegments(),
+  // takeDamage(), getBodyCenter(), getHeadPosition(), _syncMeshPosition().
+
+  function DeployableEntity(opts) {
+    opts = opts || {};
+    this.alive = true;
+    this.position = opts.position ? opts.position.clone() : new THREE.Vector3();
+    this.feetY = opts.feetY || 0;
+    this.maxHealth = opts.maxHealth || 100;
+    this.health = this.maxHealth;
+    this._hitboxConfig = opts.hitbox || [];
+    this._hitSegments = [];
+    this._hitboxYaw = opts.yaw || 0;
+    this._headSegment = null;
+    this._bodyCenter = new THREE.Vector3();
+    this._meshGroup = new THREE.Group();
+    this._ownerPlayerId = opts.ownerId || null;
+    this._entityType = opts.entityType || 'deployable';
+
+    // Build hit segments from config (same format as Player)
+    for (var i = 0; i < this._hitboxConfig.length; i++) {
+      var cfg = this._hitboxConfig[i];
+      var shape = cfg.shape || 'box';
+      var seg;
+      if (shape === 'sphere') {
+        seg = { name: cfg.name, shape: 'sphere', center: new THREE.Vector3(), radius: cfg.radius || 0.25, damageMultiplier: cfg.damageMultiplier || 1.0 };
+      } else if (shape === 'cylinder') {
+        seg = { name: cfg.name, shape: 'cylinder', center: new THREE.Vector3(), radius: cfg.radius || 0.3, halfHeight: (cfg.height || 0.5) / 2, damageMultiplier: cfg.damageMultiplier || 1.0 };
+      } else {
+        seg = { name: cfg.name, shape: 'box', center: new THREE.Vector3(), halfW: (cfg.width || 0.5) / 2, halfH: (cfg.height || 0.5) / 2, halfD: (cfg.depth || 0.5) / 2, yaw: this._hitboxYaw, damageMultiplier: cfg.damageMultiplier || 1.0 };
+      }
+      if (cfg.isHead) { seg.isHead = true; this._headSegment = seg; }
+      this._hitSegments.push(seg);
+    }
+
+    this._syncMeshPosition();
+
+    if (typeof scene !== 'undefined' && scene) {
+      scene.add(this._meshGroup);
+    }
+  }
+
+  DeployableEntity.prototype.getHitSegments = function () { return this._hitSegments; };
+
+  DeployableEntity.prototype.getBodyCenter = function () { return this._bodyCenter; };
+
+  DeployableEntity.prototype.getHeadPosition = function () {
+    return this._headSegment ? this._headSegment.center : this._bodyCenter;
+  };
+
+  DeployableEntity.prototype.takeDamage = function (amount) {
+    if (!this.alive) return;
+    this.health -= amount;
+    if (this.health <= 0) {
+      this.alive = false;
+      this.health = 0;
+    }
+  };
+
+  DeployableEntity.prototype._syncMeshPosition = function () {
+    this._meshGroup.position.set(this.position.x, this.feetY, this.position.z);
+    // Update hitbox segment positions
+    var posX = this.position.x;
+    var posZ = this.position.z;
+    var feetY = this.feetY;
+    var yaw = this._hitboxYaw;
+    var cosY = Math.cos(yaw);
+    var sinY = Math.sin(yaw);
+    for (var i = 0; i < this._hitboxConfig.length; i++) {
+      var cfg = this._hitboxConfig[i];
+      var seg = this._hitSegments[i];
+      var ox = cfg.offsetX || 0;
+      var oz = cfg.offsetZ || 0;
+      var rx = cosY * ox + sinY * oz;
+      var rz = -sinY * ox + cosY * oz;
+      seg.center.set(posX + rx, feetY + (cfg.offsetY || 0), posZ + rz);
+      if (seg.shape === 'box') seg.yaw = yaw;
+    }
+    // Body center
+    if (this._hitSegments.length > 0) {
+      var bcx = 0, bcy = 0, bcz = 0;
+      for (var j = 0; j < this._hitSegments.length; j++) {
+        bcx += this._hitSegments[j].center.x;
+        bcy += this._hitSegments[j].center.y;
+        bcz += this._hitSegments[j].center.z;
+      }
+      var n = this._hitSegments.length;
+      this._bodyCenter.set(bcx / n, bcy / n, bcz / n);
+    }
+  };
+
+  DeployableEntity.prototype.destroy = function () {
+    this.alive = false;
+    this.health = 0;
+    if (this._meshGroup && typeof scene !== 'undefined' && scene) {
+      scene.remove(this._meshGroup);
+    }
+    if (this._meshGroup) {
+      this._meshGroup.traverse(function (c) {
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) c.material.dispose();
+      });
+    }
+  };
+
+  // ── Drone Pilot helpers ───────────────────────────────────────────
+
+  function _getDPColliders() {
+    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
+    if (ffaState && ffaState.arena && ffaState.arena.colliders) return ffaState.arena.colliders;
+    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
+    if (trainState && trainState.arena && trainState.arena.colliders) return trainState.arena.colliders;
+    return [];
+  }
+
+  function _getDPSolids() {
+    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
+    if (ffaState && ffaState.arena) return ffaState.arena.solids || [];
+    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
+    if (trainState && trainState.arena) return trainState.arena.solids || [];
+    return [];
+  }
+
+  function _getDPArena() {
+    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
+    if (ffaState && ffaState.arena) return ffaState.arena;
+    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
+    if (trainState && trainState.arena) return trainState.arena;
+    return null;
+  }
+
+  // ── CC Mesh Builder ───────────────────────────────────────────────
+  // Creates a box-shaped command center mesh with a door opening on one face.
+
+  function _buildCCMesh(w, d, h, doorW, doorH, yaw, color) {
+    var group = new THREE.Group();
+    var mat = new THREE.MeshLambertMaterial({ color: color || 0x336644, transparent: false });
+    var wallThick = 0.15;
+
+    // Four walls as thin boxes. Door is cut into the front wall (facing yaw direction).
+    // Back wall (full)
+    var backGeom = new THREE.BoxGeometry(w, h, wallThick);
+    var back = new THREE.Mesh(backGeom, mat);
+    back.position.set(0, h / 2, -d / 2);
+    group.add(back);
+
+    // Left wall (full)
+    var leftGeom = new THREE.BoxGeometry(wallThick, h, d);
+    var left = new THREE.Mesh(leftGeom, mat);
+    left.position.set(-w / 2, h / 2, 0);
+    group.add(left);
+
+    // Right wall (full)
+    var rightGeom = new THREE.BoxGeometry(wallThick, h, d);
+    var right = new THREE.Mesh(rightGeom, mat);
+    right.position.set(w / 2, h / 2, 0);
+    group.add(right);
+
+    // Front wall — split around door opening
+    // Left section of front wall
+    var frontLeftW = (w - doorW) / 2;
+    if (frontLeftW > 0.01) {
+      var flGeom = new THREE.BoxGeometry(frontLeftW, h, wallThick);
+      var fl = new THREE.Mesh(flGeom, mat);
+      fl.position.set(-w / 2 + frontLeftW / 2, h / 2, d / 2);
+      group.add(fl);
+    }
+    // Right section of front wall
+    var frontRightW = (w - doorW) / 2;
+    if (frontRightW > 0.01) {
+      var frGeom = new THREE.BoxGeometry(frontRightW, h, wallThick);
+      var fr = new THREE.Mesh(frGeom, mat);
+      fr.position.set(w / 2 - frontRightW / 2, h / 2, d / 2);
+      group.add(fr);
+    }
+    // Top section above door
+    var aboveDoorH = h - doorH;
+    if (aboveDoorH > 0.01) {
+      var topGeom = new THREE.BoxGeometry(doorW, aboveDoorH, wallThick);
+      var top = new THREE.Mesh(topGeom, mat);
+      top.position.set(0, doorH + aboveDoorH / 2, d / 2);
+      group.add(top);
+    }
+
+    // Roof
+    var roofGeom = new THREE.BoxGeometry(w, wallThick, d);
+    var roof = new THREE.Mesh(roofGeom, mat);
+    roof.position.set(0, h, 0);
+    group.add(roof);
+
+    // Floor (thin, for visual)
+    var floorGeom = new THREE.BoxGeometry(w, 0.05, d);
+    var floorMat = new THREE.MeshLambertMaterial({ color: 0x224433 });
+    var floor = new THREE.Mesh(floorGeom, floorMat);
+    floor.position.set(0, 0.025, 0);
+    group.add(floor);
+
+    // Turret mount (small box on top)
+    var turretBaseGeom = new THREE.BoxGeometry(0.8, 0.3, 0.8);
+    var turretMat = new THREE.MeshLambertMaterial({ color: 0x556655 });
+    var turretBase = new THREE.Mesh(turretBaseGeom, turretMat);
+    turretBase.position.set(0, h + 0.15, 0);
+    group.add(turretBase);
+
+    // Turret head pivot (rotates with camera yaw/pitch)
+    var turretPivot = new THREE.Group();
+    turretPivot.position.set(0, h + 0.2, 0);
+    var barrelGeom = new THREE.CylinderGeometry(0.08, 0.08, 1.2, 6);
+    var barrel = new THREE.Mesh(barrelGeom, turretMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0, 0.6);
+    turretPivot.add(barrel);
+    group.add(turretPivot);
+    group._turretPivot = turretPivot;
+
+    // ── Ammo stockpile visuals on roof (back half, behind turret) ──
+    var stockZ = -d * 0.3;
+    var stockY = h + 0.02;
+    var crateMat = new THREE.MeshLambertMaterial({ color: 0x888888 });
+    var missileMat = new THREE.MeshLambertMaterial({ color: 0xcc4422 });
+    var bulletCrates = [];
+    var missilePods = [];
+    // 10 bullet crates (2 rows of 5) — left side
+    for (var bi = 0; bi < 10; bi++) {
+      var row = Math.floor(bi / 5);
+      var col = bi % 5;
+      var crateGeom = new THREE.BoxGeometry(0.18, 0.1, 0.12);
+      var crate = new THREE.Mesh(crateGeom, crateMat);
+      crate.position.set(
+        -1.1 + col * 0.28,
+        stockY + 0.07,
+        stockZ - 0.35 + row * 0.35
+      );
+      crate.visible = false;
+      group.add(crate);
+      bulletCrates.push(crate);
+    }
+    // 5 missiles — right side
+    for (var mi = 0; mi < 5; mi++) {
+      var mGroup = new THREE.Group();
+      var bodyGeom = new THREE.CylinderGeometry(0.04, 0.04, 0.3, 6);
+      var body = new THREE.Mesh(bodyGeom, missileMat);
+      body.rotation.x = Math.PI / 2;
+      mGroup.add(body);
+      var noseGeom = new THREE.ConeGeometry(0.04, 0.1, 6);
+      var nose = new THREE.Mesh(noseGeom, missileMat);
+      nose.rotation.x = -Math.PI / 2;
+      nose.position.set(0, 0, -0.2);
+      mGroup.add(nose);
+      mGroup.position.set(
+        0.55 + mi * 0.25,
+        stockY + 0.07,
+        stockZ
+      );
+      mGroup.visible = false;
+      group.add(mGroup);
+      missilePods.push(mGroup);
+    }
+    group._padBulletCrates = bulletCrates;
+    group._padMissilePods = missilePods;
+
+    group.rotation.y = yaw;
+    return group;
+  }
+
+  // Build a ghost preview mesh (translucent, for placement)
+  function _buildCCGhost(w, d, h, doorW, doorH) {
+    var group = new THREE.Group();
+    // Simple translucent box showing CC outline
+    var geom = new THREE.BoxGeometry(w, h, d);
+    var edges = new THREE.EdgesGeometry(geom);
+    var lineMat = new THREE.LineBasicMaterial({ color: 0x44ff66, transparent: true, opacity: 0.8 });
+    var wireframe = new THREE.LineSegments(edges, lineMat);
+    wireframe.position.set(0, h / 2, 0);
+    group.add(wireframe);
+
+    // Filled translucent volume
+    var fillMat = new THREE.MeshBasicMaterial({ color: 0x44ff66, transparent: true, opacity: 0.15, side: THREE.DoubleSide });
+    var fill = new THREE.Mesh(geom.clone(), fillMat);
+    fill.position.set(0, h / 2, 0);
+    group.add(fill);
+
+    // Door marker (small plane on front face)
+    var doorGeom = new THREE.PlaneGeometry(doorW, doorH);
+    var doorMat = new THREE.MeshBasicMaterial({ color: 0xffff44, transparent: true, opacity: 0.3, side: THREE.DoubleSide });
+    var doorMarker = new THREE.Mesh(doorGeom, doorMat);
+    doorMarker.position.set(0, doorH / 2, d / 2 + 0.01);
+    group.add(doorMarker);
+
+    return group;
+  }
+
+  // ── CC Collider Builder ───────────────────────────────────────────
+  // Creates box colliders for CC walls and roof (for movement blocking).
+  // Returns {walls: [...], door: collider, all: [...]}
+
+  function _buildCCColliders(ccPos, w, d, h, doorW, doorH, yaw) {
+    var wallThick = 0.3;
+    var cos = Math.cos(yaw);
+    var sin = Math.sin(yaw);
+
+    function rotateOffset(lx, lz) {
+      return { x: ccPos.x + cos * lx + sin * lz, z: ccPos.z + -sin * lx + cos * lz };
+    }
+
+    // Helper: create box collider with AABB min/max for physics.js
+    // hw/hh/hd are local half-extents; rotation expands the XZ footprint.
+    function makeBox(lx, ly, lz, hw, hh, hd) {
+      var rp = rotateOffset(lx, lz);
+      var cx = rp.x, cy = ccPos.y + ly, cz = rp.z;
+      // World-space AABB of a rotated box
+      var absC = Math.abs(cos), absS = Math.abs(sin);
+      var hwWorld = hw * absC + hd * absS;
+      var hdWorld = hw * absS + hd * absC;
+      var box = new THREE.Box3(
+        new THREE.Vector3(cx - hwWorld, cy - hh, cz - hdWorld),
+        new THREE.Vector3(cx + hwWorld, cy + hh, cz + hdWorld)
+      );
+      box._dpCollider = true;  // tag for cleanup
+      return box;
+    }
+
+    var walls = [];
+    // Back wall
+    walls.push(makeBox(0, h / 2, -d / 2, w / 2, h / 2, wallThick / 2));
+    // Left wall
+    walls.push(makeBox(-w / 2, h / 2, 0, wallThick / 2, h / 2, d / 2));
+    // Right wall
+    walls.push(makeBox(w / 2, h / 2, 0, wallThick / 2, h / 2, d / 2));
+    // Front wall left section
+    var flw = (w - doorW) / 2;
+    if (flw > 0.01) {
+      walls.push(makeBox(-w / 2 + flw / 2, h / 2, d / 2, flw / 2, h / 2, wallThick / 2));
+    }
+    // Front wall right section
+    if (flw > 0.01) {
+      walls.push(makeBox(w / 2 - flw / 2, h / 2, d / 2, flw / 2, h / 2, wallThick / 2));
+    }
+    // Above door
+    var aboveDoorH = h - doorH;
+    if (aboveDoorH > 0.01) {
+      walls.push(makeBox(0, doorH + aboveDoorH / 2, d / 2, doorW / 2, aboveDoorH / 2, wallThick / 2));
+    }
+    // Roof
+    walls.push(makeBox(0, h, 0, w / 2, wallThick / 2, d / 2));
+
+    // Door collider (toggleable, closes the door opening)
+    var door = makeBox(0, doorH / 2, d / 2, doorW / 2, doorH / 2, wallThick / 2);
+
+    return { walls: walls, door: door, all: walls.concat([door]) };
+  }
+
+  // ── Drone mesh builder ────────────────────────────────────────────
+
+  function _buildDroneMesh(color) {
+    var group = new THREE.Group();
+    var mat = new THREE.MeshLambertMaterial({ color: color || 0x44aa66, transparent: true, opacity: 1.0 });
+
+    // Main body (flat box)
+    var bodyGeom = new THREE.BoxGeometry(0.8, 0.2, 0.8);
+    var body = new THREE.Mesh(bodyGeom, mat);
+    group.add(body);
+
+    // Four arms + rotors
+    var armMat = new THREE.MeshLambertMaterial({ color: 0x555555, transparent: true, opacity: 1.0 });
+    var rotorMat = new THREE.MeshBasicMaterial({ color: 0x88ccaa, transparent: true, opacity: 0.6 });
+    var armOffsets = [
+      { x: 0.5, z: 0.5 }, { x: -0.5, z: 0.5 },
+      { x: 0.5, z: -0.5 }, { x: -0.5, z: -0.5 }
+    ];
+    for (var i = 0; i < armOffsets.length; i++) {
+      var armGeom = new THREE.BoxGeometry(0.1, 0.05, 0.1);
+      var arm = new THREE.Mesh(armGeom, armMat);
+      arm.position.set(armOffsets[i].x, 0.05, armOffsets[i].z);
+      group.add(arm);
+
+      var rotorGeom = new THREE.CylinderGeometry(0.2, 0.2, 0.02, 8);
+      var rotor = new THREE.Mesh(rotorGeom, rotorMat);
+      rotor.position.set(armOffsets[i].x, 0.15, armOffsets[i].z);
+      group.add(rotor);
+    }
+
+    // Camera/gun underneath
+    var gunGeom = new THREE.CylinderGeometry(0.04, 0.04, 0.4, 6);
+    var gunMat = new THREE.MeshLambertMaterial({ color: 0x333333, transparent: true, opacity: 1.0 });
+    var gun = new THREE.Mesh(gunGeom, gunMat);
+    gun.rotation.x = Math.PI / 2;
+    gun.position.set(0, -0.15, 0.3);
+    group.add(gun);
+
+    return group;
+  }
+
+  // ── Missile drone visual (small orbiting meshes) ──────────────────
+
+  function _buildMissileDrones(count, color) {
+    var meshes = [];
+    for (var i = 0; i < count; i++) {
+      var geom = new THREE.ConeGeometry(0.06, 0.2, 4);
+      var mat = new THREE.MeshLambertMaterial({ color: color || 0xff6644 });
+      var mesh = new THREE.Mesh(geom, mat);
+      mesh.rotation.x = Math.PI / 2;
+      meshes.push(mesh);
+      if (typeof scene !== 'undefined' && scene) scene.add(mesh);
+    }
+    return meshes;
+  }
+
+  function _updateMissileDronePositions(meshes, parentPos, time) {
+    for (var i = 0; i < meshes.length; i++) {
+      var angle = (i / meshes.length) * Math.PI * 2 + time * 2;
+      var radius = 0.7;
+      meshes[i].position.set(
+        parentPos.x + Math.cos(angle) * radius,
+        parentPos.y - 0.1,
+        parentPos.z + Math.sin(angle) * radius
+      );
+      meshes[i].rotation.y = angle + Math.PI / 2;
+    }
+  }
+
+  function _cleanupMissileDrones(meshes) {
+    if (!meshes) return;
+    for (var i = 0; i < meshes.length; i++) {
+      if (typeof scene !== 'undefined' && scene) scene.remove(meshes[i]);
+      if (meshes[i].geometry) meshes[i].geometry.dispose();
+      if (meshes[i].material) meshes[i].material.dispose();
+    }
+  }
+
+  // ── Full cleanup of all drone pilot state ─────────────────────────
+
+  function _dpFullCleanup(player) {
+    // Remove CC
+    if (player._dpCC) {
+      var cc = player._dpCC;
+      // Remove colliders from arena
+      var arena = _getDPArena();
+      if (arena && arena.colliders) {
+        // Remove tagged colliders
+        for (var ci = arena.colliders.length - 1; ci >= 0; ci--) {
+          if (arena.colliders[ci]._dpCollider) {
+            arena.colliders.splice(ci, 1);
+          }
+        }
+      }
+      // Remove CC mesh
+      if (cc.entity) cc.entity.destroy();
+      if (cc.meshGroup && typeof scene !== 'undefined' && scene) {
+        scene.remove(cc.meshGroup);
+        cc.meshGroup.traverse(function (c) {
+          if (c.geometry) c.geometry.dispose();
+          if (c.material) c.material.dispose();
+        });
+      }
+      // Remove CC solids
+      if (cc.solids && arena && arena.solids) {
+        for (var si = 0; si < cc.solids.length; si++) {
+          var sidx = arena.solids.indexOf(cc.solids[si]);
+          if (sidx !== -1) arena.solids.splice(sidx, 1);
+        }
+      }
+    }
+
+    // Remove drone
+    if (player._dpDrone) {
+      if (player._dpDrone.entity) player._dpDrone.entity.destroy();
+      _cleanupMissileDrones(player._dpDrone.missileMeshes);
+    }
+
+    // Unregister hit candidate provider
+    if (player._dpHitProvider) {
+      window.unregisterHitCandidateProvider(player._dpHitProvider);
+      delete player._dpHitProvider;
+    }
+
+    // Remove ghost
+    if (player._dpGhost && typeof scene !== 'undefined' && scene) {
+      scene.remove(player._dpGhost);
+      player._dpGhost.traverse(function (c) {
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) c.material.dispose();
+      });
+    }
+
+    // Remove build preview
+    if (player._dpBuildPreview && typeof scene !== 'undefined' && scene) {
+      scene.remove(player._dpBuildPreview);
+      player._dpBuildPreview.traverse(function (c) {
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) c.material.dispose();
+      });
+    }
+
+    // Remove HUD elements
+    var hudIds = ['dpModeIndicator', 'dpCCHealthBar', 'dpDroneHealthBar', 'dpAmmoDisplay',
+                  'dpPadStatus', 'dpBuildProgress', 'dpProximityPrompt', 'dpRebuildTimer',
+                  'dpAttackOverlay'];
+    for (var hi = 0; hi < hudIds.length; hi++) {
+      var el = document.getElementById(hudIds[hi]);
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    }
+
+    // Reset mode
+    if (player._dpMode !== 'body' && player.cameraAttached) {
+      player._meshGroup.visible = false; // camera-attached hides mesh
+    }
+
+    // Clear all _dp state
+    delete player._dpCC;
+    delete player._dpDrone;
+    delete player._dpMode;
+    delete player._dpBuilding;
+    delete player._dpBuildTimer;
+    delete player._dpBuildPreview;
+    delete player._dpGhost;
+    delete player._dpPreviewing;
+    delete player._dpCCUnderAttack;
+    delete player._dpPrevAbility1;
+    delete player._dpPrevFire;
+    delete player._dpPrevSecondary;
+    delete player._dpActivatedFrame;
+    delete player._dpBuildConfirmed;
+    delete player._dpCancelled;
+    delete player._dpPlaceDest;
+    delete player._dpPlaceValid;
+    delete player._dpPlaceYaw;
+    delete player._dpLastBulletFireTime;
+    delete player._dpLastMissileFireTime;
+    delete player._consumedFire;
+    delete player._suppressFireUntilRelease;
+    delete player._consumedSecondary;
+    delete player._suppressSecondaryUntilRelease;
+  }
+
+  // ── Force pilot back to body mode ─────────────────────────────────
+
+  function _dpForceToBody(player) {
+    if (!player._dpMode || player._dpMode === 'body') return;
+    player._dpMode = 'body';
+    // Show pilot mesh (camera-attached players hide it, but for non-local it should show)
+    if (!player.cameraAttached) {
+      player._meshGroup.visible = true;
+    }
+    // Open CC door if CC still exists
+    if (player._dpCC && player._dpCC.doorOpen === false) {
+      player._dpCC.doorOpen = true;
+      _dpToggleDoorCollider(player, true);
+    }
+  }
+
+  // ── Door collider toggle ──────────────────────────────────────────
+
+  function _dpToggleDoorCollider(player, open) {
+    if (!player._dpCC) return;
+    var arena = _getDPArena();
+    if (!arena || !arena.colliders) return;
+    var doorCol = player._dpCC.doorCollider;
+    if (!doorCol) return;
+
+    if (open) {
+      // Remove door collider from arena
+      var idx = arena.colliders.indexOf(doorCol);
+      if (idx !== -1) arena.colliders.splice(idx, 1);
+    } else {
+      // Add door collider to arena
+      if (arena.colliders.indexOf(doorCol) === -1) {
+        arena.colliders.push(doorCol);
+      }
+    }
+  }
+
+  // ── Drone Pilot: fire weapon from entity position ─────────────────
+  // Used for turret and drone firing (bypasses normal handleShooting)
+
+  function _dpFireBullet(player, origin, damage, cooldownMs, speed, range, lastFireKey) {
+    var now = performance.now();
+    var lastFire = player[lastFireKey] || 0;
+    if (now - lastFire < cooldownMs) return false;
+    player[lastFireKey] = now;
+
+    var dir = _getFullLookDir(player);
+    var solids = _getDPSolids();
+    // Filter out CC's own solids so turret/drone don't hit own structure
+    var ccSolids = (player._dpCC && player._dpCC.solids) ? player._dpCC.solids : [];
+    if (ccSolids.length > 0) {
+      solids = solids.filter(function (s) { return ccSolids.indexOf(s) === -1; });
+    }
+    var hitCandidates = window.getAllHitCandidates ? window.getAllHitCandidates(player) : [];
+    var targets = [];
+    var targetEntities = [];
+    // Exclude own CC and drone entities from targets
+    var ownCC = player._dpCC ? player._dpCC.entity : null;
+    var ownDrone = player._dpDrone ? player._dpDrone.entity : null;
+    for (var i = 0; i < hitCandidates.length; i++) {
+      var c = hitCandidates[i];
+      if (c.entity && c.entity.alive && c.entity !== player && c.entity !== ownCC && c.entity !== ownDrone) {
+        targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, playerId: c.playerId });
+        targetEntities.push(c.entity);
+      }
+    }
+
+    // Create a temporary weapon-like object for sharedFireWeapon
+    var pseudoWeapon = {
+      damage: damage,
+      cooldownMs: cooldownMs,
+      projectileSpeed: speed,
+      projectileGravity: 0,
+      maxRange: range,
+      spreadRad: 0.01,
+      sprintSpreadRad: 0.01,
+      pellets: 1,
+      modelType: 'rifle',
+      ammo: 999,
+      magSize: 999,
+      lastShotTime: 0
+    };
+
+    if (typeof window.sharedFireWeapon === 'function') {
+      window.sharedFireWeapon(pseudoWeapon, origin.clone(), dir, {
+        spreadOverride: 0.01,
+        solids: solids,
+        targets: targets,
+        projectileTargetEntities: targetEntities,
+        tracerColor: 0x44ff88,
+        onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
+          var mult = damageMultiplier || 1.0;
+          var ent = target.entity || target;
+          if (typeof ent.takeDamage === 'function') ent.takeDamage(damage * mult);
+          if (player.cameraAttached) {
+            if (typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: mult > 1 });
+            if (window.sharedShowEnemyHealth) window.sharedShowEnemyHealth(ent, ent._heroId);
+          }
+        }
+      });
+    }
+    return true;
+  }
+
+  function _dpFireMissile(player, origin, damage, cooldownMs, speed, range, lastFireKey) {
+    var now = performance.now();
+    var lastFire = player[lastFireKey] || 0;
+    if (now - lastFire < cooldownMs) return false;
+    player[lastFireKey] = now;
+
+    var dir = _getFullLookDir(player);
+    var solids = _getDPSolids();
+    // Filter out CC's own solids so turret/drone don't hit own structure
+    var ccSolids = (player._dpCC && player._dpCC.solids) ? player._dpCC.solids : [];
+    if (ccSolids.length > 0) {
+      solids = solids.filter(function (s) { return ccSolids.indexOf(s) === -1; });
+    }
+    var hitCandidates = window.getAllHitCandidates ? window.getAllHitCandidates(player) : [];
+    var targets = [];
+    var targetEntities = [];
+    // Exclude own CC and drone entities from targets
+    var ownCC = player._dpCC ? player._dpCC.entity : null;
+    var ownDrone = player._dpDrone ? player._dpDrone.entity : null;
+    for (var i = 0; i < hitCandidates.length; i++) {
+      var c = hitCandidates[i];
+      if (c.entity && c.entity.alive && c.entity !== player && c.entity !== ownCC && c.entity !== ownDrone) {
+        targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, playerId: c.playerId });
+        targetEntities.push(c.entity);
+      }
+    }
+
+    var pseudoWeapon = {
+      damage: damage,
+      cooldownMs: cooldownMs,
+      projectileSpeed: speed,
+      projectileGravity: 3,
+      maxRange: range,
+      spreadRad: 0,
+      sprintSpreadRad: 0,
+      pellets: 1,
+      modelType: 'rifle',
+      ammo: 999,
+      magSize: 999,
+      lastShotTime: 0
+    };
+
+    if (typeof window.sharedFireWeapon === 'function') {
+      window.sharedFireWeapon(pseudoWeapon, origin.clone(), dir, {
+        spreadOverride: 0,
+        solids: solids,
+        targets: targets,
+        projectileTargetEntities: targetEntities,
+        tracerColor: 0xff6644,
+        onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
+          var mult = damageMultiplier || 1.0;
+          var ent = target.entity || target;
+          if (typeof ent.takeDamage === 'function') ent.takeDamage(damage * mult);
+          if (player.cameraAttached) {
+            if (typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: mult > 1 });
+            if (window.sharedShowEnemyHealth) window.sharedShowEnemyHealth(ent, ent._heroId);
+          }
+        }
+      });
+    }
+    return true;
+  }
+
+  // ════════════════════════════════════════════════════════════════════
+  // ─── deployCommandCenter — Master Ability (Q key) ──────────────────
+  // ════════════════════════════════════════════════════════════════════
+
+  AbilityManager.registerEffect('deployCommandCenter', {
+
+    onActivate: function (player, params) {
+      // If CC already exists, don't allow re-deployment
+      if (player._dpCC) return false;
+
+      player._dpPreviewing = true;
+      player._dpBuildConfirmed = false;
+      player._dpCancelled = false;
+      player._dpMode = player._dpMode || 'body';
+
+      // Track input for rising-edge detection
+      var inp = player.input || {};
+      player._dpPrevFire = !!inp.fireDown;
+      player._dpPrevAbility1 = !!inp.ability1;
+      player._dpPrevSecondary = !!inp.secondaryDown;
+      player._dpActivatedFrame = true;
+
+      // Create ghost mesh
+      var w = params.ccWidth || 4;
+      var d = params.ccDepth || 4;
+      var h = params.ccHeight || 3;
+      var doorW = params.doorWidth || 1.2;
+      var doorH = params.doorHeight || 2.2;
+      player._dpGhost = _buildCCGhost(w, d, h, doorW, doorH);
+      if (typeof scene !== 'undefined' && scene) {
+        scene.add(player._dpGhost);
+      }
+
+      if (player.cameraAttached) {
+        _showScreenOverlay('dpPlaceOverlay', 'rgba(68,255,102,0.08)', 1);
+      }
+
+      return true; // allow activation
+    },
+
+    onTick: function (player, params, dt) {
+      // ── Phase A: Placement preview ──
+      if (player._dpPreviewing) {
+        var inp = player.input || {};
+        var placementRange = params.placementRange || 5;
+        var w = params.ccWidth || 4;
+        var d = params.ccDepth || 4;
+        var h = params.ccHeight || 3;
+
+        // Raycast from camera to ground for placement position
+        var dest = null;
+        var valid = false;
+        if (typeof THREE !== 'undefined' && window.camera && player.cameraAttached) {
+          var dir = _getFullLookDir(player);
+          var solids = _getDPSolids();
+          var raycaster = new THREE.Raycaster(
+            window.camera.position.clone(), dir, 0, placementRange + 5
+          );
+          var hits = raycaster.intersectObjects(solids, true);
+          if (hits.length > 0) {
+            var hit = hits[0];
+            // Check if hit is on a roughly horizontal surface (top face)
+            var normal = hit.face ? hit.face.normal.clone() : new THREE.Vector3(0, 1, 0);
+            if (hit.object && hit.object.matrixWorld) {
+              normal.transformDirection(hit.object.matrixWorld);
+            }
+            if (normal.y > 0.85) {
+              dest = { x: hit.point.x, y: hit.point.y, z: hit.point.z };
+            }
+          }
+          // Fallback: project to ground plane
+          if (!dest) {
+            var cam = window.camera.position;
+            if (dir.y < -0.01) {
+              var groundY = window.GROUND_Y || 0;
+              var t = (groundY - cam.y) / dir.y;
+              if (t > 0 && t < placementRange + 5) {
+                dest = { x: cam.x + dir.x * t, y: groundY, z: cam.z + dir.z * t };
+              }
+            }
+          }
+        }
+
+        if (!dest) {
+          // Fallback: place in front of player
+          var hdir = _getHorizontalLookDir(player);
+          var groundY = player.feetY || (window.GROUND_Y || 0);
+          dest = {
+            x: player.position.x + hdir.x * 3,
+            y: groundY,
+            z: player.position.z + hdir.z * 3
+          };
+        }
+
+        // Range check — clamp to placementRange if too far
+        var dx = dest.x - player.position.x;
+        var dz = dest.z - player.position.z;
+        var dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist <= placementRange) {
+          valid = true;
+        } else if (dist > 0.01) {
+          // Clamp dest to max range along horizontal direction
+          var scale = placementRange / dist;
+          dest.x = player.position.x + dx * scale;
+          dest.z = player.position.z + dz * scale;
+          valid = true;
+        }
+
+        // Compute CC world-space AABB half-extents accounting for door-facing rotation
+        var doorYaw = Math.atan2(player.position.x - dest.x, player.position.z - dest.z);
+        var cosY = Math.cos(doorYaw), sinY = Math.sin(doorYaw);
+        var absC = Math.abs(cosY), absS = Math.abs(sinY);
+        var ccHalfW = (w / 2) * absC + (d / 2) * absS;
+        var ccHalfD = (w / 2) * absS + (d / 2) * absC;
+
+        // Overlap check against existing colliders
+        if (valid) {
+          var colliders = _getDPColliders();
+          for (var ci = 0; ci < colliders.length; ci++) {
+            var col = colliders[ci];
+            if (!col || col._dpCollider) continue;
+            // Derive center and half-extents from Box3 or legacy format
+            var cx, cy, cz, chw, chh, chd;
+            if (col.min && col.max) {
+              cx = (col.min.x + col.max.x) / 2;
+              cy = (col.min.y + col.max.y) / 2;
+              cz = (col.min.z + col.max.z) / 2;
+              chw = (col.max.x - col.min.x) / 2;
+              chh = (col.max.y - col.min.y) / 2;
+              chd = (col.max.z - col.min.z) / 2;
+            } else if (col.halfW) {
+              cx = col.x || 0; cy = col.y || 0; cz = col.z || 0;
+              chw = col.halfW; chh = col.halfH; chd = col.halfD;
+            } else {
+              continue;
+            }
+            // AABB overlap test using rotated CC extents
+            if (Math.abs(dest.x - cx) < chw + ccHalfW &&
+                Math.abs(dest.z - cz) < chd + ccHalfD &&
+                Math.abs(dest.y + h / 2 - cy) < chh + h / 2) {
+              valid = false;
+              break;
+            }
+          }
+        }
+
+        // Update ghost
+        if (player._dpGhost) {
+          player._dpGhost.position.set(dest.x, dest.y, dest.z);
+          player._dpGhost.rotation.y = doorYaw;
+
+          // Color: green = valid, red = invalid
+          var ghostColor = valid ? 0x44ff66 : 0xff4444;
+          var t = performance.now() * 0.005;
+          var pulse = 0.12 + 0.08 * Math.sin(t);
+          player._dpGhost.traverse(function (c) {
+            if (c.material) {
+              if (c.material.color) c.material.color.setHex(ghostColor);
+              if (c.material.opacity !== undefined && c.material.transparent) {
+                c.material.opacity = (c.material.opacity > 0.5) ? 0.6 + 0.2 * Math.sin(t) : pulse;
+              }
+            }
+          });
+        }
+
+        player._dpPlaceDest = dest;
+        player._dpPlaceValid = valid;
+        player._dpPlaceYaw = doorYaw;
+
+        // ── Right-click cancel ──
+        if (!player._dpActivatedFrame) {
+          var secRising = !!inp.secondaryDown && !player._dpPrevSecondary;
+          if (secRising) {
+            player._dpCancelled = true;
+            inp.secondaryDown = false;
+            player._consumedSecondary = true;
+            player._suppressSecondaryUntilRelease = true;
+            var am = player.abilityManager;
+            if (am && am._activeEffects['deployCommandCenter']) {
+              am._activeEffects['deployCommandCenter'].remaining = 0;
+            }
+            return;
+          }
+        }
+
+        // ── Confirm placement (Q or click, rising edge, must be valid) ──
+        if (!player._dpActivatedFrame && valid) {
+          var fireRising = !!inp.fireDown && !player._dpPrevFire;
+          var abilityRising = !!inp.ability1 && !player._dpPrevAbility1;
+          if (fireRising || abilityRising) {
+            inp.fireDown = false;
+            player._consumedFire = true;
+            player._suppressFireUntilRelease = true;
+            player._dpPreviewing = false;
+            player._dpBuildConfirmed = true;
+            player._dpBuildTimer = 0;
+
+            // Remove ghost
+            if (player._dpGhost && typeof scene !== 'undefined' && scene) {
+              scene.remove(player._dpGhost);
+              player._dpGhost.traverse(function (c) {
+                if (c.geometry) c.geometry.dispose();
+                if (c.material) c.material.dispose();
+              });
+              player._dpGhost = null;
+            }
+            _hideScreenOverlay('dpPlaceOverlay');
+
+            // Show transparent blue "building" mesh at the placement site
+            var bpCcW = params.ccWidth || 4, bpCcD = params.ccDepth || 4;
+            var bpCcH = params.ccHeight || 3, bpDoorW = params.doorWidth || 1.2, bpDoorH = params.doorHeight || 2.2;
+            var buildPreview = _buildCCMesh(bpCcW, bpCcD, bpCcH, bpDoorW, bpDoorH, player._dpPlaceYaw, 0x4488ff);
+            buildPreview.position.set(player._dpPlaceDest.x, player._dpPlaceDest.y, player._dpPlaceDest.z);
+            buildPreview.traverse(function (c) {
+              if (c.isMesh && c.material) {
+                c.material.transparent = true;
+                c.material.opacity = 0.3;
+                c.material.color.setHex(0x4488ff);
+                c.material.depthWrite = false;
+              }
+            });
+            if (typeof scene !== 'undefined' && scene) scene.add(buildPreview);
+            player._dpBuildPreview = buildPreview;
+
+            // Freeze player during build
+            player._dpBuilding = true;
+
+            // Show build progress HUD
+            if (player.cameraAttached) {
+              var progEl = document.getElementById('dpBuildProgress');
+              if (!progEl) {
+                progEl = document.createElement('div');
+                progEl.id = 'dpBuildProgress';
+                progEl.style.cssText = 'position:fixed;bottom:180px;left:50%;transform:translateX(-50%);width:200px;height:12px;background:rgba(0,0,0,0.6);border:1px solid #44ff66;border-radius:6px;overflow:hidden;z-index:60;';
+                var fill = document.createElement('div');
+                fill.id = 'dpBuildProgressFill';
+                fill.style.cssText = 'width:0%;height:100%;background:#44ff66;transition:width 0.1s;';
+                progEl.appendChild(fill);
+                document.body.appendChild(progEl);
+              }
+              progEl.style.display = '';
+            }
+
+            player._dpPrevFire = false;
+            player._dpPrevAbility1 = !!inp.ability1;
+            return;
+          }
+        }
+
+        delete player._dpActivatedFrame;
+        player._dpPrevFire = !!inp.fireDown;
+        player._dpPrevAbility1 = !!inp.ability1;
+        player._dpPrevSecondary = !!inp.secondaryDown;
+        return;
+      }
+
+      // ── Phase B: Building ──
+      if (player._dpBuilding && player._dpBuildConfirmed && !player._dpCC) {
+        var buildTimeMs = params.buildTimeMs || 12000;
+        player._dpBuildTimer = (player._dpBuildTimer || 0) + dt;
+
+        // Update build progress HUD
+        var pct = Math.min(1, player._dpBuildTimer / buildTimeMs);
+        if (player.cameraAttached) {
+          var fillEl = document.getElementById('dpBuildProgressFill');
+          if (fillEl) fillEl.style.width = (pct * 100) + '%';
+        }
+
+        if (player._dpBuildTimer >= buildTimeMs) {
+          // ── Build complete: spawn CC ──
+          player._dpBuilding = false;
+          var dest = player._dpPlaceDest;
+          var yaw = player._dpPlaceYaw;
+          var ccW = params.ccWidth || 4;
+          var ccD = params.ccDepth || 4;
+          var ccH = params.ccHeight || 3;
+          var doorW = params.doorWidth || 1.2;
+          var doorH = params.doorHeight || 2.2;
+
+          // Hide build progress
+          var progEl = document.getElementById('dpBuildProgress');
+          if (progEl) progEl.style.display = 'none';
+
+          // Remove build preview mesh
+          if (player._dpBuildPreview && typeof scene !== 'undefined' && scene) {
+            scene.remove(player._dpBuildPreview);
+            player._dpBuildPreview.traverse(function (c) {
+              if (c.geometry) c.geometry.dispose();
+              if (c.material) c.material.dispose();
+            });
+            player._dpBuildPreview = null;
+          }
+
+          // Build CC mesh
+          var ccMesh = _buildCCMesh(ccW, ccD, ccH, doorW, doorH, yaw, 0x336644);
+          ccMesh.position.set(dest.x, dest.y, dest.z);
+          if (typeof scene !== 'undefined' && scene) scene.add(ccMesh);
+
+          // Build CC colliders and add to arena
+          var ccColliders = _buildCCColliders(
+            { x: dest.x, y: dest.y, z: dest.z }, ccW, ccD, ccH, doorW, doorH, yaw
+          );
+          var arena = _getDPArena();
+          if (arena && arena.colliders) {
+            for (var wi = 0; wi < ccColliders.walls.length; wi++) {
+              arena.colliders.push(ccColliders.walls[wi]);
+            }
+            // Door starts open — don't add door collider yet
+          }
+
+          // Build CC solids (for raycasting/blocking LOS) — reuse wall meshes
+          var ccSolids = [];
+          ccMesh.traverse(function (c) {
+            if (c.isMesh) ccSolids.push(c);
+          });
+          if (arena && arena.solids) {
+            for (var ssi = 0; ssi < ccSolids.length; ssi++) {
+              arena.solids.push(ccSolids[ssi]);
+            }
+          }
+
+          // Create CC entity for HP/hit detection
+          var ccEntity = new DeployableEntity({
+            position: new THREE.Vector3(dest.x, dest.y + ccH / 2, dest.z),
+            feetY: dest.y,
+            maxHealth: params.ccMaxHealth || 500,
+            yaw: yaw,
+            ownerId: player._dpOwnerId || null,
+            entityType: 'commandCenter',
+            hitbox: [{
+              name: 'cc_body',
+              shape: 'box',
+              offsetX: 0,
+              offsetY: 0,
+              offsetZ: 0,
+              width: ccW,
+              height: ccH,
+              depth: ccD,
+              damageMultiplier: 1.0
+            }]
+          });
+          // Hide the entity's own mesh (we use ccMesh instead)
+          ccEntity._meshGroup.visible = false;
+
+          // Calculate turret position and launchpad position
+          var cosY = Math.cos(yaw);
+          var sinY = Math.sin(yaw);
+          var turretPos = new THREE.Vector3(
+            dest.x, dest.y + ccH + 0.5, dest.z
+          );
+          // Roof center position for drone spawn
+          var roofY = dest.y + ccH + 0.04;
+          // Door center (for proximity detection)
+          var doorCenter = new THREE.Vector3(
+            dest.x + sinY * (ccD / 2),
+            dest.y + doorH / 2,
+            dest.z + cosY * (ccD / 2)
+          );
+
+          // Store CC state
+          player._dpCC = {
+            entity: ccEntity,
+            colliderData: ccColliders,
+            doorCollider: ccColliders.door,
+            doorOpen: true,
+            meshGroup: ccMesh,
+            solids: ccSolids,
+            position: new THREE.Vector3(dest.x, dest.y, dest.z),
+            yaw: yaw,
+            turretPos: turretPos,
+            roofY: roofY,
+            ccWidth: ccW,
+            ccDepth: ccD,
+            ccHeight: ccH,
+            doorCenter: doorCenter,
+            // Ammo pools
+            padBullets: 0,
+            padMissiles: 0,
+            turretBullets: params.turretMaxBullets || 100,
+            turretMissiles: params.turretMaxMissiles || 3,
+            _missileRegenTimer: params.padMissileRegenIntervalMs || 5000
+          };
+
+          // Register hit candidate provider for CC
+          player._dpHitProvider = function (excludeEntity) {
+            var results = [];
+            if (player._dpCC && player._dpCC.entity && player._dpCC.entity.alive && player._dpCC.entity !== excludeEntity) {
+              results.push({ entity: player._dpCC.entity, playerId: 'cc_' + (player._dpOwnerId || 'local') });
+            }
+            if (player._dpDrone && player._dpDrone.entity && player._dpDrone.entity.alive && player._dpDrone.entity !== excludeEntity) {
+              results.push({ entity: player._dpDrone.entity, playerId: 'drone_' + (player._dpOwnerId || 'local') });
+            }
+            return results;
+          };
+          window.registerHitCandidateProvider(player._dpHitProvider);
+
+          // Create drone on CC roof
+          var droneSpawn = new THREE.Vector3(dest.x, roofY + 0.5, dest.z);
+          var droneEntity = new DeployableEntity({
+            position: droneSpawn.clone(),
+            feetY: roofY,
+            maxHealth: params.droneMaxHealth || 120,
+            yaw: yaw,
+            ownerId: player._dpOwnerId || null,
+            entityType: 'drone',
+            hitbox: [{
+              name: 'drone_body',
+              shape: 'box',
+              offsetX: 0,
+              offsetY: 0,
+              offsetZ: 0,
+              width: 1.0,
+              height: 0.4,
+              depth: 1.0,
+              damageMultiplier: 1.0
+            }]
+          });
+          // Replace entity mesh with drone mesh
+          droneEntity._meshGroup.visible = false;
+          var droneMesh = _buildDroneMesh(0x44aa66);
+          droneEntity._droneMesh = droneMesh;
+          droneMesh.position.copy(droneEntity.position);
+          if (typeof scene !== 'undefined' && scene) scene.add(droneMesh);
+
+          // Create missile drone visuals
+          var missileMeshes = _buildMissileDrones(params.droneMaxMissiles || 5, 0xff6644);
+
+          player._dpDrone = {
+            entity: droneEntity,
+            velocity: new THREE.Vector3(),
+            bullets: params.droneMaxBullets || 200,
+            missiles: params.droneMaxMissiles || 5,
+            alive: true,
+            rebuilding: false,
+            rebuildTimer: 0,
+            missileMeshes: missileMeshes
+          };
+
+          // Teleport pilot to just outside the CC door so they aren't trapped in walls
+          var exitDist = 1.5;
+          var exitX = dest.x + Math.sin(yaw) * (ccD / 2 + exitDist);
+          var exitZ = dest.z + Math.cos(yaw) * (ccD / 2 + exitDist);
+          var eyeH = (typeof window.EYE_HEIGHT !== 'undefined') ? window.EYE_HEIGHT : 1.6;
+          player.position.set(exitX, dest.y + eyeH, exitZ);
+          player.feetY = dest.y;
+          player.grounded = true;
+          player.verticalVelocity = 0;
+          player._syncMeshPosition();
+          if (player.cameraAttached && window.camera) {
+            player.syncCameraFromPlayer();
+          }
+
+          // Play build complete sound
+          if (typeof window.playSound === 'function') window.playSound('powerup');
+        }
+        return;
+      }
+
+      // ── Phase C: CC active — tick regen, damage, drone physics ──
+      if (player._dpCC) {
+        // Safety: ensure build freeze is cleared once CC exists
+        if (player._dpBuilding) player._dpBuilding = false;
+
+        var cc = player._dpCC;
+        var dtSec = dt / 1000;
+
+        // ── CC damage check ──
+        if (cc.entity && cc.entity.alive) {
+          if (cc.entity.health < cc.entity.maxHealth) {
+            player._dpCCUnderAttack = performance.now();
+          }
+          if (cc.entity.health <= 0) {
+            // CC destroyed
+            _dpForceToBody(player);
+            // Destroy drone too
+            if (player._dpDrone && player._dpDrone.entity) {
+              player._dpDrone.entity.destroy();
+              if (player._dpDrone.entity._droneMesh && typeof scene !== 'undefined' && scene) {
+                scene.remove(player._dpDrone.entity._droneMesh);
+              }
+              _cleanupMissileDrones(player._dpDrone.missileMeshes);
+              player._dpDrone = null;
+            }
+            // Clean up CC
+            var arena = _getDPArena();
+            if (arena && arena.colliders) {
+              for (var ri = arena.colliders.length - 1; ri >= 0; ri--) {
+                if (arena.colliders[ri]._dpCollider) arena.colliders.splice(ri, 1);
+              }
+            }
+            if (cc.solids && arena && arena.solids) {
+              for (var rsi = 0; rsi < cc.solids.length; rsi++) {
+                var sidx = arena.solids.indexOf(cc.solids[rsi]);
+                if (sidx !== -1) arena.solids.splice(sidx, 1);
+              }
+            }
+            if (cc.meshGroup && typeof scene !== 'undefined' && scene) {
+              scene.remove(cc.meshGroup);
+              cc.meshGroup.traverse(function (c) {
+                if (c.geometry) c.geometry.dispose();
+                if (c.material) c.material.dispose();
+              });
+            }
+            cc.entity.destroy();
+            if (player._dpHitProvider) {
+              window.unregisterHitCandidateProvider(player._dpHitProvider);
+              delete player._dpHitProvider;
+            }
+            player._dpCC = null;
+            // Reset cooldown so CC can be rebuilt
+            return;
+          }
+        }
+
+        // ── Ammo regeneration ──
+        var padRegenRate = params.padBulletRegenRate || 15;
+        var droneMaxBullets = params.droneMaxBullets || 200;
+        var turretMaxBullets = params.turretMaxBullets || 100;
+        var droneMaxMissiles = params.droneMaxMissiles || 5;
+        var turretMaxMissiles = params.turretMaxMissiles || 3;
+
+        // Bullet regen on pad
+        cc.padBullets += padRegenRate * dtSec;
+        if (cc.padBullets >= droneMaxBullets) {
+          var overflow = cc.padBullets - droneMaxBullets;
+          cc.padBullets = droneMaxBullets;
+          cc.turretBullets = Math.min(cc.turretBullets + overflow, turretMaxBullets);
+        }
+
+        // Missile regen (interval-based)
+        cc._missileRegenTimer -= dt;
+        if (cc._missileRegenTimer <= 0) {
+          cc._missileRegenTimer = params.padMissileRegenIntervalMs || 5000;
+          if (cc.padMissiles < droneMaxMissiles) {
+            cc.padMissiles++;
+          } else if (cc.turretMissiles < turretMaxMissiles) {
+            cc.turretMissiles++;
+          }
+        }
+
+        // ── Update pad ammo visuals ──
+        if (cc.meshGroup) {
+          var crates = cc.meshGroup._padBulletCrates;
+          if (crates) {
+            for (var bci = 0; bci < crates.length; bci++) {
+              crates[bci].visible = cc.padBullets >= (bci + 1) * 20;
+            }
+          }
+          var pods = cc.meshGroup._padMissilePods;
+          if (pods) {
+            for (var mpi = 0; mpi < pods.length; mpi++) {
+              pods[mpi].visible = cc.padMissiles >= mpi + 1;
+            }
+          }
+        }
+
+        // ── Drone rebuild ──
+        if (player._dpDrone && !player._dpDrone.alive && player._dpDrone.rebuilding) {
+          player._dpDrone.rebuildTimer -= dt;
+          if (player._dpDrone.rebuildTimer <= 0) {
+            // Respawn drone on CC roof
+            var newDroneEntity = new DeployableEntity({
+              position: new THREE.Vector3(cc.position.x, cc.roofY + 0.5, cc.position.z),
+              feetY: cc.roofY,
+              maxHealth: params.droneMaxHealth || 120,
+              yaw: cc.yaw,
+              ownerId: player._dpOwnerId || null,
+              entityType: 'drone',
+              hitbox: [{
+                name: 'drone_body', shape: 'box',
+                offsetX: 0, offsetY: 0, offsetZ: 0,
+                width: 1.0, height: 0.4, depth: 1.0,
+                damageMultiplier: 1.0
+              }]
+            });
+            newDroneEntity._meshGroup.visible = false;
+            var newDroneMesh = _buildDroneMesh(0x44aa66);
+            newDroneEntity._droneMesh = newDroneMesh;
+            newDroneMesh.position.copy(newDroneEntity.position);
+            if (typeof scene !== 'undefined' && scene) scene.add(newDroneMesh);
+
+            var newMissileMeshes = _buildMissileDrones(params.droneMaxMissiles || 5, 0xff6644);
+
+            player._dpDrone = {
+              entity: newDroneEntity,
+              velocity: new THREE.Vector3(),
+              bullets: params.droneMaxBullets || 200,
+              missiles: params.droneMaxMissiles || 5,
+              alive: true,
+              rebuilding: false,
+              rebuildTimer: 0,
+              missileMeshes: newMissileMeshes
+            };
+          }
+        }
+
+        // ── Drone check destruction ──
+        if (player._dpDrone && player._dpDrone.alive && player._dpDrone.entity && !player._dpDrone.entity.alive) {
+          // Drone just died
+          player._dpDrone.alive = false;
+          player._dpDrone.rebuilding = true;
+          player._dpDrone.rebuildTimer = params.droneRebuildTimeMs || 8000;
+          if (player._dpDrone.entity._droneMesh && typeof scene !== 'undefined' && scene) {
+            scene.remove(player._dpDrone.entity._droneMesh);
+            player._dpDrone.entity._droneMesh.traverse(function (c) {
+              if (c.geometry) c.geometry.dispose();
+              if (c.material) c.material.dispose();
+            });
+          }
+          _cleanupMissileDrones(player._dpDrone.missileMeshes);
+          player._dpDrone.missileMeshes = [];
+          // If in drone mode, switch to turret
+          if (player._dpMode === 'drone') {
+            // Restore drone mesh opacity in case it was transparent for pilot
+            player._dpMode = 'turret';
+          }
+        }
+
+        // ── Drone flight physics (when in drone mode) ──
+        if (player._dpMode === 'drone' && player._dpDrone && player._dpDrone.alive) {
+          var drone = player._dpDrone;
+          var droneEnt = drone.entity;
+          var droneFlySpeed = params.droneFlySpeed || 18;
+          var droneAccel = params.droneAccel || 40;
+
+          if (player.cameraAttached && player.input) {
+            var inp = player.input;
+
+            // Compute move direction from camera
+            var camDir = new THREE.Vector3(0, 0, -1);
+            if (window.camera) {
+              var euler = new THREE.Euler(0, window.camera.rotation.y, 0, 'YXZ');
+              var q = new THREE.Quaternion().setFromEuler(euler);
+              camDir.applyQuaternion(q);
+            }
+            camDir.y = 0;
+            if (camDir.lengthSq() > 0.001) camDir.normalize();
+            else camDir.set(0, 0, -1);
+
+            var camRight = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0, 1, 0)).normalize();
+
+            var moveDir = new THREE.Vector3();
+            moveDir.addScaledVector(camDir, inp.moveZ || 0);
+            moveDir.addScaledVector(camRight, inp.moveX || 0);
+            if (moveDir.lengthSq() > 1) moveDir.normalize();
+
+            // Vertical: jump = up, sprint = down (crouch substitute for flight)
+            var vertInput = (inp.jump ? 1 : 0) - (inp.sprint ? 1 : 0);
+
+            // Apply acceleration
+            drone.velocity.addScaledVector(moveDir, droneAccel * dtSec);
+            drone.velocity.y += vertInput * droneAccel * dtSec;
+
+            // Apply drag
+            drone.velocity.multiplyScalar(Math.pow(0.05, dtSec));
+
+            // Clamp speed
+            if (drone.velocity.length() > droneFlySpeed) {
+              drone.velocity.setLength(droneFlySpeed);
+            }
+
+            // Move position
+            droneEnt.position.addScaledVector(drone.velocity, dtSec);
+            droneEnt.feetY = droneEnt.position.y - 0.2;
+
+            // Floor clamp
+            var floorY = (window.GROUND_Y || 0) + 0.5;
+            if (droneEnt.position.y < floorY) {
+              droneEnt.position.y = floorY;
+              droneEnt.feetY = floorY - 0.2;
+              if (drone.velocity.y < 0) drone.velocity.y = 0;
+            }
+
+            // Simple collision with arena colliders
+            var colliders = _getDPColliders();
+            for (var dci = 0; dci < colliders.length; dci++) {
+              var col = colliders[dci];
+              if (!col) continue;
+              // Derive center + half-extents from Box3 (.min/.max) or legacy format
+              var cx, cy, cz, chw, chh, chd;
+              if (col.min && col.max) {
+                cx = (col.min.x + col.max.x) / 2;
+                cy = (col.min.y + col.max.y) / 2;
+                cz = (col.min.z + col.max.z) / 2;
+                chw = (col.max.x - col.min.x) / 2;
+                chh = (col.max.y - col.min.y) / 2;
+                chd = (col.max.z - col.min.z) / 2;
+              } else if (col.halfW) {
+                cx = col.x || 0; cy = col.y || 0; cz = col.z || 0;
+                chw = col.halfW; chh = col.halfH; chd = col.halfD;
+              } else {
+                continue;
+              }
+              // Simple AABB push-out
+              var ddx = droneEnt.position.x - cx;
+              var ddy = droneEnt.position.y - cy;
+              var ddz = droneEnt.position.z - cz;
+              var overlapX = (chw + 0.5) - Math.abs(ddx);
+              var overlapY = (chh + 0.2) - Math.abs(ddy);
+              var overlapZ = (chd + 0.5) - Math.abs(ddz);
+              if (overlapX > 0 && overlapY > 0 && overlapZ > 0) {
+                // Push out along smallest overlap axis
+                if (overlapX <= overlapY && overlapX <= overlapZ) {
+                  droneEnt.position.x += (ddx > 0 ? overlapX : -overlapX);
+                  drone.velocity.x = 0;
+                } else if (overlapY <= overlapX && overlapY <= overlapZ) {
+                  droneEnt.position.y += (ddy > 0 ? overlapY : -overlapY);
+                  drone.velocity.y = 0;
+                } else {
+                  droneEnt.position.z += (ddz > 0 ? overlapZ : -overlapZ);
+                  drone.velocity.z = 0;
+                }
+              }
+            }
+
+            droneEnt._syncMeshPosition();
+            if (droneEnt._droneMesh) {
+              droneEnt._droneMesh.position.copy(droneEnt.position);
+              // Tilt drone slightly based on velocity
+              var tiltX = -drone.velocity.z * 0.02;
+              var tiltZ = drone.velocity.x * 0.02;
+              droneEnt._droneMesh.rotation.set(
+                Math.max(-0.3, Math.min(0.3, tiltX)),
+                window.camera ? window.camera.rotation.y : 0,
+                Math.max(-0.3, Math.min(0.3, tiltZ))
+              );
+            }
+
+            // Sync camera to drone position each frame (inside the drone body)
+            if (player.cameraAttached && window.camera) {
+              window.camera.position.copy(droneEnt.position);
+              // Make drone mesh mostly transparent for the pilot
+              if (droneEnt._droneMesh && !droneEnt._droneMesh._pilotTransparent) {
+                droneEnt._droneMesh._pilotTransparent = true;
+                droneEnt._droneMesh.traverse(function (c) {
+                  if (c.isMesh && c.material) { c.material.opacity = 0.15; c.material.depthWrite = false; }
+                });
+              }
+            }
+
+            // Update missile drone visuals
+            if (drone.missileMeshes && drone.missileMeshes.length > 0) {
+              _updateMissileDronePositions(drone.missileMeshes, droneEnt.position, performance.now() / 1000);
+            }
+
+            // ── Drone weapons ──
+            // Left click = bullets
+            if (inp.fireDown && drone.bullets > 0) {
+              var bulletOrigin = droneEnt.position.clone();
+              bulletOrigin.y -= 0.15;
+              if (_dpFireBullet(player, bulletOrigin,
+                  params.droneBulletDamage || 12, params.droneBulletCooldownMs || 100,
+                  params.droneBulletSpeed || 120, params.droneBulletRange || 150,
+                  '_dpLastBulletFireTime')) {
+                drone.bullets--;
+              }
+            }
+
+            // Right click = missiles
+            if (inp.secondaryDown && drone.missiles > 0) {
+              var missileOrigin = droneEnt.position.clone();
+              if (_dpFireMissile(player, missileOrigin,
+                  params.droneMissileDamage || 50, params.droneMissileCooldownMs || 800,
+                  params.droneMissileSpeed || 60, params.droneMissileRange || 200,
+                  '_dpLastMissileFireTime')) {
+                drone.missiles--;
+                // Remove one missile mesh
+                if (drone.missileMeshes.length > drone.missiles) {
+                  var removedMesh = drone.missileMeshes.pop();
+                  if (typeof scene !== 'undefined' && scene) scene.remove(removedMesh);
+                  if (removedMesh.geometry) removedMesh.geometry.dispose();
+                  if (removedMesh.material) removedMesh.material.dispose();
+                }
+              }
+            }
+
+            // ── Roof-contact ammo reload ──
+            if (cc) {
+              var droneBottom = droneEnt.position.y - 0.1; // half body height
+              var roofTop = cc.roofY;
+              // Check drone is over CC footprint (rotated AABB)
+              var relX = droneEnt.position.x - cc.position.x;
+              var relZ = droneEnt.position.z - cc.position.z;
+              var cosR = Math.cos(-cc.yaw), sinR = Math.sin(-cc.yaw);
+              var localX = relX * cosR - relZ * sinR;
+              var localZ = relX * sinR + relZ * cosR;
+              var overCC = Math.abs(localX) < cc.ccWidth / 2 && Math.abs(localZ) < cc.ccDepth / 2;
+              if (overCC && droneBottom <= roofTop + 0.3) {
+                // Touching roof — transfer available ammo
+                var droneMaxB = params.droneMaxBullets || 200;
+                var droneMaxM = params.droneMaxMissiles || 5;
+                if (drone.bullets < droneMaxB && cc.padBullets > 0) {
+                  var bulletsNeeded = droneMaxB - drone.bullets;
+                  var bulletsGiven = Math.min(bulletsNeeded, cc.padBullets);
+                  drone.bullets += bulletsGiven;
+                  cc.padBullets -= bulletsGiven;
+                }
+                if (drone.missiles < droneMaxM && cc.padMissiles >= 1) {
+                  var missilesNeeded = droneMaxM - drone.missiles;
+                  var missilesGiven = Math.min(missilesNeeded, Math.floor(cc.padMissiles));
+                  drone.missiles += missilesGiven;
+                  cc.padMissiles -= missilesGiven;
+                  // Rebuild missile meshes to match count
+                  _cleanupMissileDrones(drone.missileMeshes);
+                  drone.missileMeshes = _buildMissileDrones(drone.missiles, 0xff6644);
+                }
+                // Prevent drone from falling through the roof
+                if (droneBottom < roofTop) {
+                  droneEnt.position.y = roofTop + 0.1;
+                }
+              }
+            }
+          }
+        }
+
+        // ── Turret weapons (when in turret mode) ──
+        if (player._dpMode === 'turret' && player.cameraAttached && player.input) {
+          var inp = player.input;
+
+          // Sync camera to turret position and rotate turret to match camera
+          if (window.camera) {
+            window.camera.position.copy(cc.turretPos);
+            if (cc.meshGroup && cc.meshGroup._turretPivot) {
+              // Barrel yaw is relative to the CC group rotation
+              cc.meshGroup._turretPivot.rotation.y = window.camera.rotation.y - cc.meshGroup.rotation.y;
+              cc.meshGroup._turretPivot.rotation.x = window.camera.rotation.x;
+            }
+          }
+
+          // Left click = turret bullets
+          if (inp.fireDown && cc.turretBullets > 0) {
+            var turretOrigin = cc.turretPos.clone();
+            if (_dpFireBullet(player, turretOrigin,
+                params.turretBulletDamage || 12, params.turretBulletCooldownMs || 100,
+                params.turretBulletSpeed || 120, params.turretBulletRange || 150,
+                '_dpLastBulletFireTime')) {
+              cc.turretBullets--;
+            }
+          }
+
+          // Right click = turret missiles
+          if (inp.secondaryDown && cc.turretMissiles > 0) {
+            var turretMissileOrigin = cc.turretPos.clone();
+            if (_dpFireMissile(player, turretMissileOrigin,
+                params.turretMissileDamage || 50, params.turretMissileCooldownMs || 1500,
+                params.turretMissileSpeed || 60, params.turretMissileRange || 200,
+                '_dpLastMissileFireTime')) {
+              cc.turretMissiles--;
+            }
+          }
+        }
+
+        // ── Update drone mesh for idle drone (turret/body mode) ──
+        if (player._dpDrone && player._dpDrone.alive && player._dpMode !== 'drone') {
+          var d = player._dpDrone;
+          if (d.entity._droneMesh) {
+            d.entity._droneMesh.position.copy(d.entity.position);
+            // Restore full opacity when not piloting
+            if (d.entity._droneMesh._pilotTransparent) {
+              d.entity._droneMesh._pilotTransparent = false;
+              d.entity._droneMesh.traverse(function (c) {
+                if (c.isMesh && c.material) { c.material.opacity = 1.0; c.material.depthWrite = true; }
+              });
+            }
+          }
+          if (d.missileMeshes) _updateMissileDronePositions(d.missileMeshes, d.entity.position, performance.now() / 1000);
+        }
+
+        // ── Proximity prompt ("Press E to enter") ──
+        if (player.cameraAttached && player._dpMode === 'body' && cc.doorOpen) {
+          var dx = player.position.x - cc.doorCenter.x;
+          var dz = player.position.z - cc.doorCenter.z;
+          var distToDoor = Math.sqrt(dx * dx + dz * dz);
+          var promptEl = document.getElementById('dpProximityPrompt');
+          if (distToDoor < 2.5) {
+            if (!promptEl) {
+              promptEl = document.createElement('div');
+              promptEl.id = 'dpProximityPrompt';
+              promptEl.style.cssText = 'position:fixed;bottom:220px;left:50%;transform:translateX(-50%);color:#44ff66;font-size:14px;font-family:monospace;background:rgba(0,0,0,0.5);padding:4px 12px;border-radius:4px;z-index:60;pointer-events:none;';
+              promptEl.textContent = 'Press E to enter Command Center';
+              document.body.appendChild(promptEl);
+            }
+            promptEl.style.display = '';
+          } else if (promptEl) {
+            promptEl.style.display = 'none';
+          }
+        } else {
+          var promptEl = document.getElementById('dpProximityPrompt');
+          if (promptEl) promptEl.style.display = 'none';
+        }
+
+        // ── HUD updates ──
+        if (player.cameraAttached) {
+          _dpUpdateHUD(player, params);
+        }
+      }
+    },
+
+    onEnd: function (player, params) {
+      if (player._dpCancelled) {
+        // Cancelled: clear cooldown
+        var am = player.abilityManager;
+        if (am) delete am._cooldowns['deployCommandCenter'];
+      }
+
+      // Clean up ghost/preview
+      if (player._dpGhost && typeof scene !== 'undefined' && scene) {
+        scene.remove(player._dpGhost);
+        player._dpGhost.traverse(function (c) {
+          if (c.geometry) c.geometry.dispose();
+          if (c.material) c.material.dispose();
+        });
+      }
+      _hideScreenOverlay('dpPlaceOverlay');
+      var progEl = document.getElementById('dpBuildProgress');
+      if (progEl) progEl.style.display = 'none';
+
+      delete player._dpPreviewing;
+      delete player._dpBuildConfirmed;
+      delete player._dpCancelled;
+      delete player._dpActivatedFrame;
+      delete player._dpPrevFire;
+      delete player._dpPrevAbility1;
+      delete player._dpPrevSecondary;
+      delete player._dpGhost;
+      delete player._dpPlaceDest;
+      delete player._dpPlaceValid;
+      delete player._dpPlaceYaw;
+      delete player._dpBuildTimer;
+
+      // If CC was never built (cancelled during build), clean up build state
+      if (player._dpBuilding) {
+        player._dpBuilding = false;
+      }
+
+      // Note: CC/drone cleanup happens via _dpFullCleanup on death/round end,
+      // NOT here (the effect stays active for 10 minutes while CC is alive)
+    }
+  });
+
+  // ════════════════════════════════════════════════════════════════════
+  // ─── dpEnterExit — Enter/Exit CC (E key) ──────────────────────────
+  // ════════════════════════════════════════════════════════════════════
+
+  AbilityManager.registerEffect('dpEnterExit', {
+    onActivate: function (player, params) {
+      if (!player._dpCC) return false;
+      var cc = player._dpCC;
+
+      if (player._dpMode === 'body') {
+        // Check proximity to door
+        var dx = player.position.x - cc.doorCenter.x;
+        var dz = player.position.z - cc.doorCenter.z;
+        var dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist > 2.5) return false; // Too far
+
+        // Enter CC → turret mode
+        player._dpMode = 'turret';
+        cc.doorOpen = false;
+        _dpToggleDoorCollider(player, false);
+
+        // Hide pilot mesh
+        if (!player.cameraAttached) {
+          player._meshGroup.visible = false;
+        }
+
+        // Move pilot inside CC (prevent them from being stuck outside)
+        player.position.set(cc.position.x, cc.position.y + 1, cc.position.z);
+        player.feetY = cc.position.y;
+
+        // Camera to turret
+        if (player.cameraAttached && window.camera) {
+          window.camera.position.copy(cc.turretPos);
+        }
+
+        // Hide proximity prompt
+        var promptEl = document.getElementById('dpProximityPrompt');
+        if (promptEl) promptEl.style.display = 'none';
+
+        if (typeof window.playSound === 'function') window.playSound('powerup');
+        return true;
+      }
+
+      if (player._dpMode === 'turret' || player._dpMode === 'drone') {
+        // Exit CC → body mode
+        _dpForceToBody(player);
+
+        // Position pilot at door
+        var cosY = Math.cos(cc.yaw);
+        var sinY = Math.sin(cc.yaw);
+        var exitX = cc.doorCenter.x + sinY * 1.5;
+        var exitZ = cc.doorCenter.z + cosY * 1.5;
+        player.position.set(exitX, cc.position.y + 1.6, exitZ);
+        player.feetY = cc.position.y;
+
+        if (player.cameraAttached && window.camera) {
+          player.syncCameraFromPlayer();
+        }
+
+        if (typeof window.playSound === 'function') window.playSound('powerup');
+        return true;
+      }
+
+      return false;
+    }
+  });
+
+  // ════════════════════════════════════════════════════════════════════
+  // ─── dpToggleDroneTurret — Toggle Drone/Turret (F key) ────────────
+  // ════════════════════════════════════════════════════════════════════
+
+  AbilityManager.registerEffect('dpToggleDroneTurret', {
+    onActivate: function (player, params) {
+      if (!player._dpCC) return false;
+
+      if (player._dpMode === 'turret') {
+        // Switch to drone
+        if (!player._dpDrone || !player._dpDrone.alive) return false;
+
+        // Give drone a small upward boost when switching to it
+        player._dpDrone.velocity.set(0, 5, 0);
+
+        player._dpMode = 'drone';
+
+        // Move camera to drone (inside the body)
+        if (player.cameraAttached && window.camera) {
+          window.camera.position.copy(player._dpDrone.entity.position);
+        }
+
+        return true;
+      }
+
+      if (player._dpMode === 'drone') {
+        // Switch back to turret (drone stays in place)
+        player._dpMode = 'turret';
+        player._dpDrone.velocity.set(0, 0, 0); // Stop drone movement
+
+        // Move camera to turret
+        if (player.cameraAttached && window.camera && player._dpCC) {
+          window.camera.position.copy(player._dpCC.turretPos);
+        }
+
+        return true;
+      }
+
+      // Can't toggle if in body mode (must enter CC first with E)
+      return false;
+    }
+  });
+
+  // ── Drone Pilot HUD update ────────────────────────────────────────
+
+  function _dpUpdateHUD(player, params) {
+    var cc = player._dpCC;
+    if (!cc) return;
+
+    // Mode indicator
+    var modeEl = document.getElementById('dpModeIndicator');
+    if (!modeEl) {
+      modeEl = document.createElement('div');
+      modeEl.id = 'dpModeIndicator';
+      modeEl.style.cssText = 'position:fixed;top:60px;right:12px;color:#44ff66;font-size:14px;font-weight:bold;font-family:monospace;background:rgba(0,0,0,0.6);padding:4px 10px;border-radius:4px;border:1px solid #44ff66;z-index:60;pointer-events:none;';
+      document.body.appendChild(modeEl);
+    }
+    var modeText = (player._dpMode || 'body').toUpperCase();
+    modeEl.textContent = modeText;
+    modeEl.style.display = '';
+
+    // CC health bar
+    var ccHealthEl = document.getElementById('dpCCHealthBar');
+    if (!ccHealthEl) {
+      ccHealthEl = document.createElement('div');
+      ccHealthEl.id = 'dpCCHealthBar';
+      ccHealthEl.style.cssText = 'position:fixed;top:90px;right:12px;width:120px;z-index:60;pointer-events:none;';
+      ccHealthEl.innerHTML = '<div style="color:#aaa;font-size:10px;font-family:monospace;margin-bottom:2px;">CC HEALTH</div>' +
+        '<div style="width:100%;height:8px;background:rgba(0,0,0,0.6);border:1px solid #666;border-radius:3px;overflow:hidden;">' +
+        '<div id="dpCCHealthFill" style="width:100%;height:100%;background:#44ff66;transition:width 0.1s;"></div></div>';
+      document.body.appendChild(ccHealthEl);
+    }
+    ccHealthEl.style.display = '';
+    var ccFill = document.getElementById('dpCCHealthFill');
+    if (ccFill && cc.entity) {
+      var pct = Math.max(0, cc.entity.health / cc.entity.maxHealth * 100);
+      ccFill.style.width = pct + '%';
+      ccFill.style.background = pct > 50 ? '#44ff66' : (pct > 25 ? '#ffaa44' : '#ff4444');
+    }
+
+    // Drone health bar
+    var droneHealthEl = document.getElementById('dpDroneHealthBar');
+    if (!droneHealthEl) {
+      droneHealthEl = document.createElement('div');
+      droneHealthEl.id = 'dpDroneHealthBar';
+      droneHealthEl.style.cssText = 'position:fixed;top:120px;right:12px;width:120px;z-index:60;pointer-events:none;';
+      droneHealthEl.innerHTML = '<div style="color:#aaa;font-size:10px;font-family:monospace;margin-bottom:2px;">DRONE</div>' +
+        '<div style="width:100%;height:8px;background:rgba(0,0,0,0.6);border:1px solid #666;border-radius:3px;overflow:hidden;">' +
+        '<div id="dpDroneHealthFill" style="width:100%;height:100%;background:#44aaff;transition:width 0.1s;"></div></div>';
+      document.body.appendChild(droneHealthEl);
+    }
+    if (player._dpDrone && player._dpDrone.alive) {
+      droneHealthEl.style.display = '';
+      var dFill = document.getElementById('dpDroneHealthFill');
+      if (dFill) {
+        var dpct = Math.max(0, player._dpDrone.entity.health / player._dpDrone.entity.maxHealth * 100);
+        dFill.style.width = dpct + '%';
+        dFill.style.background = dpct > 50 ? '#44aaff' : (dpct > 25 ? '#ffaa44' : '#ff4444');
+      }
+    } else if (player._dpDrone && player._dpDrone.rebuilding) {
+      droneHealthEl.style.display = '';
+      var dFill = document.getElementById('dpDroneHealthFill');
+      if (dFill) {
+        dFill.style.width = '0%';
+      }
+      // Show rebuild timer
+      var rebuildEl = document.getElementById('dpRebuildTimer');
+      if (!rebuildEl) {
+        rebuildEl = document.createElement('div');
+        rebuildEl.id = 'dpRebuildTimer';
+        rebuildEl.style.cssText = 'position:fixed;top:140px;right:12px;color:#ff8844;font-size:11px;font-family:monospace;z-index:60;pointer-events:none;';
+        document.body.appendChild(rebuildEl);
+      }
+      rebuildEl.textContent = 'Rebuilding: ' + Math.ceil(player._dpDrone.rebuildTimer / 1000) + 's';
+      rebuildEl.style.display = '';
+    } else {
+      droneHealthEl.style.display = 'none';
+      var rebuildEl = document.getElementById('dpRebuildTimer');
+      if (rebuildEl) rebuildEl.style.display = 'none';
+    }
+
+    // Ammo display (mode-dependent)
+    var ammoEl = document.getElementById('dpAmmoDisplay');
+    if (!ammoEl) {
+      ammoEl = document.createElement('div');
+      ammoEl.id = 'dpAmmoDisplay';
+      ammoEl.style.cssText = 'position:fixed;top:160px;right:12px;color:#fff;font-size:12px;font-family:monospace;background:rgba(0,0,0,0.5);padding:4px 8px;border-radius:4px;z-index:60;pointer-events:none;';
+      document.body.appendChild(ammoEl);
+    }
+    if (player._dpMode === 'turret') {
+      ammoEl.textContent = 'Bullets: ' + Math.floor(cc.turretBullets) + ' | Missiles: ' + cc.turretMissiles;
+      ammoEl.style.display = '';
+    } else if (player._dpMode === 'drone' && player._dpDrone) {
+      ammoEl.textContent = 'Bullets: ' + Math.floor(player._dpDrone.bullets) + ' | Missiles: ' + player._dpDrone.missiles;
+      ammoEl.style.display = '';
+    } else {
+      ammoEl.style.display = 'none';
+    }
+
+    // CC stock (ammo available for drone reload on roof contact)
+    var padEl = document.getElementById('dpPadStatus');
+    if (!padEl) {
+      padEl = document.createElement('div');
+      padEl.id = 'dpPadStatus';
+      padEl.style.cssText = 'position:fixed;top:185px;right:12px;color:#888;font-size:10px;font-family:monospace;z-index:60;pointer-events:none;';
+      document.body.appendChild(padEl);
+    }
+    padEl.textContent = 'CC Stock: ' + Math.floor(cc.padBullets) + 'b / ' + Math.floor(cc.padMissiles) + 'm';
+    padEl.style.display = '';
+
+    // Under attack warning
+    if (player._dpCCUnderAttack && (performance.now() - player._dpCCUnderAttack < 2000)) {
+      _showScreenOverlay('dpAttackOverlay', 'rgba(255,0,0,0.08)', 1);
+    } else {
+      _hideScreenOverlay('dpAttackOverlay');
+    }
+  }
+
+  // ── Expose cleanup for modeFFA round reset / death ────────────────
+  window._dpFullCleanup = _dpFullCleanup;
+  window._dpForceToBody = _dpForceToBody;
 
 })();

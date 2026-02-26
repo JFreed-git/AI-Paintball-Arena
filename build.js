@@ -16,6 +16,7 @@ const { minify } = require('terser');
 // devConsole.js is intentionally excluded — dev tools don't ship to players.
 const SCRIPTS = [
   'config.js',
+  'vfxRegistry.js',
   'audio.js',
   'weapon.js',
   'weaponModels.js',

@@ -78,6 +78,7 @@ Free practice mode with no rounds, scoring, or networking. Runs entirely client-
 - **Map-based loading**: By default loads `maps/training-range.json` via `fetchMapData()`. Falls back to the hardcoded `arenaTraining.js` arena if the map file can't be loaded. Custom maps with `trainingTargets`/`trainingBots` arrays can be played by passing `opts.mapName`.
 - **Static targets**: Placed via map data's `trainingTargets` array. Each has a position `[x, yOffset, z]` where Y offset is relative to `GROUND_Y`.
 - **Patrol bots** (`trainingBot.js`): Configurable per-bot `heroId` and `patrolSpeed`. Walk patrol paths defined in map data's `trainingBots` array. Respawn after being killed with full hero re-application.
+- **Enemy health bar**: When any enemy is hit (by normal weapons, melee, or Drone Pilot turret/drone), a health bar HUD appears in the top-right corner showing the target's hero name and remaining HP. Auto-hides after 2 seconds. Driven by `sharedShowEnemyHealth()` / `sharedTickEnemyHealth()` from `hud.js`.
 - Stats display: shots fired, hits, kills, accuracy
 - Hero selection available (untimed) at start and via H key during play
 - Targets and bots can be designed in the Map Editor (see `docs/dev-workbench.md`)

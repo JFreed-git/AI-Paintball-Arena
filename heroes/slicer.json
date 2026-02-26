@@ -6,21 +6,21 @@
   "_usesBaseline": true,
   "maxHealth": 150,
   "walkSpeed": 0.5,
-  "sprintSpeed": 1.5,
+  "sprintSpeed": 0.5,
   "jumpVelocity": 0,
-  "sprintStamina": 50,
+  "sprintStamina": 25,
   "staminaDrain": 0,
   "staminaRegen": 10,
   "staminaRegenDelay": -0.5,
   "hitbox": [
     {
       "name": "head_hitbox",
-      "isHead": true,
       "shape": "sphere",
       "offsetX": 0,
       "offsetY": 1.5,
       "offsetZ": 0,
       "damageMultiplier": 2,
+      "isHead": true,
       "radius": 0.3
     },
     {
@@ -74,8 +74,12 @@
     }
   },
   "weaponModifiers": [
-    { "id": "meleeWeapon" },
-    { "id": "ignoreHeadshots" }
+    {
+      "id": "meleeWeapon"
+    },
+    {
+      "id": "ignoreHeadshots"
+    }
   ],
   "passives": [
     {

@@ -15,10 +15,10 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `weaponModels.js` | `WEAPON_MODEL_REGISTRY` — model type keys → `THREE.Group` builders; GLTF/GLB loading |
 | `physics.js` | 3D movement engine: gravity, jumping, sprint stamina, ground detection, collision |
 | `crosshair.js` | Crosshair rendering, spread, scope/ADS system, three-tier layered customization + persistence |
-| `hud.js` | Shared HUD: reload state machine, health/ammo/stamina/mana bars, ability cooldown icons + charge badges, `ABILITY_ICONS` SVG registry |
+| `hud.js` | Shared HUD: reload state machine, health/ammo/stamina/mana bars, enemy health bar on hit, ability cooldown icons + charge badges, `ABILITY_ICONS` SVG registry |
 | `roundFlow.js` | Round banners and countdown sequence |
 | `heroes.js` | Hero registry, `applyHeroToPlayer()`, baseline system, `loadHeroesFromServer()` |
-| `abilities.js` | `AbilityManager` — effect registry, cooldowns, activation, mana system, weapon modifiers |
+| `abilities.js` | `AbilityManager` — effect registry, cooldowns, activation, mana system, weapon modifiers, `DeployableEntity` class |
 | `heroSelectUI.js` | Card-based hero selection overlay |
 | `menuRenderer.js` | Menu config → DOM renderer, `loadCustomMenus()` |
 | `input.js` | Keyboard/mouse input, pointer lock, remappable keymap system (global + per-hero) |

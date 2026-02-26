@@ -765,6 +765,10 @@
   // --- Cleanup ---
 
   Player.prototype.destroy = function () {
+    // Clean up Drone Pilot state (CC mesh, drone, colliders, HUD, hit provider)
+    if (typeof window._dpFullCleanup === 'function') {
+      try { window._dpFullCleanup(this); } catch (e) {}
+    }
     if (this.abilityManager && this.abilityManager.clearAbilities) {
       try { this.abilityManager.clearAbilities(); } catch (e) {}
     }

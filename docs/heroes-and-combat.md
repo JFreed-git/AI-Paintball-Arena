@@ -14,7 +14,7 @@ Heroes define a character's complete profile: health, movement speeds, jump velo
 | **Brawler** | `brawler` | Close-range shotgun | Iron sights, multi-pellet modifier, Grapple Hook ability |
 | **Mage** | `mage` | Ability-focused caster | Mana system, lock-on tracking projectiles, Teleport, Piercing Blast, Meditate, Fire Pool |
 | **Slicer** | `slicer` | Melee assassin | Double jump passive, meleeWeapon + ignoreHeadshots modifiers, Dash ability |
-| **Drone Pilot** | `dronePilot` | Fortification/remote warfare | Deployable command center, turret & drone control modes, 3D drone flight, multi-pool ammo regen |
+| **Drone Pilot** | `dronePilot` | Fortification/remote warfare | Deployable command center with turret & drone control modes, 3D drone flight, roof-contact ammo reload |
 
 Hero JSON files live in `heroes/`. Built-in heroes (marksman, brawler) are seeded by `server.js` on startup if not present. All heroes can be edited via the dev workbench hero editor.
 
@@ -116,10 +116,11 @@ Centralized, mode-agnostic target discovery. Each game mode registers a provider
 |------|------|-------------------|
 | Training Range | `modeTraining.js` | Training bots (`TrainingBot`) + static targets |
 | FFA / TDM | `modeFFA.js` | All players (human + AI), filtered by team in TDM |
+| Drone Pilot (any mode) | `abilities.js` | CC entity + drone entity (registered when CC is built, unregistered on cleanup) |
 
 ### Consumers
 
-Abilities (`abilities.js`): grapple hook target acquisition, piercing beam hitscan, fire pool AoE damage. Mode files: melee target lists, weapon fire hit targets, AI target discovery.
+Abilities (`abilities.js`): grapple hook target acquisition, piercing beam hitscan, fire pool AoE damage, turret/drone weapon firing (`_dpFireBullet`, `_dpFireMissile`). Mode files: melee target lists, weapon fire hit targets, AI target discovery.
 
 ## Ability System (`abilities.js`)
 
@@ -160,9 +161,9 @@ All effect implementations are in `abilities.js`. Cooldowns, durations, and para
 | `piercingBlast` | Mage | RMB | Hold right-click to charge (drains mana). Release to fire hitscan beam. Damage scales with mana spent. Purple charge sphere visual + screen edge tint. |
 | `meditate` | Mage | E | Channel to restore mana gradually. Freezes movement and combat via `applyMovementFreezes()`/`applyCombatSuppression()` in `player.js`. Interrupted by damage. Blue ring + light column visual. Uses charge system (see `maxCharges` in mage.json). |
 | `firePool` | Mage | F | Two-phase: F shows ghost preview at cursor-targeted ground position. Left-click or F to confirm (consumes mana, spawns pool). Right-click cancels (no mana cost, clears cooldown). Active pool deals DPS to enemies within radius + height. Multiple pools can be active simultaneously — confirmed pools are stored in `player._activeFirePools[]` and ticked by `AbilityManager.update()` independently of the ability effect lifecycle. Transparent cylinder visual shows pool height. |
-| `deployCommandCenter` | Drone Pilot | Q | Master ability. Two-phase placement (ghost preview + confirm/cancel) then build timer. Spawns CC with walls/roof colliders, turret mount, and drone on launchpad. CC is a `DeployableEntity` with HP. All turret/drone stats in `params`. Manages ammo regen, drone flight physics, turret/drone weapon firing, drone rebuild, and CC destruction cascade. See `heroes/drone-pilot.json` for all param values. |
-| `dpEnterExit` | Drone Pilot | E | Enter/exit command center. Body near CC door → turret mode (door closes). Turret/drone → body mode (door opens). Proximity check (~2.5 units from door). |
-| `dpToggleDroneTurret` | Drone Pilot | F | Toggle between turret and drone control. Turret → drone (launches if landed). Drone → turret (drone hovers in place). Only works while inside CC. |
+| `deployCommandCenter` | Drone Pilot | Q | Master ability with multiple phases. **Placement**: ghost preview with green/red validity feedback, range-clamped raycasting, wall overlap detection (handles both Box3 and legacy colliders with rotation-aware AABB). Right-click cancels. **Building**: transparent blue preview mesh, progress timer, movement/combat frozen via `applyMovementFreezes()`/`applyCombatSuppression()`. **Active**: spawns CC mesh (walls, roof, door opening, turret mount) as `DeployableEntity` with wall/roof Box3 colliders and arena solids. Spawns drone on CC roof. CC has togglable door collider, ammo stockpile visuals (bullet crates + missile pods on roof), and regenerating ammo pool. Drone reloads by touching the CC roof (proximity check against rotated footprint). Turret/drone fire via `_dpFireBullet`/`_dpFireMissile` — both filter own CC solids and own CC/drone entities from targets to prevent self-damage. CC destruction cascades to drone cleanup. See `heroes/dronePilot.json` for all param values. |
+| `dpEnterExit` | Drone Pilot | E | Enter/exit command center. Body near CC door (~2.5 units) → turret mode (pilot mesh hidden, door closes). Turret/drone → body mode (pilot positioned outside door, door opens). |
+| `dpToggleDroneTurret` | Drone Pilot | F | Toggle between turret and drone control. Turret → drone (upward velocity boost). Drone → turret (drone hovers in place). Only works while inside CC. |
 
 ### DeployableEntity
 
@@ -170,7 +171,7 @@ All effect implementations are in `abilities.js`. Cooldowns, durations, and para
 
 ### Drone Pilot Control Modes
 
-The Drone Pilot has three control modes stored in `player._dpMode`: `'body'` (normal pilot), `'turret'` (camera at CC turret mount), `'drone'` (camera follows drone, WASD/Space/Shift for 3D flight). In turret/drone mode, `applyCombatSuppression()` zeros normal weapon inputs and `syncCameraWithModeCheck()` skips the default camera sync — the ability's onTick handles both firing and camera positioning directly.
+The Drone Pilot has three control modes stored in `player._dpMode`: `'body'` (normal pilot), `'turret'` (camera at CC turret mount, barrel rotates to match look direction), `'drone'` (camera inside drone body, WASD/Space/Shift for 3D flight with acceleration/drag). In turret/drone mode, `applyCombatSuppression()` zeros normal weapon inputs and `syncCameraWithModeCheck()` skips the default camera sync — the ability's onTick handles both firing and camera positioning directly. In drone mode the drone mesh is made mostly transparent (opacity 0.15) for the pilot's camera view. Left-click fires bullets, right-click fires missiles (both turret and drone). The drone reloads ammo by touching the CC roof — a proximity check tests the drone's bottom against the roof height within the CC's rotated footprint, and transfers available bullets/missiles instantly on contact.
 
 ### Registered Passives
 
@@ -271,4 +272,4 @@ Each hero can optionally define a `bodyParts` array in their JSON for custom 3D 
 | `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon attachment, AbilityManager |
 | `projectiles.js` | `sharedFireWeapon()`, projectile spawning/updating, lock-on tracking, ray intersection functions |
 | `crosshair.js` | Crosshair styles, spread, scope/ADS system, crosshair customization, ADS-specific crosshair config |
-| `hud.js` | HUD updates, ability icon registry, stamina bar, mana bar |
+| `hud.js` | HUD updates, ability icon registry, stamina bar, mana bar, enemy health bar on hit |

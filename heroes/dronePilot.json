@@ -1,0 +1,168 @@
+{
+  "id": "dronePilot",
+  "name": "Drone Pilot",
+  "description": "Deploys a fortified command center with drone and turret.",
+  "color": 4492135,
+  "_usesBaseline": true,
+  "maxHealth": 75,
+  "walkSpeed": -0.5,
+  "sprintSpeed": -1,
+  "jumpVelocity": 0,
+  "sprintStamina": 0,
+  "staminaDrain": 0,
+  "staminaRegen": 0,
+  "staminaRegenDelay": 0,
+  "hitbox": [
+    {
+      "name": "head",
+      "shape": "sphere",
+      "offsetX": 0,
+      "offsetY": 1.75,
+      "offsetZ": 0,
+      "damageMultiplier": 2,
+      "isHead": true,
+      "radius": 0.35
+    },
+    {
+      "name": "torso",
+      "shape": "cylinder",
+      "offsetX": 0,
+      "offsetY": 0.75,
+      "offsetZ": 0,
+      "damageMultiplier": 1,
+      "radius": 0.4,
+      "height": 1.5
+    }
+  ],
+  "modelType": "standard",
+  "weapon": {
+    "cooldownMs": 400,
+    "magSize": 12,
+    "reloadTimeSec": 1.5,
+    "damage": 15,
+    "spreadRad": 0.005,
+    "sprintSpreadRad": 0.01,
+    "maxRange": 120,
+    "projectileSpeed": 100,
+    "projectileGravity": 0,
+    "splashRadius": 0,
+    "meleeDamage": 20,
+    "meleeRange": 2,
+    "meleeCooldownMs": 600,
+    "meleeSwingMs": 350,
+    "meleeUseHitMultiplier": true,
+    "scope": null,
+    "modelType": "rifle",
+    "tracerColor": 4492135,
+    "crosshair": {
+      "style": "cross",
+      "baseSpreadPx": 10,
+      "sprintSpreadPx": 20,
+      "color": "#448b67"
+    },
+    "abilities": [],
+    "fpOffset": {
+      "x": 0.28,
+      "y": -0.22,
+      "z": -0.45
+    },
+    "fpRotation": {
+      "x": 0.05,
+      "y": -0.15,
+      "z": 0
+    }
+  },
+  "weaponModifiers": [],
+  "passives": [],
+  "abilities": [
+    {
+      "id": "deployCommandCenter",
+      "name": "Command Center",
+      "key": "ability1",
+      "cooldownMs": 45000,
+      "duration": 600000,
+      "params": {
+        "placementRange": 5,
+        "buildTimeMs": 12000,
+        "ccMaxHealth": 500,
+        "ccWidth": 4,
+        "ccDepth": 4,
+        "ccHeight": 3,
+        "doorWidth": 1.2,
+        "doorHeight": 2.2,
+        "turretBulletDamage": 8,
+        "turretBulletCooldownMs": 100,
+        "turretBulletSpeed": 120,
+        "turretBulletRange": 150,
+        "turretMissileDamage": 50,
+        "turretMissileCooldownMs": 1500,
+        "turretMissileSpeed": 60,
+        "turretMissileRange": 200,
+        "turretMaxBullets": 100,
+        "turretMaxMissiles": 3,
+        "droneMaxHealth": 25,
+        "droneFlySpeed": 18,
+        "droneAccel": 40,
+        "droneBulletDamage": 6,
+        "droneBulletCooldownMs": 100,
+        "droneBulletSpeed": 120,
+        "droneBulletRange": 150,
+        "droneMissileDamage": 50,
+        "droneMissileCooldownMs": 800,
+        "droneMissileSpeed": 60,
+        "droneMissileRange": 200,
+        "droneMaxBullets": 200,
+        "droneMaxMissiles": 5,
+        "padBulletRegenRate": 5,
+        "padMissileRegenIntervalMs": 7000,
+        "droneRebuildTimeMs": 8000,
+        "landingRange": 6
+      }
+    },
+    {
+      "id": "dpEnterExit",
+      "name": "Enter/Exit CC",
+      "key": "ability2",
+      "cooldownMs": 500,
+      "duration": 0,
+      "params": {}
+    },
+    {
+      "id": "dpToggleDroneTurret",
+      "name": "Drone/Turret",
+      "key": "ability3",
+      "cooldownMs": 500,
+      "duration": 0,
+      "params": {}
+    }
+  ],
+  "bodyParts": [
+    {
+      "name": "head_visual",
+      "shape": "sphere",
+      "offsetX": 0,
+      "offsetY": 1.6,
+      "offsetZ": 0,
+      "rotationX": 0,
+      "rotationY": 0,
+      "rotationZ": 0,
+      "color": "#448b67",
+      "linkedTo": "head",
+      "radius": 0.175
+    },
+    {
+      "name": "torso_visual",
+      "shape": "cylinder",
+      "offsetX": 0,
+      "offsetY": 1.1,
+      "offsetZ": 0,
+      "rotationX": 0,
+      "rotationY": 0,
+      "rotationZ": 0,
+      "color": "#2d5c44",
+      "linkedTo": "torso",
+      "radius": 0.25,
+      "height": 0.8
+    }
+  ]
+}

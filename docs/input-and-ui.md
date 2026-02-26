@@ -128,6 +128,7 @@ Weapon scope config lives in each hero's JSON under `weapon.scope` with fields: 
 | Stamina bar | `staminaBarContainer` / `staminaFill` | White bar above health bar; drains while sprinting |
 | Melee cooldown | `meleeCooldown` | SVG circular timer |
 | Weapon name | `weaponNameDisplay` | Hero/weapon name (training range) |
+| Enemy health bar | `enemyHealthContainer` / `enemyHealthFill` | Shows target hero name + HP on hit; auto-hides after 2s |
 
 ### Mana Bar
 
@@ -177,6 +178,6 @@ ESC during gameplay opens `#settingsOverlay` instead of immediately exiting. Man
 |------|------|
 | `input.js` | Keyboard/mouse input, pointer lock, remappable keymaps, split-view forwarding |
 | `crosshair.js` | Crosshair rendering, spread, scope/ADS, customization persistence |
-| `hud.js` | Health/ammo/reload/stamina/mana/ability HUD, weapon state machine, ability icon registry |
+| `hud.js` | Health/ammo/reload/stamina/mana/ability HUD, enemy health bar on hit, weapon state machine, ability icon registry |
 | `menuNavigation.js` | Menu toggle, settings persistence, game setup UI, lobby UI |
 | `menuRenderer.js` | JSON config → DOM menu rendering, custom menu loading |
