@@ -50,6 +50,7 @@
   var SNAP_THRESHOLD_SQ = 25;
   var TRACER_LIFETIME = 70;
   var _remoteInterp = {};  // { [id]: { from, to } } for smooth remote interpolation
+  var _remoteDP = {};      // { [id]: { cc: handle, droneMesh, droneInterp, buildPreview } }
 
   function mkHudRefs() {
     return {
@@ -1323,6 +1324,7 @@
     p.input.moveZ = enabled ? (rawInput.moveZ || 0) : 0;
     p.input.sprint = enabled && !!rawInput.sprint;
     p.input.jump = enabled && !!rawInput.jump;
+    p.input.jumpHeld = enabled && !!rawInput.jumpHeld;
     p.input.fireDown = enabled && !!rawInput.fireDown;
     p.input.meleeDown = enabled && !!rawInput.meleePressed;
     p.input.secondaryDown = enabled && !!rawInput.secondaryDown;
@@ -1443,6 +1445,7 @@
         entry.entity.input.moveZ = activeRound ? (ri.moveZ || 0) : 0;
         entry.entity.input.sprint = activeRound && !!ri.sprint;
         entry.entity.input.jump = activeRound && !!(ri.jump || pending.jump);
+        entry.entity.input.jumpHeld = activeRound && !!ri.jumpHeld;
         entry.entity.input.fireDown = activeRound && !!ri.fireDown;
         entry.entity.input.meleeDown = activeRound && !!(ri.meleeDown || pending.melee);
         entry.entity.input.reloadPressed = activeRound && !!(ri.reloadPressed || pending.reload);
@@ -1619,6 +1622,14 @@
       handleReload(id, now);
     }
 
+    // Phase 2b: Drain DP shot event queue (turret/drone fire → LAN clients)
+    if (window._dpPendingShots && window._dpPendingShots.length && socket) {
+      for (var dsi = 0; dsi < window._dpPendingShots.length; dsi++) {
+        socket.emit('shot', window._dpPendingShots[dsi]);
+      }
+      window._dpPendingShots.length = 0;
+    }
+
     // Phase 3: Update projectiles
     if (typeof updateProjectiles === 'function') updateProjectiles(dt);
     if (typeof window.sharedUpdateBursts === 'function') window.sharedUpdateBursts(performance.now());
@@ -1626,7 +1637,16 @@
     // Phase 4: Hitbox viz
     if (window.devShowHitboxes && window.updateHitboxVisuals) window.updateHitboxVisuals();
 
-    // Phase 5: Weapon modifier overlay updates (lifesteal stack indicators)
+    // Phase 5: Update 3D health bars for remote players
+    for (var i = 0; i < ids.length; i++) {
+      if (ids[i] === state.localId) continue;
+      var entry = state.players[ids[i]];
+      if (entry && entry.entity && entry.entity.alive) {
+        entry.entity.update3DHealthBar(camera.position, state.arena.solids, { checkLOS: true });
+      }
+    }
+
+    // Phase 5b: Weapon modifier overlay updates (lifesteal stack indicators)
     if (window.updateWeaponModifierOverlays) {
       window.updateWeaponModifierOverlays(state.localId, function (vid) {
         var e = state.players[vid]; return e ? e.entity : null;
@@ -1703,6 +1723,41 @@
         heroId: entry.heroId || 'marksman'
       };
       if (grappledEntities[id]) snap.grappled = true;
+      // Drone Pilot state
+      if (entry.entity._dpCC) {
+        var dpcc = entry.entity._dpCC;
+        snap.dp = {
+          mode: entry.entity._dpMode || 'body',
+          cc: {
+            pos: [dpcc.position.x, dpcc.position.y, dpcc.position.z],
+            yaw: dpcc.yaw,
+            hp: dpcc.entity.health,
+            mhp: dpcc.entity.maxHealth,
+            door: dpcc.doorOpen,
+            w: dpcc.ccWidth, d: dpcc.ccDepth, h: dpcc.ccHeight
+          }
+        };
+        if (entry.entity._dpDrone) {
+          var dpdr = entry.entity._dpDrone;
+          snap.dp.drone = {
+            pos: dpdr.entity ? [dpdr.entity.position.x, dpdr.entity.position.y, dpdr.entity.position.z] : null,
+            yaw: dpdr.entity ? dpdr.entity._hitboxYaw : 0,
+            hp: dpdr.entity ? dpdr.entity.health : 0,
+            mhp: dpdr.entity ? dpdr.entity.maxHealth : 100,
+            alive: dpdr.alive
+          };
+        }
+        if (entry.entity._dpMode === 'turret' && dpcc.meshGroup && dpcc.meshGroup._turretPivot) {
+          snap.dp.tRot = [dpcc.meshGroup._turretPivot.rotation.x, dpcc.meshGroup._turretPivot.rotation.y];
+        }
+      } else if (entry.entity._dpBuilding) {
+        snap.dp = {
+          building: true,
+          buildPos: entry.entity._dpPlaceDest ? [entry.entity._dpPlaceDest.x, entry.entity._dpPlaceDest.y, entry.entity._dpPlaceDest.z] : null,
+          buildYaw: entry.entity._dpPlaceYaw || 0,
+          buildProgress: (entry.entity._dpBuildTimer || 0) / 12000
+        };
+      }
       playersSnap[id] = snap;
     }
 
@@ -1808,6 +1863,14 @@
         re.entity.feetY += (interp.toFeetY - re.entity.feetY) * LERP_RATE;
         re.entity._syncMeshPosition();
       }
+      if (re.entity.alive) {
+        re.entity.update3DHealthBar(camera.position, state.arena.solids, { checkLOS: true });
+      }
+      // Interpolate remote drone mesh position
+      var rd = _remoteDP[rid];
+      if (rd && rd.droneMesh && rd.droneInterp && rd.droneInterp.to && rd.droneMesh.visible) {
+        rd.droneMesh.position.lerp(rd.droneInterp.to, LERP_RATE);
+      }
     }
 
     if (typeof updateProjectiles === 'function') updateProjectiles(dt);
@@ -1891,6 +1954,162 @@
     if (typeof window.sharedUpdateBursts === 'function') window.sharedUpdateBursts(performance.now());
 
     updateHUDForLocalPlayer();
+  }
+
+  // ── Remote Drone Pilot state sync helpers ──
+
+  function _cleanupRemoteDP(id) {
+    var rd = _remoteDP[id];
+    if (!rd) return;
+    if (typeof window.dpCleanupRemote === 'function') {
+      window.dpCleanupRemote(rd);
+    }
+    delete _remoteDP[id];
+  }
+
+  function _cleanupAllRemoteDP() {
+    var ids = Object.keys(_remoteDP);
+    for (var i = 0; i < ids.length; i++) {
+      _cleanupRemoteDP(ids[i]);
+    }
+    _remoteDP = {};
+  }
+
+  function _applyRemoteDPState(id, re, sp) {
+    if (!sp.dp) {
+      // No DP state — clean up if we had one
+      if (_remoteDP[id]) _cleanupRemoteDP(id);
+      return;
+    }
+
+    var dp = sp.dp;
+    var rd = _remoteDP[id];
+
+    // ── Building phase ──
+    if (dp.building) {
+      if (!rd) { rd = {}; _remoteDP[id] = rd; }
+      // Clean up CC/drone if they existed before (shouldn't happen, but safety)
+      if (rd.meshGroup) { _cleanupRemoteDP(id); rd = {}; _remoteDP[id] = rd; }
+      // Show build preview
+      if (dp.buildPos && typeof window.dpBuildRemoteBuildPreview === 'function') {
+        if (!rd.buildPreview) {
+          rd.buildPreview = window.dpBuildRemoteBuildPreview(dp.buildPos, dp.buildYaw);
+        } else {
+          rd.buildPreview.position.set(dp.buildPos[0], dp.buildPos[1], dp.buildPos[2]);
+        }
+      }
+      // Hide player body during building
+      if (re.entity._meshGroup) re.entity._meshGroup.visible = false;
+      return;
+    }
+
+    // ── CC exists ──
+    if (dp.cc) {
+      if (!rd) { rd = {}; _remoteDP[id] = rd; }
+
+      // Remove build preview if transitioning from building
+      if (rd.buildPreview && typeof scene !== 'undefined' && scene) {
+        scene.remove(rd.buildPreview);
+        rd.buildPreview.traverse(function (c) {
+          if (c.geometry) c.geometry.dispose();
+          if (c.material) c.material.dispose();
+        });
+        rd.buildPreview = null;
+      }
+
+      // Create CC mesh if not yet built
+      if (!rd.meshGroup && typeof window.dpBuildRemoteCC === 'function') {
+        var ccHandle = window.dpBuildRemoteCC(dp.cc.pos, dp.cc.yaw, dp.cc.w, dp.cc.d, dp.cc.h);
+        rd.meshGroup = ccHandle.meshGroup;
+        rd.colliders = ccHandle.colliders;
+        rd.solids = ccHandle.solids;
+        rd.doorCollider = ccHandle.doorCollider;
+        rd.doorOpen = ccHandle.doorOpen;
+        rd.position = ccHandle.position;
+        rd.yaw = ccHandle.yaw;
+        rd.ccWidth = ccHandle.ccWidth;
+        rd.ccDepth = ccHandle.ccDepth;
+        rd.ccHeight = ccHandle.ccHeight;
+        // Add wall colliders to arena (door starts open)
+        if (state.arena && state.arena.colliders) {
+          var walls = ccHandle.colliders.walls || [];
+          for (var wi = 0; wi < walls.length; wi++) {
+            state.arena.colliders.push(walls[wi]);
+          }
+        }
+        if (state.arena && state.arena.solids) {
+          for (var si = 0; si < ccHandle.solids.length; si++) {
+            state.arena.solids.push(ccHandle.solids[si]);
+          }
+        }
+      }
+
+      // Sync door state
+      if (rd.doorOpen !== undefined && dp.cc.door !== rd.doorOpen) {
+        rd.doorOpen = dp.cc.door;
+        if (state.arena && state.arena.colliders && rd.doorCollider) {
+          var dIdx = state.arena.colliders.indexOf(rd.doorCollider);
+          if (dp.cc.door && dIdx !== -1) {
+            // Door opening — remove door collider
+            state.arena.colliders.splice(dIdx, 1);
+          } else if (!dp.cc.door && dIdx === -1) {
+            // Door closing — add door collider
+            state.arena.colliders.push(rd.doorCollider);
+          }
+        }
+      }
+
+      // Sync turret barrel rotation
+      if (dp.tRot && rd.meshGroup && rd.meshGroup._turretPivot) {
+        rd.meshGroup._turretPivot.rotation.x = dp.tRot[0];
+        rd.meshGroup._turretPivot.rotation.y = dp.tRot[1];
+      }
+
+      // CC destroyed (hp <= 0)
+      if (dp.cc.hp <= 0) {
+        _cleanupRemoteDP(id);
+        if (re.entity._meshGroup) re.entity._meshGroup.visible = sp.alive;
+        return;
+      }
+    }
+
+    // ── Drone ──
+    if (dp.drone) {
+      if (!rd) { rd = {}; _remoteDP[id] = rd; }
+      if (dp.drone.alive && dp.drone.pos) {
+        // Create drone mesh if needed
+        if (!rd.droneMesh && typeof window.dpBuildRemoteDrone === 'function') {
+          rd.droneMesh = window.dpBuildRemoteDrone();
+        }
+        if (rd.droneMesh) {
+          // Set up interpolation target for drone
+          var droneTargetPos = new THREE.Vector3(dp.drone.pos[0], dp.drone.pos[1], dp.drone.pos[2]);
+          if (!rd.droneInterp) {
+            rd.droneInterp = { to: droneTargetPos };
+            rd.droneMesh.position.copy(droneTargetPos);
+          } else {
+            rd.droneInterp.to = droneTargetPos;
+          }
+          rd.droneMesh.visible = true;
+          // Sync drone yaw
+          if (dp.drone.yaw !== undefined) {
+            rd.droneMesh.rotation.y = dp.drone.yaw;
+          }
+        }
+      } else {
+        // Drone dead or no position — hide mesh
+        if (rd.droneMesh) rd.droneMesh.visible = false;
+      }
+    } else if (rd && rd.droneMesh) {
+      rd.droneMesh.visible = false;
+    }
+
+    // ── Player body visibility ──
+    if (dp.mode === 'turret' || dp.mode === 'drone') {
+      if (re.entity._meshGroup) re.entity._meshGroup.visible = false;
+    } else if (dp.mode === 'body' && sp.alive) {
+      if (re.entity._meshGroup) re.entity._meshGroup.visible = true;
+    }
   }
 
   function applySnapshotOnClient(snap) {
@@ -2020,7 +2239,7 @@
         }
       }
 
-      // Detect damage to trigger 3D health bar display
+      // Track last damage time for flash/animation effects
       if (sp.health < re.entity.health) {
         re.entity.lastDamagedAt = performance.now();
       }
@@ -2035,6 +2254,9 @@
         re.entity._meshGroup.rotation.set(0, sp.yaw, 0);
       }
       re.entity._syncMeshPosition();
+
+      // ── Apply Drone Pilot state for remote players ──
+      _applyRemoteDPState(id, re, sp);
     }
 
     // Remove players no longer in snapshot
@@ -2423,6 +2645,8 @@
     if (entry.entity) {
       try { entry.entity.destroy(); } catch (e) { console.warn('ffa: player.destroy failed:', e); }
     }
+    // Clean up remote DP meshes/colliders
+    _cleanupRemoteDP(id);
     delete state.players[id];
     delete state.match.scores[id];
     delete state._meleeSwingState[id];
@@ -2686,6 +2910,7 @@
       _lastSnapshotTime = 0;
       _prevLocalReloading = false;
       _remoteInterp = {};
+      _cleanupAllRemoteDP();
 
       // Setup HUD
       setHUDVisible(true);
@@ -2839,6 +3064,7 @@
     _lastSnapshotTime = 0;
     _prevLocalReloading = false;
     _remoteInterp = {};
+    _cleanupAllRemoteDP();
 
     _unregisterFFAHitProvider();
     window.ffaActive = false;
