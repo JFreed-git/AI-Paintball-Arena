@@ -26,6 +26,16 @@ const ROOT = __dirname;
 const HEROES_DIR = path.join(ROOT, 'heroes');
 const MAPS_DIR = path.join(ROOT, 'maps');
 const NODE = '/opt/homebrew/bin/node';
+
+// Pure-data map validator, shared with the browser (window.MapSchema). Requiring
+// it here is the whole point of keeping it free of THREE: every map in maps/ gets
+// fully checked in tier-1, with no browser and no Puppeteer.
+const MapSchema = require('./mapSchema.js');
+
+// The arena size the project is aiming at. A map that cannot seat this many
+// players is a WARNING, not an error — the shipped maps top out at 4 spawns and
+// authoring more is separate work. Detection now, so it can't be forgotten.
+const TARGET_PLAYERS = 8;
 const OVERLAY_IDS = ['teleportOverlay', 'pbChargeOverlay', 'meditateOverlay', 'firePoolOverlay'];
 
 // Browser/library globals that are NOT cross-module exports — skip these in ref checks
@@ -84,6 +94,18 @@ function addError(opts) {
     expected: opts.expected || null,
     found: opts.found || null,
     context: opts.context || null,
+    hint: opts.hint || null
+  });
+}
+
+// Non-fatal findings — reported, but they do not fail the run.
+const warnings = [];
+
+function addWarning(opts) {
+  warnings.push({
+    category: opts.category || 'unknown',
+    message: opts.message || '',
+    file: opts.file || null,
     hint: opts.hint || null
   });
 }
@@ -227,17 +249,25 @@ function runJSONValidation() {
       addError({ category: 'json-schema', message: 'Invalid JSON in ' + mf, file: mPath, found: e.message });
       continue;
     }
-    if (typeof mData.name !== 'string' || !mData.name) {
-      addError({ category: 'json-schema', message: mf + ' missing required field: name', file: mPath });
+    // Full map validation via mapSchema.js — the same pure-data module the
+    // browser loads, so the validator and the game can never disagree about
+    // whether a map is valid. This is what catches the class of bug where a
+    // spawn sits inside solid geometry (the old checks only verified that a
+    // `spawns` object existed at all, which an empty `ctf: []` satisfied).
+    var report = MapSchema.validateMap(mData, { targetPlayers: TARGET_PLAYERS });
+    for (var e = 0; e < report.errors.length; e++) {
+      addError({
+        category: 'map-schema',
+        message: mf + ': ' + report.errors[e].message,
+        file: mPath
+      });
     }
-    if (!mData.arena || typeof mData.arena.width !== 'number' || typeof mData.arena.length !== 'number') {
-      addError({ category: 'json-schema', message: mf + ' missing arena.width and/or arena.length', file: mPath });
-    }
-    if (!mData.spawns || typeof mData.spawns !== 'object' || Object.keys(mData.spawns).length === 0) {
-      addError({ category: 'json-schema', message: mf + ' missing spawns or spawns has no modes', file: mPath });
-    }
-    if (!Array.isArray(mData.objects)) {
-      addError({ category: 'json-schema', message: mf + ' missing objects array', file: mPath });
+    for (var w = 0; w < report.warnings.length; w++) {
+      addWarning({
+        category: 'map-schema',
+        message: mf + ': ' + report.warnings[w].message,
+        file: mPath
+      });
     }
     count++;
   }
@@ -785,6 +815,11 @@ async function main() {
     var collectedErrors = setupResult.collectedErrors;
     console.log('  Page loaded, game scripts ready.\n');
 
+    // Map names for the collider-parity check below
+    var mapNamesForParity = fs.readdirSync(MAPS_DIR)
+      .filter(function (f) { return f.endsWith('.json'); })
+      .map(function (f) { return f.replace(/\.json$/, ''); });
+
     // Find hero IDs (skip _global.json)
     var heroFiles = fs.readdirSync(HEROES_DIR).filter(function(f) {
       return f.endsWith('.json') && f !== '_global.json';
@@ -857,6 +892,91 @@ async function main() {
       }
     }
 
+    // ── Collider parity: mapSchema.js (pure) vs mapFormat.js (THREE) ──
+    // mapSchema re-implements the collider geometry as pure arithmetic so tier-1
+    // can check spawns without a browser. If that port ever drifts from the real
+    // computeColliderForMesh(), the tier-1 spawn-inside-geometry check silently
+    // starts LYING — passing maps whose spawns are actually buried in a wall.
+    // This is the guard: run both against every shipped map, in a real browser
+    // with real THREE, and fail if any collider disagrees.
+    var parity = await page.evaluate(function (mapNames) {
+      var EPS = 0.001;
+      var mismatches = [];
+      var compared = 0;
+
+      return Promise.all(mapNames.map(function (n) {
+        return window.fetchMapData(n).then(function (m) { return { name: n, data: m }; });
+      })).then(function (maps) {
+        maps.forEach(function (entry) {
+          var mapData = entry.data;
+          var objs = (mapData && mapData.objects) || [];
+
+          objs.forEach(function (obj) {
+            // Truth: build the real mesh exactly as buildArenaFromMap does, then
+            // ask mapFormat for its colliders.
+            var scratch = window.buildArenaFromMap(mapData, 'ffa');
+            var realMesh = null;
+            for (var s = 0; s < scratch.solids.length; s++) {
+              if (scratch.solids[s].userData && scratch.solids[s].userData.mapObj === obj) {
+                realMesh = scratch.solids[s];
+                break;
+              }
+            }
+            if (!realMesh) return;
+            var real = window.computeColliderForMesh(realMesh);
+            var pure = window.MapSchema.collidersForObject(obj);
+            compared++;
+
+            if (real.length !== pure.length) {
+              mismatches.push(obj.id + ' (' + obj.type + '): collider COUNT ' +
+                real.length + ' (mapFormat) vs ' + pure.length + ' (mapSchema)');
+              return;
+            }
+            for (var i = 0; i < real.length; i++) {
+              var r = real[i], p = pure[i];
+              if (r.isCylinder || p.isCylinder) {
+                if (!r.isCylinder || !p.isCylinder ||
+                    Math.abs(r.radius - p.radius) > EPS ||
+                    Math.abs(r.centerX - p.centerX) > EPS ||
+                    Math.abs(r.centerZ - p.centerZ) > EPS ||
+                    Math.abs(r.min.y - p.min.y) > EPS ||
+                    Math.abs(r.max.y - p.max.y) > EPS) {
+                  mismatches.push(obj.id + ' (' + obj.type + '): cylinder collider differs');
+                }
+                continue;
+              }
+              var axes = ['x', 'y', 'z'];
+              for (var a = 0; a < 3; a++) {
+                var ax = axes[a];
+                if (Math.abs(r.min[ax] - p.min[ax]) > EPS || Math.abs(r.max[ax] - p.max[ax]) > EPS) {
+                  mismatches.push(obj.id + ' (' + obj.type + ') collider[' + i + '].' + ax +
+                    ': mapFormat [' + r.min[ax].toFixed(3) + ', ' + r.max[ax].toFixed(3) +
+                    '] vs mapSchema [' + p.min[ax].toFixed(3) + ', ' + p.max[ax].toFixed(3) + ']');
+                  break;
+                }
+              }
+            }
+          });
+        });
+        return { mismatches: mismatches.slice(0, 10), total: mismatches.length, compared: compared };
+      });
+    }, mapNamesForParity);
+
+    if (parity.total > 0) {
+      tier2Errors++;
+      addError({
+        category: 'collider-parity',
+        message: 'mapSchema.js collider math has drifted from mapFormat.js (' +
+          parity.total + ' mismatch(es)) — the tier-1 spawn-inside-geometry check is now unreliable',
+        expected: 'mapSchema.collidersForObject() == mapFormat.computeColliderForMesh() for every object',
+        found: parity.mismatches.join('; '),
+        hint: 'Collider math changed in one file but not the other. Reconcile mapSchema.js collidersForObject() with mapFormat.js computeColliderForMesh().'
+      });
+      console.log('  Collider parity: ' + parity.total + ' mismatch(es) across ' + parity.compared + ' objects');
+    } else {
+      console.log('  Collider parity: ' + parity.compared + ' objects, mapSchema == mapFormat OK');
+    }
+
   } catch (e) {
     tier2Errors++;
     addError({
@@ -883,6 +1003,14 @@ function printResults(tier1Errors, tier2Errors, startTime) {
   var totalErrors = tier1Errors + tier2Errors;
   var elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
+  if (warnings.length > 0) {
+    console.log('── Warnings ──\n');
+    for (var w = 0; w < warnings.length; w++) {
+      console.log('  ! [' + warnings[w].category + '] ' + warnings[w].message);
+    }
+    console.log('');
+  }
+
   if (totalErrors > 0) {
     console.log('── Errors ──\n');
     for (var i = 0; i < errors.length; i++) {
@@ -891,7 +1019,8 @@ function printResults(tier1Errors, tier2Errors, startTime) {
     }
     console.log('FAILED: ' + totalErrors + ' error(s) in ' + elapsed + 's');
   } else {
-    console.log('All checks passed in ' + elapsed + 's');
+    console.log('All checks passed in ' + elapsed + 's' +
+      (warnings.length ? ' (' + warnings.length + ' warning(s))' : ''));
   }
 }
 
