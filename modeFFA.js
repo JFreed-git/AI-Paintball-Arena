@@ -1706,7 +1706,7 @@
     for (var i = 0; i < ids.length; i++) {
       if (ids[i] === state.localId) continue;
       var entry = state.players[ids[i]];
-      if (entry && entry.entity && entry.entity.alive) {
+      if (entry && entry.entity && entry.entity.alive && typeof entry.entity.update3DHealthBar === 'function') {
         entry.entity.update3DHealthBar(camera.position, state.arena.solids, { checkLOS: true });
       }
     }
@@ -1936,7 +1936,7 @@
         re.entity.feetY += (interp.toFeetY - re.entity.feetY) * LERP_RATE;
         re.entity._syncMeshPosition();
       }
-      if (re.entity.alive) {
+      if (re.entity.alive && typeof re.entity.update3DHealthBar === 'function') {
         re.entity.update3DHealthBar(camera.position, state.arena.solids, { checkLOS: true });
       }
       // Interpolate remote drone mesh position
