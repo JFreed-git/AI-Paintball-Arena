@@ -343,10 +343,27 @@
     syncSpawnQuadGroup(srcData);
   }
 
-  // Get the spawn array for the currently selected mode
+  // Get the spawn array for the currently selected mode.
+  //
+  // READ-ONLY. This used to auto-create mapData.spawns[mode] = [] as a side
+  // effect of *reading*, and it is called from switchSpawnMode() — so merely
+  // clicking the spawn-mode dropdown to LOOK at CTF permanently wrote `ctf: []`
+  // into the map, which Save then persisted. That is how maps/Arena.json got a
+  // phantom `ctf: []` and Tower.json an `ffa: []`; the game then treated the
+  // empty array as a real (truthy) spawn list and fell back to hardcoded spawn
+  // points that sit inside solid geometry. A getter must not mutate.
+  //
+  // Use getOrCreateCurrentSpawns() on the paths that genuinely ADD a spawn.
   function getCurrentSpawns() {
-    if (!mapData.spawns || typeof mapData.spawns !== 'object') mapData.spawns = { ffa: [] };
-    if (!mapData.spawns[_currentSpawnMode]) mapData.spawns[_currentSpawnMode] = [];
+    if (!mapData.spawns || typeof mapData.spawns !== 'object') return [];
+    var list = mapData.spawns[_currentSpawnMode];
+    return Array.isArray(list) ? list : [];
+  }
+
+  // Mutating counterpart — only call this when actually adding a spawn.
+  function getOrCreateCurrentSpawns() {
+    if (!mapData.spawns || typeof mapData.spawns !== 'object') mapData.spawns = {};
+    if (!Array.isArray(mapData.spawns[_currentSpawnMode])) mapData.spawns[_currentSpawnMode] = [];
     return mapData.spawns[_currentSpawnMode];
   }
 
@@ -1090,7 +1107,7 @@
         mirrorPairId: mpId,
         mirrorAxis: axis
       };
-      var spawns = getCurrentSpawns();
+      var spawns = getOrCreateCurrentSpawns();   // adding the mirrored partner
       spawns.push(partnerData);
       rebuildSpawnMeshes();
       // Re-select original
@@ -1923,7 +1940,7 @@
 
   function placeSpawnAt(worldX, worldZ) {
     pushUndo();
-    var spawns = getCurrentSpawns();
+    var spawns = getOrCreateCurrentSpawns();   // genuinely adding — create the mode array
     var team = 0;
     // Auto-assign team based on mode
     if (_currentSpawnMode === 'ffa') {
@@ -3078,11 +3095,38 @@
 
   // ── Save / Load / New ──
 
+  // Drop spawn modes that have no spawns. Belt-and-braces alongside the
+  // read-only getCurrentSpawns(): deleting the last spawn of a mode also leaves
+  // an empty array behind, and an empty mode array is what makes the game
+  // advertise a mode it cannot actually spawn anyone into.
+  function pruneEmptySpawnModes() {
+    if (!mapData.spawns || typeof mapData.spawns !== 'object') return;
+    var modes = Object.keys(mapData.spawns);
+    for (var i = 0; i < modes.length; i++) {
+      var list = mapData.spawns[modes[i]];
+      if (!Array.isArray(list) || list.length === 0) delete mapData.spawns[modes[i]];
+    }
+  }
+
   function onSave() {
     var nameEl = document.getElementById('esMapName');
     var name = nameEl ? nameEl.value.trim().replace(/[^a-zA-Z0-9_-]/g, '') : 'my-map';
     if (!name) { alert('Enter a map name in Settings first.'); return; }
     mapData.name = name;
+    pruneEmptySpawnModes();
+
+    // Warn — but do not block — on a map that would strand players. The author
+    // may be mid-edit; the tier-1 validator is the hard gate.
+    if (window.MapSchema) {
+      var report = window.MapSchema.validateMap(mapData);
+      if (report.errors.length) {
+        var lines = report.errors.slice(0, 5).map(function (e) { return '• ' + e.message; });
+        if (report.errors.length > 5) lines.push('… and ' + (report.errors.length - 5) + ' more');
+        if (!confirm('This map has ' + report.errors.length + ' validation error(s):\n\n' +
+            lines.join('\n') + '\n\nSave anyway?')) return;
+      }
+    }
+
     saveMapToServer(name, mapData).then(function () {
       showEditorToast('Saved: ' + name);
     }).catch(function () { alert('Failed to save map.'); });

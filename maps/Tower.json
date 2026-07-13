@@ -7,7 +7,6 @@
     "wallHeight": 3.5
   },
   "spawns": {
-    "ffa": [],
     "tdm": [
       {
         "id": "spawn_3",
