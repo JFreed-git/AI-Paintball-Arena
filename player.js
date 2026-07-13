@@ -131,6 +131,9 @@
       this._meshGroup.visible = false;
     }
 
+    // --- 3D Health Bar ---
+    this._buildHealthBar3D();
+
     // Add to scene
     if (typeof scene !== 'undefined' && scene) {
       scene.add(this._meshGroup);
@@ -469,6 +472,12 @@
   // --- Mesh Rebuild ---
 
   Player.prototype.rebuildMesh = function () {
+    // Preserve health bar before clearing children
+    var healthBarGroup = this._healthBarGroup;
+    if (healthBarGroup && healthBarGroup.parent === this._meshGroup) {
+      this._meshGroup.remove(healthBarGroup);
+    }
+
     // Dispose old mesh children (body parts + weapon attach point)
     while (this._meshGroup.children.length > 0) {
       var old = this._meshGroup.children[0];
@@ -486,6 +495,11 @@
     this._buildMesh();
     this._computeMeshMetrics();
     this._syncMeshPosition();
+
+    // Re-attach health bar
+    if (healthBarGroup) {
+      this._meshGroup.add(healthBarGroup);
+    }
 
     // Re-hide if camera-attached
     if (this.cameraAttached) {
@@ -505,6 +519,7 @@
       input.moveZ = 0;
       input.sprint = false;
       input.jump = false;
+      input.jumpHeld = false;
     }
   };
 
@@ -667,6 +682,90 @@
     return new THREE.Vector3(this.position.x, this.feetY + EYE_HEIGHT, this.position.z);
   };
 
+  // --- 3D Health Bar ---
+
+  Player.prototype._buildHealthBar3D = function () {
+    var barWidth = 0.6;
+    var barHeight = 0.06;
+    var barDepth = 0.02;
+
+    var bgGeom = new THREE.BoxGeometry(barWidth, barHeight, barDepth);
+    var bgMat = new THREE.MeshBasicMaterial({ color: 0x333333, depthTest: false });
+    this._healthBarBg = new THREE.Mesh(bgGeom, bgMat);
+    this._healthBarBg.renderOrder = 999;
+
+    var fillGeom = new THREE.BoxGeometry(barWidth, barHeight, barDepth);
+    var fillMat = new THREE.MeshBasicMaterial({ color: 0x00ff00, depthTest: false });
+    this._healthBarFill = new THREE.Mesh(fillGeom, fillMat);
+    this._healthBarFill.renderOrder = 1000;
+    this._healthBarFill.position.z = barDepth * 0.5 + 0.001;
+
+    this._healthBarGroup = new THREE.Group();
+    this._healthBarGroup.add(this._healthBarBg);
+    this._healthBarGroup.add(this._healthBarFill);
+    // Position above head (local coords, before parent scale)
+    this._healthBarGroup.position.set(0, 2.05, 0);
+    this._healthBarGroup.visible = false;
+    this._healthBarWidth = barWidth;
+    this._meshGroup.add(this._healthBarGroup);
+  };
+
+  Player.prototype.update3DHealthBar = function (cameraPos, solids, opts) {
+    if (!this._healthBarGroup) return;
+    opts = opts || {};
+    var checkLOS = !!opts.checkLOS;
+
+    var now = performance.now();
+    var recentlyDamaged = this.lastDamagedAt > 0 && (now - this.lastDamagedAt) <= 5000;
+    var showBar = recentlyDamaged && this.alive && this.health < this.maxHealth;
+
+    // LOS check: hide if blocked by world geometry
+    if (showBar && checkLOS && cameraPos && solids) {
+      var barWorldPos = new THREE.Vector3();
+      this._healthBarGroup.getWorldPosition(barWorldPos);
+      if (hasBlockingBetween(cameraPos, barWorldPos, solids)) {
+        showBar = false;
+      }
+    }
+
+    this._healthBarGroup.visible = showBar;
+
+    if (showBar) {
+      // Billboard: counter parent rotation to face camera
+      var worldPos = new THREE.Vector3();
+      this._healthBarGroup.getWorldPosition(worldPos);
+      var lookDir = cameraPos.clone().sub(worldPos);
+      lookDir.y = 0;
+      if (lookDir.lengthSq() > 1e-6) {
+        var worldYaw = Math.atan2(lookDir.x, lookDir.z);
+        this._healthBarGroup.rotation.y = worldYaw - this._meshGroup.rotation.y;
+      }
+
+      // Fill width + color
+      var pct = Math.max(0, Math.min(1, this.health / this.maxHealth));
+      this._healthBarFill.scale.x = Math.max(0.001, pct);
+      this._healthBarFill.position.x = -(1 - pct) * this._healthBarWidth * 0.5;
+      var r = pct < 0.5 ? 1.0 : 1.0 - (pct - 0.5) * 2.0;
+      var g = pct < 0.5 ? pct * 2.0 : 1.0;
+      this._healthBarFill.material.color.setRGB(r, g, 0);
+
+      // Fade out in the last second
+      var timeSinceHit = now - this.lastDamagedAt;
+      if (timeSinceHit > 4000) {
+        var fadeAlpha = 1.0 - (timeSinceHit - 4000) / 1000;
+        this._healthBarFill.material.opacity = Math.max(0, fadeAlpha);
+        this._healthBarFill.material.transparent = true;
+        this._healthBarBg.material.opacity = Math.max(0, fadeAlpha);
+        this._healthBarBg.material.transparent = true;
+      } else {
+        this._healthBarFill.material.opacity = 1.0;
+        this._healthBarFill.material.transparent = false;
+        this._healthBarBg.material.opacity = 1.0;
+        this._healthBarBg.material.transparent = false;
+      }
+    }
+  };
+
   // --- Facing ---
 
   Player.prototype.faceToward = function (targetPos) {
@@ -687,6 +786,7 @@
       this.alive = false;
       this.health = 0;
       this._meshGroup.visible = false;
+      if (this._healthBarGroup) this._healthBarGroup.visible = false;
     }
   };
 
@@ -711,6 +811,7 @@
 
     this._meshGroup.visible = !this.cameraAttached;
     this._syncMeshPosition();
+    if (this._healthBarGroup) this._healthBarGroup.visible = false;
   };
 
   // --- Visibility ---
@@ -773,6 +874,19 @@
       try { this.abilityManager.clearAbilities(); } catch (e) {}
     }
     this.removeTeamOutline();
+    if (this._healthBarGroup) {
+      if (this._healthBarFill) {
+        this._healthBarFill.geometry.dispose();
+        this._healthBarFill.material.dispose();
+      }
+      if (this._healthBarBg) {
+        this._healthBarBg.geometry.dispose();
+        this._healthBarBg.material.dispose();
+      }
+      this._healthBarGroup = null;
+      this._healthBarFill = null;
+      this._healthBarBg = null;
+    }
     if (this._meshGroup && this._meshGroup.parent) {
       this._meshGroup.parent.remove(this._meshGroup);
     }

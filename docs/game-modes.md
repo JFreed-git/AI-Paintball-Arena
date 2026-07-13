@@ -10,7 +10,7 @@ The primary competitive mode. Host-authoritative architecture supporting 2-8 pla
 
 - **Host** runs all game logic: physics, hit detection, damage, scoring, round flow. Broadcasts `snapshot` events at a fixed rate.
 - **Client** sends `input` events each frame. Receives snapshots and applies them with client-side prediction (lerp reconciliation with a snap threshold for large teleports).
-- **Unified input pipeline:** All players — including the host's own local player — are processed through the same `entity.input` interface. Input sources differ (host reads keyboard via `applyLocalInput()`, remote players read from socket `input` events), but both paths write to the same `entity.input` fields. Shared `Player` prototype methods handle state-dependent input overrides: `applyMovementFreezes(input)` zeros movement when meditating/building/grapple-stunned, `applyCombatSuppression(input)` zeros fire/melee when in ability previews, DP turret/drone mode, sprint lockout, etc., and `syncCameraWithModeCheck()` delegates to `syncCameraFromPlayer()` unless the DP ability is controlling the camera. Both `modeFFA.js` and `modeTraining.js` call these same methods, so new freeze/suppression states only need to be added in `player.js`.
+- **Unified input pipeline:** All players — including the host's own local player — are processed through the same `entity.input` interface. Input sources differ (host reads keyboard via `applyLocalInput()`, remote players read from socket `input` events), but both paths write to the same `entity.input` fields. Shared `Player` prototype methods handle state-dependent input overrides: `applyMovementFreezes(input)` zeros movement when meditating/building/grapple-stunned, `applyCombatSuppression(input)` zeros fire/melee when in ability previews, DP turret/drone mode, sprint lockout, etc., and `syncCameraWithModeCheck()` delegates to `syncCameraFromPlayer()` unless the DP ability is controlling the camera. Training range also runs through this same pipeline via `startLocalFFA()`, so new freeze/suppression states only need to be added in `player.js`.
 - Game mode logic runs in its own `requestAnimationFrame` loop, separate from the main `animate()` loop in `game.js`.
 - See `modeFFA.js` for lerp/snap constants and snapshot rate.
 
@@ -18,13 +18,15 @@ The primary competitive mode. Host-authoritative architecture supporting 2-8 pla
 
 The host tick runs in ordered phases to ensure hitboxes are current before ray tests:
 
-1. **Phase 1 — Input + Physics:** For each human player, apply input to `entity.input`, call `entity.applyMovementFreezes(input)`, run `updateFullPhysics()`, sync mesh/hitboxes, call `entity.syncCameraWithModeCheck()`. Local player uses `applyLocalInput()`; remote players read from `state._remoteInputs[]`.
+1. **Phase 1 — Input + Physics:** For each human player, apply input to `entity.input`, call `entity.applyMovementFreezes(input)`, run `updateFullPhysics()`, sync mesh/hitboxes, call `entity.syncCameraWithModeCheck()`. Local player uses `applyLocalInput()`; remote players read from `state._remoteInputs[]`. Training bots and AI players are skipped.
 2. **Phase 1b — AI:** `tickAIPlayers()` runs AI state machines, physics, and shooting for bot players.
-3. **Phase 1c — Abilities:** `abilityManager.update(dt)` and `activateAbilitiesForPlayer()` for all players (human + AI) in a single loop.
-4. **Phase 1d — Death sweep:** Catches kills from ability damage (abilities call `takeDamage()` but don't handle death/respawn directly).
-5. **Phase 2 — Combat:** `entity.applyCombatSuppression(input)`, then `handleMelee()`, `handleShooting()`, `handleReload()` for all human players in a single loop — no distinction between host and remote.
-6. **Phase 3 — Projectiles:** `updateProjectiles(dt)` advances all live projectiles.
-7. **Phase 4+:** Hitbox viz, weapon modifier overlays, HUD updates, snapshot broadcast.
+3. **Phase 1b2 — Training Bots:** `tickTrainingBots()` updates patrol bots (training mode only).
+4. **Phase 1b3 — Training Targets:** `tickTrainingTargets()` updates static target respawn timers (training mode only).
+5. **Phase 1c — Abilities:** `abilityManager.update(dt)` and `activateAbilitiesForPlayer()` for all players (human + AI) in a single loop. Training bots are skipped.
+6. **Phase 1d — Death sweep:** Catches kills from ability damage (abilities call `takeDamage()` but don't handle death/respawn directly). Training bots are skipped (they handle their own death/respawn).
+7. **Phase 2 — Combat:** `entity.applyCombatSuppression(input)`, then `handleMelee()`, `handleShooting()`, `handleReload()` for all human players in a single loop — no distinction between host and remote. Training bots and AI players are skipped.
+8. **Phase 3 — Projectiles:** `updateProjectiles(dt)` advances all live projectiles.
+9. **Phase 4+:** Hitbox viz, weapon modifier overlays, HUD updates, snapshot broadcast.
 
 ### Game Modes
 
@@ -71,25 +73,36 @@ window.toggleSettingsOverlay()         — toggle ESC settings menu
 window.isSettingsOpen()                — check if settings overlay is open
 ```
 
-## Training Range (`modeTraining.js`)
+## Training Range (`modeTraining.js` → `modeFFA.js`)
 
-Free practice mode with no rounds, scoring, or networking. Runs entirely client-side.
+Free practice mode with no rounds, scoring, or networking. Implemented as a **local-only FFA session** — `modeTraining.js` is a thin adapter that calls `window.startLocalFFA()` from `modeFFA.js`. This means training uses the same tick loop, combat pipeline, hit provider, and entity management as multiplayer FFA, just configured differently (no socket, no rounds, hero switching allowed, infinite kill limit).
+
+### Architecture
+
+- `modeTraining.js` owns the `createTarget()` factory and `buildFromMapData()` which constructs training entities from map data. It exposes `window._buildTrainingEntities()` for `modeFFA.js` to call.
+- `modeFFA.js` owns `startLocalFFA()` / `startLocalFFASession()` which sets up a host-like FFA session with `socket = null`, `state.localId = '_local'`, and `state.trainingMode = true`.
+- Training bots are registered in `state.players` with `isTrainingBot: true` and ticked via `tickTrainingBots()` in Phase 1b2 of the host tick. Static targets are in `state.trainingEntities` and ticked via `tickTrainingTargets()` in Phase 1b3.
+- The FFA hit provider includes both training bots (via `state.players`) and static targets (via `state.trainingEntities`).
+- Hero switching calls `window.switchFFAHero()` which updates the local player entry in-place.
+
+### Features
 
 - **Map-based loading**: By default loads `maps/training-range.json` via `fetchMapData()`. Falls back to the hardcoded `arenaTraining.js` arena if the map file can't be loaded. Custom maps with `trainingTargets`/`trainingBots` arrays can be played by passing `opts.mapName`.
 - **Static targets**: Placed via map data's `trainingTargets` array. Each has a position `[x, yOffset, z]` where Y offset is relative to `GROUND_Y`.
 - **Patrol bots** (`trainingBot.js`): Configurable per-bot `heroId` and `patrolSpeed`. Walk patrol paths defined in map data's `trainingBots` array. Respawn after being killed with full hero re-application.
 - **Enemy health bar**: When any enemy is hit (by normal weapons, melee, or Drone Pilot turret/drone), a health bar HUD appears in the top-right corner showing the target's hero name and remaining HP. Auto-hides after 2 seconds. Driven by `sharedShowEnemyHealth()` / `sharedTickEnemyHealth()` from `hud.js`.
-- Stats display: shots fired, hits, kills, accuracy
-- Hero selection available (untimed) at start and via H key during play
+- Hero selection available (untimed) via H key during play
 - Targets and bots can be designed in the Map Editor (see `docs/dev-workbench.md`)
 
 ### Key Exports
 
 ```
 window.startTrainingRange(opts)       — start training mode (opts.mapName defaults to 'training-range')
-window.stopTrainingRangeInternal()    — clean shutdown
+window.stopTrainingRangeInternal()    — clean shutdown (delegates to stopFFAInternal)
 window.trainingRangeActive            — true while training is running
-window.getTrainingRangeState()        — current state (arena, bots, etc.)
+window.getTrainingRangeState()        — current state (backward-compat wrapper over getFFAState)
+window.startLocalFFA(settings)        — start local-only FFA session (used by training adapter)
+window.switchFFAHero(heroId)          — switch hero in training/local mode
 ```
 
 ## Round Flow (`roundFlow.js`)

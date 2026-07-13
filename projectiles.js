@@ -806,7 +806,7 @@
       var frameDistance = delta.length();
 
       // Wall collision: short raycast along movement direction
-      var hitWall = false;
+      var wallDist = frameDistance + 1;
       if (proj.solids.length > 0 && frameDistance > 0.001) {
         var moveDir = delta.clone().normalize();
         _tmpRaycaster.set(proj.position, moveDir);
@@ -815,20 +815,19 @@
         try {
           var wallHits = _tmpRaycaster.intersectObjects(proj.solids, true);
           if (wallHits.length > 0) {
-            hitWall = true;
+            wallDist = wallHits[0].distance;
           }
         } catch (e) {}
       }
 
-      if (hitWall) {
-        toRemove.push(i);
-        continue;
-      }
-
       // Target collision (only for non-visual projectiles)
+      // Check targets even if a wall was hit — a closer target takes priority
       var hitTarget = false;
-      if (!proj.visualOnly && proj.targetEntities.length > 0) {
-        var newPos = proj.position.clone().add(delta);
+      if (!proj.visualOnly && proj.targetEntities.length > 0 && frameDistance > 0.001) {
+        var moveDir2 = delta.clone().normalize();
+        var closestTargetDist = wallDist; // only count hits closer than the wall
+        var closestTargetEntity = null;
+        var closestSegResult = null;
 
         for (var te = 0; te < proj.targetEntities.length; te++) {
           var entity = proj.targetEntities[te];
@@ -837,23 +836,30 @@
           var segments = (typeof entity.getHitSegments === 'function') ? entity.getHitSegments() : [];
           if (segments.length === 0) continue;
 
-          // Test ray from current position along delta against segments
-          if (frameDistance > 0.001) {
-            var moveDir2 = delta.clone().normalize();
-            var segResult = testHitSegments(proj.position, moveDir2, segments, frameDistance);
-            if (segResult.hit) {
-              hitTarget = true;
-              if (proj.onHit) {
-                proj.onHit(entity, segResult.point, segResult.distance, 0, segResult.damageMultiplier);
-              }
-              toRemove.push(i);
-              break;
-            }
+          var segResult = testHitSegments(proj.position, moveDir2, segments, closestTargetDist);
+          if (segResult.hit && segResult.distance < closestTargetDist) {
+            closestTargetDist = segResult.distance;
+            closestTargetEntity = entity;
+            closestSegResult = segResult;
           }
+        }
+
+        if (closestTargetEntity && closestSegResult) {
+          hitTarget = true;
+          if (proj.onHit) {
+            proj.onHit(closestTargetEntity, closestSegResult.point, closestSegResult.distance, 0, closestSegResult.damageMultiplier);
+          }
+          toRemove.push(i);
         }
       }
 
       if (hitTarget) continue;
+
+      // Wall hit with no closer target — destroy projectile
+      if (wallDist <= frameDistance) {
+        toRemove.push(i);
+        continue;
+      }
 
       // Move projectile
       proj.position.add(delta);

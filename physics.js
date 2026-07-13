@@ -238,6 +238,70 @@ function resolveCollisions3D(state, colliders) {
       // Skip blocks player is standing on top of (let ground detection handle this)
       if (feetY + ySkipTol >= box.max.y) continue;
 
+      // --- OBB collider: transform to local space, resolve, transform back ---
+      if (box.isOBB) {
+        // Vertical overlap check (same as AABB, using broad-phase min/max)
+        if (headY <= box.min.y || feetY >= box.max.y) continue;
+
+        // Transform player position into OBB local space (rotate by -yaw around center)
+        var dx = state.position.x - box.centerX;
+        var dz = state.position.z - box.centerZ;
+        var localX = box.cos * dx + box.sin * dz;   // unrotate: cos(-y)*dx + sin(-y)*dz = cos(y)*dx + sin(y)*dz
+        var localZ = -box.sin * dx + box.cos * dz;
+
+        // Expand by player radius in local XZ
+        var lMinX = -box.halfW - radius;
+        var lMaxX = box.halfW + radius;
+        var lMinZ = -box.halfD - radius;
+        var lMaxZ = box.halfD + radius;
+
+        // Check local-space overlap
+        if (localX <= lMinX || localX >= lMaxX) continue;
+        if (localZ <= lMinZ || localZ >= lMaxZ) continue;
+
+        // Penetration in local axes
+        var penLPosX = lMaxX - localX;
+        var penLNegX = localX - lMinX;
+        var penLPosZ = lMaxZ - localZ;
+        var penLNegZ = localZ - lMinZ;
+        var penDown = headY - box.min.y;
+        var penUp = box.max.y - feetY;
+
+        // Surface-snap bias
+        if (penUp <= MAX_STEP_HEIGHT && penUp < penDown) {
+          state.feetY = box.max.y;
+          state.verticalVelocity = 0;
+          state.grounded = true;
+          resolved = true;
+          continue;
+        }
+
+        var minPen = Math.min(penLPosX, penLNegX, penLPosZ, penLNegZ, penDown, penUp);
+
+        if (minPen === penDown) {
+          state.feetY = box.min.y - EYE_HEIGHT - 1e-3;
+          if (state.verticalVelocity > 0) state.verticalVelocity = 0;
+        } else if (minPen === penUp) {
+          state.feetY = box.max.y;
+          state.verticalVelocity = 0;
+          state.grounded = true;
+        } else {
+          // Push-out in local space, then rotate back to world space
+          var pushLocalX = 0, pushLocalZ = 0;
+          if (minPen === penLPosX) { pushLocalX = penLPosX + 1e-6; }
+          else if (minPen === penLNegX) { pushLocalX = -(penLNegX + 1e-6); }
+          else if (minPen === penLPosZ) { pushLocalZ = penLPosZ + 1e-6; }
+          else { pushLocalZ = -(penLNegZ + 1e-6); }
+          // Rotate push vector back to world space
+          state.position.x += box.cos * pushLocalX - box.sin * pushLocalZ;
+          state.position.z += box.sin * pushLocalX + box.cos * pushLocalZ;
+        }
+        resolved = true;
+        continue;
+      }
+
+      // --- Standard AABB collider ---
+
       // Expand block by player radius in XZ for capsule approximation
       var bMinX = box.min.x - radius;
       var bMaxX = box.max.x + radius;

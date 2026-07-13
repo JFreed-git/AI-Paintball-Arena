@@ -83,7 +83,7 @@
       "duration": 600000,
       "params": {
         "placementRange": 5,
-        "buildTimeMs": 12000,
+        "buildTimeMs": 3000,
         "ccMaxHealth": 500,
         "ccWidth": 4,
         "ccDepth": 4,
@@ -131,7 +131,7 @@
       "id": "dpToggleDroneTurret",
       "name": "Drone/Turret",
       "key": "ability3",
-      "cooldownMs": 500,
+      "cooldownMs": 0,
       "duration": 0,
       "params": {}
     }

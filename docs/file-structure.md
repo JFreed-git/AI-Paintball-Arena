@@ -34,8 +34,8 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `weaponModifiers.js` | Shared weapon modifier post-damage effects (lifesteal stacks, healing, overlays). Used by both FFA and Training modes. |
 | `aiOpponent.js` | Multi-state AI with A* pathfinding and playstyles |
 | `trainingBot.js` | Configurable patrol bots for training range (accepts heroId, patrolSpeed, patrol path) |
-| `modeTraining.js` | Training range mode — loads map data (defaults to `training-range`), spawns targets/bots, free practice |
-| `modeFFA.js` | FFA multiplayer — host-authoritative, client prediction, team/elimination, AI bots, lobby, round flow |
+| `modeTraining.js` | Training range thin adapter — owns `createTarget()` and `buildFromMapData()`, delegates to `modeFFA.js` via `startLocalFFA()` |
+| `modeFFA.js` | FFA multiplayer + local sessions — host-authoritative, client prediction, team/elimination, AI bots, lobby, round flow, `startLocalFFA()` for training range |
 | `ffaScoreboard.js` | Scoreboard overlay (Tab key) and post-match results |
 | `game.js` | Bootstrap: creates `scene`/`camera`/`renderer`, master render loop, first-person weapon viewmodel |
 | `devConsole.js` | Dev console: god mode, hitbox viz, spectator cam (toggle with 'C') |
@@ -106,8 +106,8 @@ input.js → environment.js →
 player.js → arenaBuilder.js → arenaCompetitive.js → arenaTraining.js →
 mapFormat.js → menuNavigation.js → mapEditor.js →
 projectiles.js → weaponModifiers.js → aiOpponent.js → trainingBot.js →
-modeTraining.js →
+modeTraining.js → modeFFA.js →
 menuBuilder.js → devAudioManager.js → devSplitScreen.js → devHeroEditor.js → devConsole.js → devApp.js
 ```
 
-Note: dev.html omits `modeFFA.js`, `ffaScoreboard.js`, `mapThumbnail.js`, and `game.js` (replaced by dev-specific bootstrap). It adds `mapEditor.js`, `menuBuilder.js`, and other dev-only files.
+Note: dev.html omits `ffaScoreboard.js`, `mapThumbnail.js`, and `game.js` (replaced by dev-specific bootstrap). It includes `modeFFA.js` (required by `modeTraining.js` for `startLocalFFA()`). It adds `mapEditor.js`, `menuBuilder.js`, and other dev-only files.

@@ -601,7 +601,10 @@
       _teamSpawnIndex: {}, // { [team]: rotatingIndex }
       _remoteInputs: {},  // { [socketId]: latestInputPayload }
       _remoteInputPending: {}, // { [socketId]: { jump, reload, melee } }
-      _meleeSwingState: {} // { [socketId]: { swinging, swingEnd } }
+      _meleeSwingState: {}, // { [socketId]: { swinging, swingEnd } }
+      trainingMode: false,
+      allowHeroSwitch: false,
+      trainingEntities: null  // static target objects array (training mode only)
     };
   }
 
@@ -644,6 +647,7 @@
   function respawnPlayer(id) {
     if (!state || !state.players[id]) return;
     var entry = state.players[id];
+    if (entry.isTrainingBot) return; // training bots handle own respawn
     // Clean up Drone Pilot state on respawn
     if (entry.entity && entry.entity._dpCC && typeof window._dpFullCleanup === 'function') {
       window._dpFullCleanup(entry.entity);
@@ -977,6 +981,14 @@
         if (state.mode === 'tdm' && excludeTeam && entry.team === excludeTeam) continue;
         results.push({ entity: entry.entity, id: ids[i], team: entry.team || 0 });
       }
+      // Training mode: include static targets
+      if (state.trainingEntities) {
+        for (var ti = 0; ti < state.trainingEntities.length; ti++) {
+          var te = state.trainingEntities[ti];
+          if (!te.alive || te === excludeEntity) continue;
+          results.push({ entity: te, id: 'target_' + ti, team: 0 });
+        }
+      }
       return results;
     };
     window.registerHitCandidateProvider(_ffaHitProvider);
@@ -1084,7 +1096,17 @@
             break;
           }
         }
-        if (!victimEntry || !victimEntry.entity.alive) return;
+        if (!victimEntry) {
+          // Non-player entity (static training target, deployable, etc.)
+          var ent = target.entity || target;
+          if (typeof ent.takeDamage === 'function') ent.takeDamage(totalDamage);
+          else if (typeof ent.onHit === 'function') ent.onHit();
+          if (id === state.localId && typeof playGameSound === 'function')
+            playGameSound('hit_marker', { headshot: (dmgMult || 1) > 1 });
+          if (id === state.localId) updateHUDForLocalPlayer();
+          return;
+        }
+        if (!victimEntry.entity.alive) return;
 
         victimEntry.entity.takeDamage(totalDamage);
         if (id === state.localId && typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: (dmgMult || 1) > 1 });
@@ -1186,7 +1208,18 @@
             break;
           }
         }
-        if (!victimEntry || !victimEntry.entity.alive) return;
+        if (!victimEntry) {
+          // Non-player entity (static training target, deployable, etc.)
+          var ent = target.entity || target;
+          var _mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
+          if (typeof ent.takeDamage === 'function') ent.takeDamage(w.damage * _mult);
+          else if (typeof ent.onHit === 'function') ent.onHit();
+          if (id === state.localId && typeof playGameSound === 'function')
+            playGameSound('hit_marker', { headshot: _mult > 1 });
+          if (id === state.localId) updateHUDForLocalPlayer();
+          return;
+        }
+        if (!victimEntry.entity.alive) return;
         if (window.devGodMode && victimId === state.localId) return;
 
         var mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
@@ -1406,6 +1439,30 @@
     }
   }
 
+  // ── Training Entity Tick ──
+
+  function tickTrainingBots(dt) {
+    if (!state || !state.trainingMode) return;
+    var ids = Object.keys(state.players);
+    for (var i = 0; i < ids.length; i++) {
+      var entry = state.players[ids[i]];
+      if (!entry || !entry.isTrainingBot || !entry.trainingBot) continue;
+      entry.trainingBot.update(dt, camera.position);
+      entry.alive = entry.trainingBot.alive;
+      // Reset kill-counted flag on respawn
+      if (entry.trainingBot.alive) {
+        entry.trainingBot._countedKill = false;
+      }
+    }
+  }
+
+  function tickTrainingTargets() {
+    if (!state || !state.trainingEntities) return;
+    for (var i = 0; i < state.trainingEntities.length; i++) {
+      state.trainingEntities[i].update();
+    }
+  }
+
   // ── Host Tick ──
 
   function simulateHostTick(dt) {
@@ -1431,6 +1488,8 @@
 
       // AI players are updated via tickAIPlayers() — skip regular input/physics
       if (entry.isAI) continue;
+      // Training bots are updated via tickTrainingBots() — skip regular input/physics
+      if (entry.isTrainingBot) continue;
 
       // Apply local or remote input
       if (id === state.localId) {
@@ -1529,12 +1588,17 @@
       tickAIPlayers(dt);
     }
 
+    // Phase 1b2: Training bot patrol + physics (training mode only)
+    tickTrainingBots(dt);
+    // Phase 1b3: Training target respawn timers (training mode only)
+    tickTrainingTargets();
+
     // Phase 1c: Ability updates and activation for all players
     var dtMs = dt * 1000;
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
       var entry = state.players[id];
-      if (!entry || !entry.entity || !entry.entity.abilityManager) continue;
+      if (!entry || !entry.entity || !entry.entity.abilityManager || entry.isTrainingBot) continue;
       entry.entity.abilityManager.update(dtMs);
 
       // Initialize per-player secondary prev tracking
@@ -1558,6 +1622,7 @@
         var did = ids[i];
         var dEntry = state.players[did];
         if (!dEntry || !dEntry.entity) continue;
+        if (dEntry.isTrainingBot) continue; // training bots handle own death/respawn
         // Entity marked dead by takeDamage() but state entry still alive = missed death
         if (!dEntry.entity.alive && dEntry.alive) {
           dEntry.alive = false;
@@ -1605,7 +1670,7 @@
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
       var entry = state.players[id];
-      if (!entry || !entry.entity || !entry.alive || entry.isAI) continue;
+      if (!entry || !entry.entity || !entry.alive || entry.isAI || entry.isTrainingBot) continue;
       // isMelee weapons: V-key triggers weapon fire (same as left-click)
       if (entry.entity.weapon && entry.entity.weapon.isMelee && entry.entity.input.meleeDown) {
         entry.entity.input.fireDown = true;
@@ -1649,7 +1714,15 @@
     // Phase 5b: Weapon modifier overlay updates (lifesteal stack indicators)
     if (window.updateWeaponModifierOverlays) {
       window.updateWeaponModifierOverlays(state.localId, function (vid) {
-        var e = state.players[vid]; return e ? e.entity : null;
+        var e = state.players[vid];
+        if (e) return e.entity;
+        // Training bot IDs like 'bot_0' resolved via trainingBot.player
+        if (state.trainingMode && vid.indexOf('bot_') === 0) {
+          var idx = parseInt(vid.substring(4), 10);
+          var bEntry = state.players['tbot_' + idx];
+          return (bEntry && bEntry.trainingBot && bEntry.trainingBot.alive) ? bEntry.trainingBot.player : null;
+        }
+        return null;
       }, camera.position, state.arena ? state.arena.solids : null);
     }
 
@@ -2998,6 +3071,206 @@
     if (socket) socket.emit('startRound', { seconds: COUNTDOWN_SECONDS });
   };
 
+  // ── Local FFA (Training Range via FFA tick loop) ──
+
+  window.startLocalFFA = function (settings) {
+    if (window.ffaActive) { try { stopFFAInternal(); } catch (e) {} }
+    if (window.trainingRangeActive && typeof window.stopTrainingRangeInternal === 'function') {
+      try { window.stopTrainingRangeInternal(false); } catch (e) {}
+    }
+
+    socket = null; // no networking for local sessions
+
+    var mapName = settings && settings.mapName;
+    var preloadedMapData = settings && settings.mapData;
+
+    function doLocal(mapData) {
+      startLocalFFASession(settings || {}, mapData);
+    }
+
+    // Accept pre-built arena and entities for fallback case
+    if (settings && settings._prebuiltArena) {
+      startLocalFFASession(settings, null);
+      return;
+    }
+
+    if (preloadedMapData) {
+      try { doLocal(preloadedMapData); } catch (err) { console.error('Local FFA session start failed:', err); }
+    } else if (mapName && typeof window.fetchMapData === 'function') {
+      window.fetchMapData(mapName).then(doLocal).catch(function (err) {
+        console.warn('Local FFA: failed to load map "' + mapName + '"', err);
+        // Signal failure so modeTraining adapter can use its own fallback
+        if (settings && settings._onMapFail) settings._onMapFail();
+      });
+    } else {
+      doLocal(null);
+    }
+  };
+
+  function startLocalFFASession(settings, mapData) {
+    // Defensive cleanup: remove any leftover arena groups from the scene
+    if (typeof scene !== 'undefined' && scene) {
+      for (var ci = scene.children.length - 1; ci >= 0; ci--) {
+        var cname = scene.children[ci].name;
+        if (cname === 'PaintballArena' || cname === 'TrainingRangeArena') {
+          scene.remove(scene.children[ci]);
+        }
+      }
+    }
+
+    state = newState(settings);
+    state.isHost = true;
+    state.localId = '_local';
+    state.trainingMode = !!(settings && settings.trainingMode);
+    state.allowHeroSwitch = !!(settings && settings.allowHeroSwitch);
+
+    // Build arena
+    if (settings && settings._prebuiltArena) {
+      state.arena = settings._prebuiltArena;
+    } else {
+      var gameMode = 'ffa';
+      state.arena = (mapData && typeof buildArenaFromMap === 'function')
+        ? buildArenaFromMap(mapData, gameMode)
+        : (typeof buildArenaFromMap === 'function' ? buildArenaFromMap(getDefaultMapData(), gameMode) : buildPaintballArenaSymmetric());
+    }
+
+    // Populate spawnsFFA
+    state.spawnsFFA = [];
+    if (state.arena.spawnsList && state.arena.spawnsList.length > 0) {
+      for (var si = 0; si < state.arena.spawnsList.length; si++) {
+        var sp = state.arena.spawnsList[si];
+        state.spawnsFFA.push({
+          position: new THREE.Vector3(sp.position[0], sp.position[1] || 0, sp.position[2]),
+          team: sp.team || 0
+        });
+      }
+    }
+    if (state.spawnsFFA.length === 0 && state.arena.spawns) {
+      state.spawnsFFA = [
+        { position: state.arena.spawns.A.clone(), team: 0 },
+        { position: state.arena.spawns.B ? state.arena.spawns.B.clone() : state.arena.spawns.A.clone(), team: 0 }
+      ];
+    }
+
+    // Create local player
+    _colorIdx = 0;
+    var spawnPos = getSpawnPosition(state._spawnIndex++);
+    var localPlayer = createPlayerInstance({
+      position: spawnPos,
+      color: 0x66ffcc,
+      cameraAttached: true
+    });
+
+    // Apply requested hero
+    var heroId = (settings && settings._heroId) || (typeof window.getCurrentHeroId === 'function' ? window.getCurrentHeroId() : 'marksman');
+    applyHeroWeapon(localPlayer, heroId);
+
+    state.players[state.localId] = {
+      entity: localPlayer,
+      heroId: heroId,
+      alive: true,
+      isAI: false,
+      respawnAt: 0,
+      team: 0,
+      name: 'Player'
+    };
+    state.match.scores[state.localId] = { kills: 0, deaths: 0 };
+    state._meleeSwingState[state.localId] = { swinging: false, swingEnd: 0 };
+
+    // Build training entities if in training mode
+    if (state.trainingMode) {
+      var trainingResult = null;
+
+      if (settings._prebuiltTargets || settings._prebuiltBots) {
+        // Pre-built entities from fallback arena
+        trainingResult = {
+          targets: settings._prebuiltTargets || [],
+          bots: settings._prebuiltBots || []
+        };
+      } else if (typeof window._buildTrainingEntities === 'function' && mapData) {
+        trainingResult = window._buildTrainingEntities(mapData, state.arena);
+      }
+
+      if (trainingResult) {
+        // Register static targets
+        state.trainingEntities = trainingResult.targets;
+
+        // Register training bots as player entries
+        for (var bi = 0; bi < trainingResult.bots.length; bi++) {
+          var bot = trainingResult.bots[bi];
+          var botId = 'tbot_' + bi;
+          state.players[botId] = {
+            entity: bot.player,
+            heroId: bot.heroId || 'marksman',
+            alive: bot.alive,
+            isAI: false,
+            isTrainingBot: true,
+            trainingBot: bot,
+            respawnAt: 0,
+            team: 0
+          };
+          state._meleeSwingState[botId] = { swinging: false, swingEnd: 0 };
+        }
+      }
+    }
+
+    // Override match settings for local/training mode
+    state.match.killLimit = (settings && settings.killLimit !== undefined) ? settings.killLimit : Infinity;
+    state.match.roundsToWin = 1;
+    state.inputEnabled = true;
+    state.match.roundActive = true;
+
+    // Setup HUD
+    setHUDVisible(true);
+    showOnlyMenu(null);
+    showFFAHUD(true);
+    setCrosshairDimmed(false);
+    setCrosshairSpread(0);
+    sharedSetMeleeOnlyHUD(!!localPlayer.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+    updateHUDForLocalPlayer();
+
+    if (renderer && renderer.domElement && renderer.domElement.requestPointerLock) {
+      renderer.domElement.requestPointerLock();
+    }
+
+    // Sync camera to spawn
+    localPlayer.syncCameraFromPlayer();
+    camera.rotation.x = 0;
+    camera.rotation.z = 0;
+
+    window.ffaActive = true;
+    _registerFFAHitProvider();
+    state.lastTs = 0;
+    lastSnapshotMs = 0;
+    state.loopHandle = requestAnimationFrame(tick);
+
+    // Install weapon modifier damage hook if weapon has lifestealStacks
+    if (localPlayer.weapon && localPlayer.weapon.lifestealStacks && window.installWeaponModDamageHook) {
+      window.installWeaponModDamageHook(localPlayer, '_local', function (victimEntity) {
+        var vids = Object.keys(state.players);
+        for (var j = 0; j < vids.length; j++) {
+          if (state.players[vids[j]] && state.players[vids[j]].entity === victimEntity) return vids[j];
+        }
+        return null;
+      });
+    }
+  }
+
+  // ── Training Mode: Hero Switching ──
+  window.switchFFAHero = function (heroId) {
+    if (!state || !state.allowHeroSwitch) return;
+    var entry = state.players[state.localId];
+    if (!entry || !entry.entity) return;
+    if (typeof window._dpFullCleanup === 'function') window._dpFullCleanup(entry.entity);
+    applyHeroWeapon(entry.entity, heroId);
+    entry.heroId = heroId;
+    sharedSetMeleeOnlyHUD(!!entry.entity.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
+    // Reset weapon modifier stacks and reinstall hook for new hero
+    if (window.clearWeaponModifierStacks) window.clearWeaponModifierStacks();
+    if (window.cleanupWeaponModifierOverlays) window.cleanupWeaponModifierOverlays();
+    updateHUDForLocalPlayer();
+  };
+
   window.stopFFAInternal = function () {
     try { if (socket && state) socket.emit('leaveRoom'); } catch (e) {}
     if (state && state.loopHandle) {
@@ -3035,8 +3308,16 @@
         }
         if (entry && entry.aiInstance) {
           try { entry.aiInstance.destroy(); } catch (e) { console.warn('ffa: ai.destroy failed:', e); }
+        } else if (entry && entry.isTrainingBot && entry.trainingBot) {
+          try { entry.trainingBot.destroy(); } catch (e) { console.warn('ffa: trainingBot.destroy failed:', e); }
         } else if (entry && entry.entity) {
           try { entry.entity.destroy(); } catch (e) { console.warn('ffa: player.destroy failed:', e); }
+        }
+      }
+      // Destroy training entities (static targets)
+      if (state.trainingEntities) {
+        for (var te = 0; te < state.trainingEntities.length; te++) {
+          try { state.trainingEntities[te].destroy(); } catch (e) {}
         }
       }
       if (state.arena && state.arena.group && state.arena.group.parent) {
@@ -3068,6 +3349,7 @@
 
     _unregisterFFAHitProvider();
     window.ffaActive = false;
+    window.trainingRangeActive = false;
     if (typeof window.stopFFAScoreboardPolling === 'function') window.stopFFAScoreboardPolling();
     lastSnapshotMs = 0;
     state = null;
