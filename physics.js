@@ -40,6 +40,15 @@
 
 // Inputs are kept in input.js (WASD, Shift, Space). This file focuses on physics only.
 
+// NODE INTEROP. This file is a plain <script> in the browser and is also require()d by Node
+// tests and by validate.js tier 1. It touches THREE and the DOM only INSIDE functions, so it
+// loads cleanly with neither present — which means a validator can ask THE REAL ENGINE whether
+// a point is solid instead of re-implementing a copy of it that drifts. (A hand-rolled AABB
+// copy already shipped that ignored cylinder colliders entirely — no amount of tuning its
+// constant would have caught a spawn inside a Tower.json cylinder. The engine knows; the copy
+// cannot.) In the browser this is a no-op; the real window is untouched.
+if (typeof window === 'undefined') { globalThis.window = {}; }
+
 // --- Vertical physics constants ---
 var GROUND_Y = -1;
 var GRAVITY = -20;
@@ -697,6 +706,10 @@ window.clampToArenaBounds = clampToArenaBounds;
 // number — call isPointClear() and let the engine answer, so you can never drift from it.
 window.PLAYER_RADIUS = PLAYER_RADIUS;
 window.isPointClear = isPointClear;
+
+// Node: `const physics = require('./physics.js')` gives the same surface as `window` does in the
+// browser — one engine, one set of numbers, for the game AND its validators. Browser: no-op.
+if (typeof module !== 'undefined' && module.exports) module.exports = window;
 // Ability-driven displacement MUST go through this rather than writing position directly,
 // or it bypasses collision and tunnels through walls at high speed / low framerate.
 window.moveWithCollisions = moveWithCollisions;
