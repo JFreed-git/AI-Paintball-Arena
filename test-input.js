@@ -13,8 +13,12 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-/* ── Minimal browser stubs: enough to evaluate input.js, nothing more ── */
-function makeSandbox() {
+/* ── Minimal browser stubs: enough to evaluate input.js, nothing more ──
+ *
+ * srcOverride lets a test evaluate a TRANSFORMED input.js (e.g. wrapped in an IIFE) in the
+ * same sandbox. Default: read the real file.
+ */
+function makeSandbox(srcOverride) {
   const store = {};
   const localStorage = {
     getItem: (k) => (k in store ? store[k] : null),
@@ -42,7 +46,7 @@ function makeSandbox() {
   // Optional path arg lets us point the SAME tests at the pre-fix input.js and prove they
   // go red on it — a test that has never failed is not a test.
   const target = process.argv[2] || path.join(__dirname, 'input.js');
-  const src = fs.readFileSync(target, 'utf8');
+  const src = (srcOverride !== undefined) ? srcOverride : fs.readFileSync(target, 'utf8');
   vm.runInContext(src, sandbox, { filename: target });
   return sandbox;
 }
@@ -155,31 +159,63 @@ test('H12: resetInputState zeroes every field, including the one-shots', (w) => 
   }
 });
 
-/* ── H3: a key HELD when an overlay opens must not keep driving the player ── */
+/* ── H3: a key HELD when an overlay opens must not keep driving the player ──
+ *
+ * These drive the overlay through setGameplayInputBlocked() — the SAME call menuNavigation.js
+ * makes on open/close (057) — rather than poking isSettingsOpen directly. That distinction
+ * matters: an earlier version poked the flag, which skipped the block's resetInputState()
+ * flush, and so the test "proved" that held input RESUMES when the overlay closes. It does
+ * not, and it must not: the flush is what stops a key held at open-time from latching.
+ * Flush and resume are mutually exclusive. Poking the flag tested a system that doesn't exist.
+ */
 test('H3: a key held BEFORE the settings overlay opens stops driving the player', (w) => {
   press(w, 'KeyW');
   eq(w.getInputState().moveZ, 1, 'precondition: W held in a live match drives moveZ');
 
   // The overlay opens while W is still physically down. The keydown gate cannot help here —
   // the press already happened — so the tick must not be handed the stale input.
+  w.setGameplayInputBlocked('settings', true);
   w.isSettingsOpen = () => true;
 
   eq(w.isGameplayInputLive(), false, 'input must not be live while settings is open');
   eq(w.getInputState().moveZ, 0, 'player kept walking with the settings menu open');
   eq(w.getInputState().fireDown, false, 'player kept firing with the settings menu open');
 
-  // Closing it hands control straight back — the key is still genuinely held.
+  // Closing it does NOT hand back the stale hold: opening flushed it. The player has to
+  // press W again. This is the anti-latch guarantee, and it is the whole point.
+  w.setGameplayInputBlocked('settings', false);
   w.isSettingsOpen = () => false;
-  eq(w.getInputState().moveZ, 1, 'input should resume when the overlay closes');
+  eq(w.getInputState().moveZ, 0, 'a key held across an overlay must NOT latch back on');
 });
 
-test('H3: one-shots are not consumed while an overlay is open (no queued ability on resume)', (w) => {
+test('H3: a one-shot armed before an overlay opens is flushed, not queued up', (w) => {
   press(w, 'KeyQ');           // ability1 armed
+  w.setGameplayInputBlocked('settings', true);
   w.isSettingsOpen = () => true;
   eq(w.getInputState().ability1, false, 'ability must not fire while settings is open');
+
+  w.setGameplayInputBlocked('settings', false);
   w.isSettingsOpen = () => false;
-  eq(w.getInputState().ability1, true, 'the still-armed one-shot resolves once on resume');
-  eq(w.getInputState().ability1, false, 'and is consumed exactly once');
+  eq(w.getInputState().ability1, false, 'a queued ability must not fire the instant the menu closes');
+});
+
+/* ── The cross-file export contract (the 052 pattern: my helper, someone else's call site) ──
+ *
+ * menuNavigation.js and heroSelectUI.js call these as window.*, every one behind a
+ * `typeof window.foo === 'function'` guard. input.js is the project's only non-IIFE file, so
+ * a top-level function declaration lands on window BY ACCIDENT. If this file is ever wrapped
+ * — the project's own stated convention — the implicit globals vanish, the typeof guards
+ * shrug, and the settings overlay silently stops blocking input. No throw. No red test.
+ * This test is the tripwire: it fails unless the name is assigned to window explicitly.
+ */
+test('exports: the cross-file singletons survive an IIFE wrap (explicit, not leaked)', () => {
+  const src = fs.readFileSync(process.argv[2] || path.join(__dirname, 'input.js'), 'utf8');
+  const wrapped = makeSandbox('(function(){\n' + src + '\n})();');
+  for (const name of ['isGameplayInputLive', 'resetInputState', 'setGameplayInputBlocked', 'requestGameplayPointerLock', 'getKeyLabelForAction']) {
+    eq(typeof wrapped[name], 'function',
+      'window.' + name + ' is an IMPLICIT global — it only exists because input.js is not an IIFE. ' +
+      'Its callers live in other files and guard with typeof, so this breaks SILENTLY. Assign it explicitly.');
+  }
 });
 
 /** Put the sandbox in a live match, so isGameplayInputLive() is true. */

@@ -15,7 +15,23 @@ pointer-lock bugs (see task 058).
 |-----|------|-------------|
 | `isGameplayInputLive()` | *"Should input drive the player right now?"* | Any tick, overlay, or handler deciding whether to act on input. **Do not invent another boolean.** |
 | `resetInputState()` | The only way to flush held input | Any time input could be stranded: overlay open, mode exit, death, focus loss |
+| `setGameplayInputBlocked(reason, blocked)` | The block registry `isGameplayInputLive()` consults | Opening/closing an overlay. Blocking also flushes held input, so a key down at open-time cannot latch |
 | `requestGameplayPointerLock()` | The only pointer-lock acquirer | Any time you want the cursor back. It refuses when no match is running |
+
+**These are assigned to `window` explicitly, and must stay that way.** `input.js` is the only
+file in the project not wrapped in an IIFE, so a top-level `function foo()` lands on `window`
+by accident. Their callers live in *other* files (`menuNavigation.js`, `heroSelectUI.js`) and
+every call is guarded with `typeof window.foo === 'function'` — so if this file is ever wrapped
+and the exports are left implicit, the guards shrug, **the settings overlay silently stops
+blocking input, and nothing throws.** `test-input.js` loads an IIFE-wrapped copy and asserts
+each name is still reachable; that test is the tripwire.
+
+An overlay blocks input; it does **not** pause the world. The mode tick keeps running, so bots
+still act while the settings menu is open. Input goes neutral — the game does not stop.
+
+There is no "resume on close": opening an overlay *flushes* held input on purpose, so a key
+held across it must be pressed again. Flushing and resuming are mutually exclusive and the
+flush is the one that prevents latched keys.
 
 `isGameplayInputLive()` returns true only while a mode is active **and** nothing is
 blocking: settings overlay, hero select, dev console, round transition, editor, or an

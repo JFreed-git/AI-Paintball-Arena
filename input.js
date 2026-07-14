@@ -154,8 +154,16 @@ function onMouseUpGeneric(e) { applyKeyUp('Mouse' + e.button); }
  * holding fire would keep the player shooting. Returning a neutral snapshot means the tick
  * cannot act on stale input no matter which path opened the overlay.
  *
- * The live INPUT_STATE is intentionally NOT cleared here: the keys are still physically
- * down, and their key-up must still resolve normally when the overlay closes.
+ * This returns a neutral COPY and does not clear the live INPUT_STATE, so a key-up that
+ * arrives while an overlay is open still resolves normally.
+ *
+ * It deliberately makes NO promise that held input "resumes" when the overlay closes.
+ * Overlay-open also runs setGameplayInputBlocked(reason, true) -> resetInputState(), which
+ * flushes held keys on purpose so a key down as the overlay opens cannot latch. Flushing
+ * and resuming are mutually exclusive, and the flush is the one we want: an earlier version
+ * of this comment claimed both, and a test was written that faithfully encoded the
+ * impossible half. The guarantee is "input goes neutral while an overlay is up" — nothing
+ * about what survives it.
  */
 function neutralInputState() {
   var out = {};
@@ -281,16 +289,22 @@ function onWindowResize() {
 /**
  * The ONE owner of "the player asked to pause".
  *
- * ESC has two possible entry points and we do not get to choose which one fires:
+ * ESC has two entry points and we do not get to choose which one fires:
  *  - the Escape keydown (onGlobalKeyDown), and
  *  - pointerlockchange, because the browser exits pointer lock on Escape itself.
- * Chrome does NOT deliver the Escape keydown that exits pointer lock, so in a live,
- * pointer-locked match ONLY the pointerlockchange path runs. The old code had the two
- * paths doing OPPOSITE things — keydown opened the settings overlay, while
- * pointerlockchange tore the match down and threw you back to the main menu — so the
- * documented ESC settings overlay was unreachable during a match.
  *
- * Both entry points now funnel here, so the behaviour is identical either way.
+ * Measured in a real pointer-locked Chrome, BOTH fire, in this order:
+ *   pointerlockchange(locked) -> keydown:Escape -> pointerlockchange(UNLOCKED)
+ * (An earlier review of this file claimed Chrome swallows the Escape keydown and that ESC
+ * therefore ejected you from the match. That was a hypothesis; it was tested and REFUTED.
+ * Do not reintroduce it — the browser does deliver the keydown.)
+ *
+ * The bug was never a missing event, it was two handlers disagreeing: keydown opened the
+ * settings overlay while pointerlockchange treated "unlocked" as "leave the match". They
+ * only produced the right outcome because keydown happens to land first. Behaviour that
+ * depends on event ordering is correct by luck, not by construction.
+ *
+ * Both entry points now funnel here, so the outcome is identical whichever one arrives.
  */
 function handleEscapeRequest() {
   var settingsOpen = (typeof window.isSettingsOpen === 'function') && window.isSettingsOpen();
@@ -559,6 +573,31 @@ function getKeyLabelForAction(action, value) {
   var codes = codesForAction(_keymap, action, value);
   return codes.length ? keyCodeToLabel(codes[0]) : '--';
 }
+
+/* ── EXPORTS ──
+ *
+ * These four are the cross-file contract: other modules call them as window.*, and their
+ * CALL SITES LIVE IN FILES THIS ONE DOES NOT OWN.
+ *   setGameplayInputBlocked   <- menuNavigation.js (settings overlay open/close)
+ *   requestGameplayPointerLock<- heroSelectUI.js
+ *   isGameplayInputLive       <- overlays/menus asking "may input drive the player?"
+ *   resetInputState           <- anything needing to flush held input
+ *
+ * They MUST be assigned explicitly, not left to leak. input.js is the only file in the
+ * project that is not wrapped in an IIFE, so a top-level `function foo()` currently lands
+ * on window by accident. Wrap this file — which is the project's own stated convention —
+ * and every one of these silently becomes undefined. Every caller guards with
+ * `typeof window.foo === 'function'`, so nothing throws and no test goes red: the settings
+ * overlay would simply stop blocking input and held keys would latch again. That is the
+ * exact bug tasks 057 and 058 exist to fix, resurrected in silence.
+ *
+ * Explicit assignment makes the export survive the wrap. See test-input.js's export-contract
+ * test, which fails if any name here regresses to an implicit global.
+ */
+window.isGameplayInputLive = isGameplayInputLive;
+window.resetInputState = resetInputState;
+window.setGameplayInputBlocked = setGameplayInputBlocked;
+window.requestGameplayPointerLock = requestGameplayPointerLock;
 
 // Exported as keyCodeToLabel, NOT codeToLabel: menuNavigation.js squats the latter as a
 // bare global, so `window.codeToLabel = ...` here would be silently overwritten when that
