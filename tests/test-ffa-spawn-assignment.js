@@ -83,6 +83,13 @@ const MIN_SEPARATION = 2.0;   // closer than this and players are inside one ano
 
 let failures = 0;
 let infraFailure = false;
+
+// A failure we have ALREADY recorded as a red must not be re-classified as infrastructure
+// by the outer catch. Without this sentinel, throwing to unwind after fail() would land in
+// the catch, set infraFailure, and exit 2 — laundering the very red we just recorded.
+class AssertionAlreadyRecorded extends Error {
+  constructor() { super('assertion already recorded as a red'); this.name = 'AssertionAlreadyRecorded'; }
+}
 function fail(msg) { failures++; console.log('  FAIL  ' + msg); }
 function pass(msg) { console.log('  ok    ' + msg); }
 
@@ -292,8 +299,31 @@ function classifyTimeout(r, pageErrors, label) {
     page.on('pageerror', e => loud.push(String(e)));
     page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') loud.push(m.text()); });
 
-    await page.goto('http://127.0.0.1:' + started.port, { waitUntil: 'networkidle2' });
-    await page.waitForFunction(() => typeof window.startFFAHost === 'function', { timeout: 20000 });
+    // THE DEADLINE YOU DID NOT WRITE. A bare page.goto()/waitForFunction()/launch() silently
+    // inherits puppeteer's 30s default — a race deadline nobody chose, that no grep for a
+    // number will ever find, and that fires as a plain throw on a loaded box. The reviewer
+    // proved this against THIS net. Every deadline here is now explicit and generous.
+    await page.goto('http://127.0.0.1:' + started.port,
+      { waitUntil: 'networkidle2', timeout: 60000 });
+
+    // Booting is a PRECONDITION, not a verdict — but "the game never defined startFFAHost"
+    // has two very different causes and they must not be conflated:
+    //   a script THREW and the module never registered  -> the GAME is broken   -> RED (1)
+    //   the box was too slow to finish loading          -> the BOX is broken    -> BLOCKED (2)
+    // The discriminator is the same one as everywhere else in this file: a slow box is
+    // SILENT; a broken game is not. Without this, a game that fails to boot — the exact
+    // frame-one crash that started this whole batch — would be filed as "the machine was busy".
+    try {
+      await page.waitForFunction(() => typeof window.startFFAHost === 'function', { timeout: 60000 });
+    } catch (e) {
+      const threw = loud.filter(m => /error|exception|throw/i.test(m));
+      if (threw.length) {
+        fail('THE GAME NEVER BOOTED: window.startFFAHost was never defined and the page THREW. ' +
+          'This is a RED — the game is broken, not the box: ' + threw[0]);
+        throw new AssertionAlreadyRecorded();
+      }
+      throw e;   // silent failure to boot -> genuinely BLOCKED (exit 2)
+    }
 
     // ── CASE A — enough spawns: nobody shares a point ────────────────────────────
     console.log('CASE A — ' + PLAYERS + ' players on ' + MAP + ' (needs >= ' + PLAYERS + ' spawns; task 060)');
@@ -428,6 +458,14 @@ function classifyTimeout(r, pageErrors, label) {
     // So infrastructure failure exits 2. It is still a HARD failure — never a skip, never a
     // pass — but it is a DIFFERENT hard failure, and a runner can say "the box was too
     // loaded" instead of "the spawn allocator is broken."
+    if (err instanceof AssertionAlreadyRecorded) {
+      // Already counted as a red. Do NOT touch infraFailure — that would launder it to exit 2.
+      console.error('\n(unwound after a recorded assertion failure — reporting as RED)');
+      console.log('\n' + 'FAIL' + ' — ' + failures + ' failure(s)');
+      if (browser) await browser.close();
+      if (started && started.server) started.server.kill();
+      process.exit(1);
+    }
     infraFailure = true;
     console.error('\nHARNESS COULD NOT COMPLETE (exit 2 — infrastructure, NOT an assertion failure).');
     console.error('  ' + err.message);
