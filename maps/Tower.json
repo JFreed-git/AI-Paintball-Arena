@@ -51,6 +51,42 @@
         "team": 2,
         "mirrorPairId": "smp_2",
         "mirrorAxis": "z"
+      },
+      {
+        "id": "spawn_7",
+        "position": [
+          -16,
+          0,
+          -41.5
+        ],
+        "team": 1
+      },
+      {
+        "id": "spawn_8",
+        "position": [
+          16,
+          0,
+          -41.5
+        ],
+        "team": 1
+      },
+      {
+        "id": "spawn_9",
+        "position": [
+          -16,
+          0,
+          41.5
+        ],
+        "team": 2
+      },
+      {
+        "id": "spawn_10",
+        "position": [
+          16,
+          0,
+          41.5
+        ],
+        "team": 2
       }
     ]
   },
@@ -387,5 +423,6 @@
   ],
   "supportedModes": [
     "tdm"
-  ]
+  ],
+  "maxPlayers": 8
 }
