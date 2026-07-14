@@ -61,54 +61,100 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
   let r;
 
   try {
-    const { page } = await newGamePage(browser, port, { shim: launched.needsShim, timeoutMs: T });
-    await waitInPage(page, 'typeof window.startFFAHost === "function"',
-      { timeoutMs: T, label: 'startFFAHost to be exposed' });
+    // ── THE LOCAL PLAYER'S SPAWN IS DEALT AT RANDOM, AND 2 OF THE 8 CARRY NO FACING.
+    // So on ~25% of runs the local would draw a facing-0 spawn and the CAMERA assertion —
+    // the operator's actual bug — could not discriminate: a rail-less build would produce
+    // the same yaw 0 and "pass".
+    //
+    // The tempting shortcut is to lean on the body-yaw result and reason "the camera is set
+    // by the same call, so it must be fine." THAT IS STANDARD 35, and it is exactly the
+    // reasoning that produced the mover seam. So instead: RE-DEAL until the local actually
+    // draws a spawn that can discriminate. Bounded — if it never happens, that is an
+    // honest exit 2, never a green.
+    const MAX_DEALS = 6;
+    for (let attempt = 1; attempt <= MAX_DEALS; attempt++) {
+      const { page } = await newGamePage(browser, port, { shim: launched.needsShim, timeoutMs: T });
+      await waitInPage(page, 'typeof window.startFFAHost === "function"',
+        { timeoutMs: T, label: 'startFFAHost to be exposed' });
 
-    await page.evaluate((cfg) => {
-      window.alert = function () {};
-      const aiConfigs = [];
-      for (let i = 0; i < cfg.bots; i++) {
-        aiConfigs.push({ heroId: cfg.hero, difficulty: 'Medium', name: '[AI] Bot ' + (i + 1) });
+      await page.evaluate((cfg) => {
+        window.alert = function () {};
+        const aiConfigs = [];
+        for (let i = 0; i < cfg.bots; i++) {
+          aiConfigs.push({ heroId: cfg.hero, difficulty: 'Medium', name: '[AI] Bot ' + (i + 1) });
+        }
+        window.startFFAHost('FACINGRAIL', { mapName: cfg.map, killLimit: 5, aiConfigs }, null);
+      }, { map: DRIVEN_MAP, hero: DRIVEN_HERO, bots: BOTS });
+
+      // POLL A POST-CONDITION, never a clock. And poll for something A BROKEN BUILD CAN STILL
+      // SATISFY: players existing and placed. A build with no rail places them fine — it just
+      // never turns them — so the bug reaches an ASSERTION instead of laundering into a timeout.
+      await waitInPage(page, `(function () {
+        var st = window.getFFAState && window.getFFAState();
+        if (!st || !st.players || !st.spawnsFFA || !st.spawnsFFA.length) return false;
+        var ids = Object.keys(st.players);
+        if (ids.length < ${BOTS + 1}) return false;
+        for (var i = 0; i < ids.length; i++) {
+          var e = st.players[ids[i]].entity;
+          if (!e || !e.position) return false;
+        }
+        return true;
+      })()`, { timeoutMs: T, label: 'all ' + (BOTS + 1) + ' players to exist and be placed' });
+
+      r = await page.evaluate(async (cfg) => {
+        const st = window.getFFAState();
+
+        // ── GROUND TRUTH COMES FROM THE MAP, NOT FROM THE GAME'S OWN SPAWN ARRAY. ─────────
+        // The first version of this net read the expected facing out of `st.spawnsFFA` —
+        // and that array is DOWNSTREAM of the rail under test. On a rail-less build the
+        // rebuild drops `facing`, so every expectation read back as null, nothing could
+        // discriminate, and THE BUG LAUNDERED ITSELF INTO exit 2 (Standard 29: "can the bug
+        // under test cause a BLOCKED? If yes, your poll is wrong."). It did — three times.
+        //
+        // So the oracle now asks the LOADER, which sits upstream of modeFFA entirely and
+        // cannot be silenced by the defect: fetchMapData + getMapSpawnsForMode are the same
+        // calls the map gate uses. A missing rail now produces a RED, which is the point.
+        const mapData = await window.fetchMapData(cfg.map);
+        const spawns = (window.getMapSpawnsForMode(mapData, cfg.mode) || []).map(s => ({
+          id: s.id,
+          x: s.position[0], z: s.position[2],
+          facing: (typeof s.facing === 'number' ? s.facing : 0)   // absent => 0 => today's behaviour
+        }));
+
+        const players = Object.keys(st.players).map(id => {
+          const e = st.players[id].entity;
+          return {
+            id,
+            isLocal: id === st.localId,
+            x: e.position.x, z: e.position.z,
+            yaw: (typeof e.yaw === 'number' ? e.yaw : null)
+          };
+        });
+
+        const cam = (typeof camera !== 'undefined' && camera) ? camera.rotation.y : null;
+        return { spawns, players, cameraYaw: cam };
+      }, { map: DRIVEN_MAP, mode: 'ffa' });
+      r.attempt = attempt;
+
+      // Did the local draw a spawn that can actually tell a railed build from a rail-less one?
+      const loc = r.players.filter(p => p.isLocal)[0];
+      const sp = loc && r.spawns.filter(s => Math.abs(s.x - loc.x) < 0.5 && Math.abs(s.z - loc.z) < 0.5)[0];
+      const localCanDiscriminate = sp && Math.abs(sp.facing) > EPS;
+
+      await page.close();
+      if (localCanDiscriminate) {
+        console.log('  (deal ' + attempt + ': the local player drew a spawn with a non-zero facing — ' +
+                    'the camera check can discriminate)');
+        break;
       }
-      window.startFFAHost('FACINGRAIL', { mapName: cfg.map, killLimit: 5, aiConfigs }, null);
-    }, { map: DRIVEN_MAP, hero: DRIVEN_HERO, bots: BOTS });
-
-    // POLL A POST-CONDITION, never a clock. And poll for something A BROKEN BUILD CAN STILL
-    // SATISFY: players existing and placed. A build with no rail places them fine — it just
-    // never turns them — so the bug reaches an ASSERTION instead of laundering into a timeout.
-    await waitInPage(page, `(function () {
-      var st = window.getFFAState && window.getFFAState();
-      if (!st || !st.players || !st.spawnsFFA || !st.spawnsFFA.length) return false;
-      var ids = Object.keys(st.players);
-      if (ids.length < ${BOTS + 1}) return false;
-      for (var i = 0; i < ids.length; i++) {
-        var e = st.players[ids[i]].entity;
-        if (!e || !e.position) return false;
+      if (attempt === MAX_DEALS) {
+        throw new Error('after ' + MAX_DEALS + ' deals the local player never drew a spawn with a ' +
+                        'non-zero facing, so the CAMERA assertion could never discriminate. ' +
+                        'Refusing to report a green on the operator\'s own bug.');
       }
-      return true;
-    })()`, { timeoutMs: T, label: 'all ' + (BOTS + 1) + ' players to exist and be placed' });
-
-    r = await page.evaluate(() => {
-      const st = window.getFFAState();
-      const spawns = st.spawnsFFA.map(s => ({
-        x: s.position.x, z: s.position.z,
-        facing: (typeof s.facing === 'number' ? s.facing : null)   // null = the field never arrived
-      }));
-
-      const players = Object.keys(st.players).map(id => {
-        const e = st.players[id].entity;
-        return {
-          id,
-          isLocal: id === st.localId,
-          x: e.position.x, z: e.position.z,
-          yaw: (typeof e.yaw === 'number' ? e.yaw : null)
-        };
-      });
-
-      const cam = (typeof camera !== 'undefined' && camera) ? camera.rotation.y : null;
-      return { spawns, players, cameraYaw: cam, mapName: st.mapName || null };
-    });
+      console.log('  (deal ' + attempt + ': local drew a facing-0 spawn — re-dealing, a green ' +
+                  'from this deal would prove nothing about the camera)');
+    }
 
   } finally {
     await browser.close();
@@ -124,7 +170,7 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
     const sp = r.spawns.filter(s => near(s.x, p.x) && near(s.z, p.z))[0];
     if (!sp) continue;            // offset/fallback placement — not an exact spawn, skip it
     matched++;
-    const want = sp.facing === null ? 0 : sp.facing;    // absent facing => 0 => today's behaviour
+    const want = sp.facing;   // from the MAP (upstream of the rail), never from the game state
     if (Math.abs(want) > EPS) discriminating++;         // a case a rail-less build CANNOT pass
     if (p.yaw === null || Math.abs(p.yaw - want) > EPS) {
       yawWrong.push({ id: p.id, want, got: p.yaw });
@@ -134,8 +180,8 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
 
   console.log('\n  map ' + DRIVEN_MAP + '   ' + r.players.length + ' players   ' +
               r.spawns.length + ' spawns   ' + matched + ' standing exactly on a spawn');
-  console.log('  spawns carrying a `facing` that reached the game: ' +
-              r.spawns.filter(s => s.facing !== null && Math.abs(s.facing) > EPS).length + '\n');
+  console.log('  spawns the MAP gives a non-zero `facing`: ' +
+              r.spawns.filter(s => Math.abs(s.facing) > EPS).length + '\n');
 
   // ── THE PRECONDITION, ASSERTED AND LOUD. A green must mean the hard path RAN.
   if (matched === 0) {
