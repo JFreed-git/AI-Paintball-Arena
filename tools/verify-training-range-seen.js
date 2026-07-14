@@ -51,6 +51,12 @@ const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
 // the negative control, and the day someone re-breaks the spawn this is what it will look like.
 const WALL_SPAWN = { x: -32, z: -41.5 };
 
+// A BUDGET, not a schedule: how long we keep ASKING before giving up. Nothing is measured when
+// it expires — a poll that times out yields BLOCKED (exit 2), never a verdict. That is the whole
+// difference between this and the sleep it replaced: a sleep produces a NUMBER when it is too
+// short; a poll produces an ADMISSION.
+const SETTLE_MS = Number(process.env.SETTLE_MS || 15000);
+
 let failures = 0;
 const covered = [];
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -61,11 +67,30 @@ function check(name, ok, detail) {
 
 // Runs IN THE PAGE. Optionally teleports the player first, then reports, for every practice
 // target, whether it is in the camera frustum and whether the line to it is unobstructed.
-async function measure(page, teleport) {
-  return await page.evaluate(async (tp) => {
-    const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function measure(page, teleport, budgetMs) {
+  return await page.evaluate(async (tp, budget) => {
     const st = window.getTrainingRangeState && window.getTrainingRangeState();
     if (!st || !st.player) return { error: 'no player' };
+
+    // POLL A POSTCONDITION, NEVER SLEEP A BUDGET.
+    //
+    // This used to be `await sleep(250)` — "let the tick carry it into the camera". @worker-4
+    // measured the same subsystem taking ~535ms on a COLD CACHE, on this laptop, at 7am. So the
+    // sleep was already smaller than an observed delay, and on a slow box this net would have
+    // measured the camera BEFORE it moved and printed a confident, wrong number — a false RED with
+    // no symptom, in the file written to catch exactly that.
+    //
+    // A sleep answers "has enough time passed?", which is never the question. The question is
+    // "HAS THE CAMERA ACTUALLY MOVED?" — so ask THAT, every 16ms, until it is true or we run out
+    // of budget. Timing out here is BLOCKED (exit 2), not RED: the net never got to measure.
+    async function until(predicate, label) {
+      const deadline = performance.now() + budget;
+      while (performance.now() < deadline) {
+        if (predicate()) return true;
+        await new Promise(r => requestAnimationFrame(() => r()));
+      }
+      return label;   // truthy string == the thing that never became true
+    }
 
     if (tp) {
       // Move the PLAYER, not the camera: the local player is cameraAttached, so the tick drives
@@ -73,7 +98,23 @@ async function measure(page, teleport) {
       // and the "control" would silently measure the un-teleported view.
       st.player.position.x = tp.x;
       st.player.position.z = tp.z;
-      await sleep(250);   // let the real tick carry it into the camera
+      const near = () => Math.abs(window.camera.position.x - tp.x) < 0.05 &&
+                         Math.abs(window.camera.position.z - tp.z) < 0.05;
+      const failed = await until(near, 'the camera never followed the teleported player — the tick ' +
+                                       'did not carry the entity position into the camera');
+      if (failed !== true) return { error: failed };
+    } else {
+      // ARM A's settle, which was `sleep(1200)` — same disease, same cure. What we are actually
+      // waiting for is: the game has TICKED at least once with this player, and the camera has
+      // been driven to the player's spawn. Both are observable. Neither is a number of ms.
+      const ts0 = window.getFFAState().lastTs;
+      const ticked = () => window.getFFAState().lastTs !== ts0;
+      const synced = () => Math.abs(window.camera.position.x - st.player.position.x) < 0.05 &&
+                           Math.abs(window.camera.position.z - st.player.position.z) < 0.05;
+      const failed = await until(() => ticked() && synced(),
+        'the game never ticked with the camera synced to the player — a frozen loop, or the ' +
+        'camera is not attached. Either way no verdict about what the PLAYER sees is possible');
+      if (failed !== true) return { error: failed };
     }
 
     const cam = window.camera;
@@ -105,7 +146,7 @@ async function measure(page, teleport) {
       unoccluded: rows.filter(r => r.unoccluded).length,
       inFrustum: rows.filter(r => r.inFrustum).length
     };
-  }, teleport || null);
+  }, teleport || null, budgetMs || SETTLE_MS);
 }
 
 (async () => {
@@ -121,13 +162,29 @@ async function measure(page, teleport) {
     await waitInPage(page,
       '!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)',
       { timeoutMs: T, label: 'the training range to build a player' });
+    // WAIT FOR *BUILT*, NOT FOR *NON-EMPTY* — and the difference is the whole bug this net guards.
+    //
+    // `state.trainingEntities` starts as NULL (modeFFA:794) and is assigned at modeFFA:3487, which
+    // lives inside `fetchMapData(mapName).then(...)` (modeFFA:3391). So it is null until an async
+    // map fetch resolves, and a synchronous read is null 100% of the time, by construction.
+    // (@worker-4 and @worker-2 measured this independently; it already cost one net its life.)
+    //
+    // The trap I had written here was:  ((...trainingEntities) || []).length > 0
+    // That `|| []` LAUNDERS "the map has not loaded yet" INTO "the map loaded and is empty" — the
+    // exact `|| true` failure the crew has been finding all night, in the file I wrote to catch it.
+    // Its cost is precise and awful: on the ORIGINAL bug (`trainingTargets: []`), the predicate can
+    // never be satisfied, so this net TIMES OUT and reports exit 2 (COULD NOT FINISH) — never
+    // reaching the check below that exists to call that bug RED. The net would have gone BLOCKED on
+    // the one defect it was written for, and BLOCKED is not RED.
+    //
+    //   null  -> not built yet          -> keep waiting; on timeout, exit 2 (BLOCKED). Honest.
+    //   []    -> built, and it is EMPTY -> proceed, and let the assertion below call it RED.
     await waitInPage(page,
-      '((window.getFFAState().trainingEntities) || []).length > 0',
-      { timeoutMs: T, label: 'the training range to build its targets' });
-    await new Promise(r => setTimeout(r, 1200));   // let the spawn settle before we read the camera
+      'window.getFFAState().trainingEntities !== null && window.getFFAState().trainingEntities !== undefined',
+      { timeoutMs: T, label: 'the training range to BUILD its target list (null until the map fetch resolves)' });
 
     // ── ARM A: the shipped spawn. DO NOT TOUCH THE CAMERA. This is what the operator sees.
-    const a = await measure(page, null);
+    const a = await measure(page, null, SETTLE_MS);
     if (a.error) throw new Error('arm A: ' + a.error);
     console.log('\n  ARM A — the shipped spawn (' + a.camXZ.join(', ') + '), camera untouched:');
     console.log('    targets ' + a.total + '   in frustum ' + a.inFrustum +
@@ -142,17 +199,28 @@ async function measure(page, teleport) {
 
     // ── ARM B: THE NEGATIVE CONTROL. Put the player back on the historical wall spawn.
     // If this does not go to ZERO, the instrument cannot see the bug and Arm A proves nothing.
-    const b = await measure(page, WALL_SPAWN);
+    const b = await measure(page, WALL_SPAWN, SETTLE_MS);
     if (b.error) throw new Error('arm B: ' + b.error);
     console.log('\n  ARM B — negative control: teleported to the WALL spawn (' + b.camXZ.join(', ') + '):');
     console.log('    targets ' + b.total + '   in frustum ' + b.inFrustum +
                 '   unoccluded ' + b.unoccluded + '   \x1b[1mSEEN ' + b.seen + '/' + b.total + '\x1b[0m');
 
-    check('NEGATIVE CONTROL: the wall spawn sees nothing', b.seen === 0,
-          b.seen === 0
-            ? 'the gate goes RED on the bug it exists to catch — Arm A is therefore evidence'
-            : 'THE GATE IS BLIND. It reports ' + b.seen + ' targets visible FROM THE WALL. ' +
-              'Arm A\'s green is worthless and this net must not be trusted');
+    // THE CONTROL IS ITSELF VACUOUS ON AN EMPTY RANGE. `SEEN == 0 from the wall` is trivially true
+    // when there are NO TARGETS AT ALL — it would report a confident PASS while detecting nothing,
+    // which is the precise failure this net was written to make impossible. A control that greens
+    // when there is nothing to detect is not a control; it is a decoration. So it may only be ASKED
+    // when there is something to miss.
+    if (a.total === 0) {
+      console.log('\n  \x1b[33mNOT ASKED\x1b[0m NEGATIVE CONTROL — there are ZERO targets, so "sees ' +
+                  'nothing from the wall" is trivially true and proves nothing about this gate. ' +
+                  'The empty range is the finding; arm A already reported it.');
+    } else {
+      check('NEGATIVE CONTROL: the wall spawn sees nothing', b.seen === 0,
+            b.seen === 0
+              ? 'the gate goes RED on the bug it exists to catch — Arm A is therefore evidence'
+              : 'THE GATE IS BLIND. It reports ' + b.seen + ' targets visible FROM THE WALL. ' +
+                'Arm A\'s green is worthless and this net must not be trusted');
+    }
 
     // And the sharpest one: prove the occlusion-only check CANNOT tell these two apart. This is a
     // live, self-demonstrating refutation of the "line of sight: 9/9 CLEAR ✅" that certified the
@@ -163,7 +231,10 @@ async function measure(page, teleport) {
     // vacuous — so SAY THAT, and do not dress a degenerate comparison up as a second finding.
     // (Arm A has already failed loudly in that case; one bug should report as one failure.)
     const twoViews = a.camXZ[0] !== b.camXZ[0] || a.camXZ[1] !== b.camXZ[1];
-    if (!twoViews) {
+    if (a.total === 0) {
+      console.log('\n  \x1b[33mNOT ASKED\x1b[0m occlusion-vs-frustum discriminating power — ZERO targets. ' +
+                  'Both halves read 0 on an empty room, which compares nothing to nothing.');
+    } else if (!twoViews) {
       console.log('\n  \x1b[33mNOT ASKED\x1b[0m occlusion-vs-frustum discriminating power — the map\'s ' +
                   'spawn IS the wall spawn, so both arms measured the same point. Nothing to compare. ' +
                   '(That coincidence is itself the bug, and arm A already reported it.)');
