@@ -228,10 +228,25 @@ async function runMatch(page, mapName, total, mode, teams) {
     const DEADLINE = 30000;
     const t0 = Date.now();
     for (;;) {
+      // THE PRECONDITION IS "THE LOBBY SEATED EVERYONE", NOT "THE ROUND IS LIVE".
+      //
+      // I first gated on state.match.roundActive. It never fires here, and running the
+      // test is the only reason I know: roundActive is set in roundFlow's onReady (:437),
+      // a UI/round-start callback a headless spawn harness never drives. My net would have
+      // been a PERMANENT exit-2 BLOCKED in the runner — never green, never able to fail
+      // honestly either. It reported "the box is saturated" at load 5.7.
+      //
+      // The right gate is entity creation, and it is the right one on the merits, not just
+      // because it works: claimSpawn() is called DURING creation (modeFFA.js:812,
+      // `var spawnPos = claimSpawn(entry.team || 0, {})`). So the moment an entity exists,
+      // its spawn has already been claimed — the thing under test has RUN. And the lobby
+      // creates entities whether or not the allocator is correct, so this stays
+      // spawn-INDEPENDENT: a completely stacked lobby still satisfies it, and every way
+      // placement can be wrong is still an assertion below, never a timeout.
       const s0 = window.getFFAState();
-      const roundStarted = !!(s0 && s0.match && s0.match.roundActive);
+      const roundStarted = !!(s0 && s0.match && s0.match.roundActive);   // reported, not gated on
       const entities = (s0 && s0.players) ? Object.keys(s0.players).length : 0;
-      if (roundStarted && entities >= total) break;
+      if (entities >= total) break;
       if (Date.now() - t0 > DEADLINE) {
         return { preconditionTimedOut: true, roundStarted: roundStarted, entities: entities, expected: total };
       }
@@ -297,8 +312,8 @@ function closestPair(players) {
  * The discriminator is whether the PAGE THREW. A slow box is silent; a broken game is not.
  */
 function classifyTimeout(r, pageErrors, label) {
-  const detail = label + ': round started=' + r.roundStarted + ', entities=' + r.entities +
-    '/' + r.expected + ' after 30s';
+  const detail = label + ': entities=' + r.entities + '/' + r.expected +
+    ' after 30s (roundActive=' + r.roundStarted + ', reported only)';
   if (pageErrors.length) {
     fail('THE GAME THREW while starting the match — ' + detail +
       '. This is a RED, not a slow box: ' + pageErrors[0]);
@@ -364,9 +379,10 @@ function classifyTimeout(r, pageErrors, label) {
     const a = await runMatch(page, MAP, PLAYERS, 'ffa', null);
     if (a.preconditionTimedOut) {
       if (classifyTimeout(a, loud.filter(m => /error|exception|throw/i.test(m)), 'CASE A') === 'blocked') {
-        throw new Error('the match never started and the page threw nothing — the box is saturated, ' +
-          'not the game. CASE A: round started=' + a.roundStarted + ', entities=' + a.entities + '/' +
-          a.expected + '. Check load average; this is BLOCKED (exit 2), not a red.');
+        throw new Error('the lobby never seated all players and the page threw nothing. CASE A: ' +
+          'entities=' + a.entities + '/' + a.expected + ' after 30s. If the box is BUSY this is load. ' +
+          'IF THE BOX IS IDLE, THIS IS NOT LOAD — it is the harness, and it must be fixed rather than ' +
+          're-run. BLOCKED (exit 2).');
       }
     } else {
       // Entities exist but the spawn code never gave them a position: a REAL failure,
@@ -442,9 +458,9 @@ function classifyTimeout(r, pageErrors, label) {
     const b = await runMatch(page, MAP, OVERFLOW_PLAYERS, 'ffa', null);
     if (b.preconditionTimedOut) {
       if (classifyTimeout(b, loud.filter(m => /error|exception|throw/i.test(m)), 'CASE B') === 'blocked') {
-        throw new Error('the overflow match never started and the page threw nothing — saturated box, ' +
-          'not a game bug. CASE B: round started=' + b.roundStarted + ', entities=' + b.entities + '/' +
-          b.expected + '. BLOCKED (exit 2), not a red.');
+        throw new Error('the overflow lobby never seated all players and the page threw nothing. ' +
+          'CASE B: entities=' + b.entities + '/' + b.expected + '. If the box is idle this is the ' +
+          'harness, not load. BLOCKED (exit 2).');
       }
     }
     // If the precondition timed out AND classifyTimeout already made it red, b.players is
@@ -499,8 +515,9 @@ function classifyTimeout(r, pageErrors, label) {
 
     if (c.preconditionTimedOut) {
       if (classifyTimeout(c, loud.filter(m => /error|exception|throw/i.test(m)), 'CASE C') === 'blocked') {
-        throw new Error('the TDM match never started and the page threw nothing — saturated box, ' +
-          'not a game bug. BLOCKED (exit 2).');
+        throw new Error('the TDM lobby never seated all players and the page threw nothing. CASE C: ' +
+          'entities=' + c.entities + '/' + c.expected + '. If the box is idle this is the harness, ' +
+          'not load. BLOCKED (exit 2).');
       }
     } else {
       const authoredTdm = c.spawnPoints || [];
