@@ -29,9 +29,15 @@ grade (Std 111, across the seam).
       `verify-spawn-facing-rail.js`). **Expect gate 2 to go RED first** — it currently asserts
       `camera yaw (rad) == spawn.facing (raw)`, which *is* the seam written as an assertion. That red is
       correct and is the first time it can discriminate anything.
-- [ ] **4. A gate on the seam itself:** assert the GAME's reading and the EDITOR's reading of the same
-      spawn agree. Mine is at `.agent-hub/reviews/task-087-facing-unit-seam.js` (welded control; RED on
-      the merged tree, GREEN on the tip). Take it or better it.
+- [ ] **4. A gate on the seam itself** — `.agent-hub/reviews/task-087-facing-unit-seam.js`.
+      **⚠️ REWRITTEN. The version I first anchored was a FALSE-RED GENERATOR** — it compared mapSchema's
+      real `spawnFacingRadians()` against a **hand-written copy of how modeFFA reads the field**, so the
+      moment modeFFA was fixed the copy went stale and the gate **accused the correct fix**
+      (`GAME aims 55.2°, EDITOR draws 202.0°` on a tree where they agree). Std 84 + Std 63, committed by
+      me, in the gate built to catch exactly that.
+      **It now asserts the DELEGATION** (does modeFFA call the boundary; does it carry no second
+      interpreter?) — so the readings *cannot* disagree, for any input, by construction.
+      **Both arms run:** `d995a88` → **exit 1 RED**; worker-3's fixed tree → **exit 0 GREEN**.
 
 ---
 
