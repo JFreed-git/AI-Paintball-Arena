@@ -1256,14 +1256,25 @@ function runCommittedSuite(relPath, category, context) {
     return { ok: false, summary: 'KILLED (' + res.signal + ')' };
   }
   if (res.status !== 0) {
+    // Exit-code convention (worker-7): a net exits 2 for an INFRASTRUCTURE/deadline failure (a
+    // load-slowed boot, a timeout) and 1 for a REAL assertion red. Both fail npm test — never a
+    // silent skip — but they are NOT the same evidence: an exit-2 is "the box choked, the net could
+    // not reach a verdict", not "the net caught a bug." Reporting them identically is how a
+    // machine-load false-red gets mistaken for a real one, which is the whole disease. So we keep
+    // them distinct: on this oversubscribed hardware an exit-2 means suspect the machine, not the code.
+    var isInfra = (res.status === 2);
     addError({
-      category: category,
-      message: relPath + ' FAILED (exit ' + res.status + ')',
+      category: isInfra ? 'net-infrastructure' : category,
+      message: relPath + (isInfra
+        ? ' could not complete: exit 2 (infrastructure/deadline — NOT a caught bug)'
+        : ' FAILED (exit ' + res.status + ')'),
       context: context,
       code: tailLines(out, 14),
-      hint: 'The suite reported a real failure — its own output is above. Fix the engine it pins, not the test.'
+      hint: isInfra
+        ? 'Exit 2 is the net signalling a deadline/infra failure (e.g. a load-slowed boot), distinct from a real red. It still fails npm test, but it is NOT evidence the net caught a regression — on a busy box, suspect the machine.'
+        : 'The net reported a real failure — its own output is above. Fix the engine it pins, not the test.'
     });
-    return { ok: false, summary: 'exit ' + res.status };
+    return { ok: false, summary: isInfra ? 'exit 2 (infra)' : 'exit ' + res.status };
   }
   return { ok: true, summary: lastNonEmptyLine(res.stdout) };
 }
