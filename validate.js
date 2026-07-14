@@ -1029,13 +1029,19 @@ async function runFFABoot(page, collectedErrors) {
   var beforeCount = collectedErrors.length;
 
   // A synthetic click. It does NOT satisfy Pointer Lock — headless Chrome refuses the request even
-  // with a trusted mouse event — and I am leaving it in with an HONEST comment rather than a claim
-  // it doesn't earn. See the ffa-boot failure below: when the round goes live the game enables input,
-  // requests Pointer Lock, and the REJECTION IS UNHANDLED (NotAllowedError escapes as an uncaught
-  // page error). That is a real robustness gap in the product, not a harness artifact — a real player
-  // can refuse or drop pointer lock too — and it lives in input.js (worker-4's 058 swallows the
-  // SYNCHRONOUS throw but not the promise rejection). Reported, not filtered: an "expected failures"
-  // list is exactly where the next update3DHealthBar goes to hide.
+  // with a trusted mouse event — and it keeps an honest comment rather than a claim it doesn't earn.
+  //
+  // WHAT THIS NET OBSERVES, and nothing more: once the round goes live and input is enabled, an
+  // unhandled `NotAllowedError` from a Pointer Lock request escapes as an UNCAUGHT PAGE ERROR. That
+  // is a real unhandled rejection and the net stays RED on it — never filtered; an "expected failures"
+  // list is where the next update3DHealthBar goes to hide.
+  //
+  // WHAT THIS NET DOES **NOT** KNOW: which call site threw, or whether it can eject a real player.
+  // My first comment here blamed input.js — and input.js:219-222 handles BOTH failure modes correctly
+  // (try/catch AND a promise .catch). I asserted a mechanism I had not traced. worker-5 then showed
+  // the menuNavigation sites are event-context, so they cannot reach the tick's error boundary either.
+  // The observation is solid; every causal story told about it so far has been wrong. Owned by 081.
+  // DO NOT print a cause here. Report what happened and let the person with the debugger find why.
   await page.mouse.click(10, 10);
 
   // Boot a solo FFA host with a single AI bot. No existingSocket -> startFFAHost opens its
@@ -1499,12 +1505,25 @@ function deriveHeroIds() {
       .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
   } catch (e) { return []; }
 }
+// The map universe is NOT just the maps/ directory. `__default__` is a REAL, PLAYABLE map with NO
+// FILE: modeFFA.js:2634/2653/3324 all branch on `mapName !== '__default__'` to SKIP the fetch and
+// build the arena in code. It is what loads when the player picks nothing — very likely the
+// most-played map in the game. Derive it from the NAMESPACE THE GAME OWNS (the sentinel modeFFA
+// compares against), not from a directory listing, or the over-claim guard calls an honest net a liar
+// about the map the operator plays most.
 function deriveMapNames() {
+  var names = [];
   try {
-    return fs.readdirSync(path.join(ROOT, 'maps'))
+    names = fs.readdirSync(path.join(ROOT, 'maps'))
       .filter(function (f) { return /\.json$/.test(f); })
-      .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
-  } catch (e) { return []; }
+      .map(function (f) { return f.replace(/\.json$/, ''); });
+  } catch (e) { /* no maps dir — the built-in below is still real */ }
+  // Ask the PRODUCT, don't assume: only claim the built-in arena if modeFFA still names it.
+  try {
+    var modeSrc = fs.readFileSync(path.join(ROOT, 'modeFFA.js'), 'utf8');
+    if (modeSrc.indexOf("'__default__'") !== -1 && names.indexOf('__default__') === -1) names.push('__default__');
+  } catch (e) { /* modeFFA unreadable — a bigger problem than coverage, and other checks red on it */ }
+  return names.sort();
 }
 function deriveNetworkRoles() {
   // The network-role namespace the game OWNS is the `isHost` boolean (ffaState.isHost /
@@ -1521,9 +1540,22 @@ function deriveNetworkRoles() {
 // UNDER-claiming (that is the net's job: derive the line from the run). But it CAN catch a line that
 // claims coverage the product cannot HAVE: a declared value outside the derived universe is a
 // FABRICATED line — proof the author typed a value nothing ran — and that fails the run. A lying
-// coverage line is worse than none: its whole purpose is to be believed about coverage. The guard
-// runs ONLY against exactly-derived axes (heroes/maps from the filesystem, roles from the isHost
-// namespace, modes from state.mode) so a flag is never a derivation gap — it is always a real lie.
+// coverage line is worse than none: its whole purpose is to be believed about coverage.
+//
+// ⚠️ THIS COMMENT USED TO END: "the guard runs only against exactly-derived axes ... so a flag is
+// never a derivation gap — it is always a real lie." THAT IS FALSE, AND IT IS THE MOST DANGEROUS
+// SENTENCE I WROTE TONIGHT. It says: when the guard fires, DO NOT CHECK — the net lied. It converts
+// every hole in MY derivation into an accusation against SOMEBODY ELSE'S honest net.
+//
+// It nearly did exactly that. `deriveMapNames()` reads the maps/ DIRECTORY, so it can only ever see
+// maps that have a FILE. `__default__` is a REAL, PLAYABLE MAP — modeFFA.js:2634/2653/3324 branch on
+// it to skip the fetch and build the arena in code — and it is what loads when the player picks
+// nothing, so it is probably the most-played map in the game. It has no .json. worker-1's net
+// HONESTLY emitted MAPS=[__default__], and this guard would have called them a liar about it.
+//
+// A GUARD IS ONLY EVER AS TRUE AS THE UNIVERSE IT COMPARES AGAINST. When it fires, the FIRST
+// suspect is the derivation, not the declarer — because the guard's author (me) is the one who
+// decided what "real" means, and the net is the one that actually ran the game.
 var coverageDeclViolations = [];   // filled by checkCoverageDeclarations, printed by the aggregator
 var COVERAGE_AXIS_SINGULAR = { modes: 'mode', roles: 'network role', heroes: 'hero', maps: 'map' };
 function checkCoverageDeclarations() {
@@ -1817,8 +1849,16 @@ async function main() {
           file: ffile,
           line: fline,
           code: fcode,
-          context: 'FFA host boot with 1 AI bot',
-          hint: 'modeFFA.js host tick threw while a bot was alive — this is the class of crash npm test previously passed through.'
+          context: 'FFA live round on Arena: host + 3 AI bots, round armed via the hero-select click',
+          // DO NOT ASSERT A CAUSE HERE. This hint used to read "modeFFA.js host tick threw while a bot
+          // was alive" — printed on EVERY ffa-boot failure, whatever actually failed. It is a stack
+          // trace's job to say where; a hardcoded hint that names a file is a CAUSE INVENTED BY THE
+          // HARNESS, and it is indistinguishable from a real diagnosis to whoever reads the output at
+          // 3am. Tonight it would have sent someone into modeFFA's tick for an error thrown nowhere
+          // near it. Report the error and its real stack; say what was RUNNING, not what went wrong.
+          hint: 'An uncaught error escaped during a LIVE FFA round (round active, bots ticking) — a ' +
+                'path no test reached until the harness could run the game. Read the stack above: it, ' +
+                'not this hint, knows which call site threw.'
         });
       }
     }
