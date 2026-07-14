@@ -163,52 +163,22 @@
   // ── Normalize spawns to per-mode object format ──
   // Returns: { ffa: [{id, position, team}], tdm: [...], ... }
   // team is an integer: 0 = no team (any player), 1/2/3/4 = team-specific
-  // Handles three input formats:
-  //   1. Array (current format): wrap as { ffa: [...] }, convert team letters to numbers
-  //   2. Object with mode keys (new format): return as-is
-  //   3. Ancient {A:[x,y,z], B:[x,y,z]} format: convert to { ffa: [...] }
-
-  var _letterToTeam = { A: 1, B: 2, C: 3, D: 4 };
-
-  function _convertTeamToNumber(team) {
-    if (typeof team === 'number') return team;
-    if (typeof team === 'string' && _letterToTeam[team]) return _letterToTeam[team];
-    return 0;
-  }
+  //
+  // The logic lives in mapSchema.js, NOT here. It is pure data (no THREE), and
+  // validate.js requires it directly in Node to check maps/*.json without a
+  // browser. Duplicating it here is what let the editor and the validator
+  // disagree about what a map's spawns are, so this delegates instead.
+  //
+  // Note mapSchema.normalizeSpawns DROPS empty mode arrays: a mode with zero
+  // spawns is not a supported mode, and callers derive the lobby's mode list
+  // from Object.keys(normalizeSpawns(...)).
 
   window.normalizeSpawns = function (spawns) {
-    if (!spawns) return { ffa: [] };
-
-    // Case 1: Array (current format) — convert team letters to numbers, wrap as { ffa: [...] }
-    if (Array.isArray(spawns)) {
-      var converted = [];
-      for (var i = 0; i < spawns.length; i++) {
-        var sp = spawns[i];
-        converted.push({ id: sp.id, position: sp.position, team: _convertTeamToNumber(sp.team) });
-      }
-      return { ffa: converted };
+    if (!window.MapSchema) {
+      console.error("[mapFormat] mapSchema.js must load before mapFormat.js");
+      return { ffa: [] };
     }
-
-    // Object — check if new per-mode format or ancient {A:pos, B:pos}
-    var keys = Object.keys(spawns);
-    if (keys.length === 0) return { ffa: [] };
-
-    // Ancient format: keys are single uppercase letters (A, B, C, D)
-    if (/^[A-Z]$/.test(keys[0])) {
-      var arr = [];
-      var id = 1;
-      for (var k = 0; k < keys.length; k++) {
-        arr.push({
-          id: 'spawn_' + id++,
-          position: spawns[keys[k]].slice(),
-          team: _letterToTeam[keys[k]] || 0
-        });
-      }
-      return { ffa: arr };
-    }
-
-    // Case 2: New per-mode format — return as-is
-    return spawns;
+    return window.MapSchema.normalizeSpawns(spawns);
   };
 
   // supportedModes can be derived from Object.keys(normalizeSpawns(mapData.spawns))
@@ -217,7 +187,11 @@
     if (!mapData) return 2;
     var spawnsByMode = window.normalizeSpawns(mapData.spawns);
     if (mode) {
-      var modeSpawns = spawnsByMode[mode] || spawnsByMode.ffa || [];
+      // Test .length, not truthiness — an empty array is truthy, which made the
+      // ffa fallback below dead code and capped such maps at 2 players.
+      var modeSpawns = (spawnsByMode[mode] && spawnsByMode[mode].length)
+        ? spawnsByMode[mode]
+        : (spawnsByMode.ffa || []);
       return Math.max(2, modeSpawns.length);
     }
     // No mode: fall back to maxPlayers if set, otherwise max across all modes
@@ -234,11 +208,16 @@
   window.getMapSpawnsForMode = function (mapData, mode) {
     if (!mapData || !mapData.spawns) return [];
     var spawnsByMode = window.normalizeSpawns(mapData.spawns);
-    if (spawnsByMode[mode]) return spawnsByMode[mode];
-    if (spawnsByMode.ffa) return spawnsByMode.ffa;
-    // Fall back to first available mode
+    // Test .length, not truthiness. An empty array is truthy, so `if (byMode[mode])`
+    // returned [] and made every fallback below unreachable — the game then fell
+    // back to hardcoded spawn points that sit inside solid geometry on real maps.
+    if (spawnsByMode[mode] && spawnsByMode[mode].length) return spawnsByMode[mode];
+    if (spawnsByMode.ffa && spawnsByMode.ffa.length) return spawnsByMode.ffa;
+    // Fall back to the first mode that actually has spawns
     var keys = Object.keys(spawnsByMode);
-    if (keys.length > 0) return spawnsByMode[keys[0]];
+    for (var i = 0; i < keys.length; i++) {
+      if (spawnsByMode[keys[i]] && spawnsByMode[keys[i]].length) return spawnsByMode[keys[i]];
+    }
     return [];
   };
 
@@ -264,16 +243,27 @@
     // --- Ramp & Wedge: staircase approximation ---
     // Both use the same right-triangle ExtrudeGeometry. Staircase steps allow
     // walking up the slope while blocking side/back entry.
-    // Step count is dynamic: ceil(height / MAX_STEP_HEIGHT) so each step delta
-    // is at most 0.3m. The grounded Y-skip in resolveCollisions3D (feetY +
+    // Step count is dynamic: ceil(height / MAX_STEP_HEIGHT), so each step delta is
+    // at most one step-height. The grounded Y-skip in resolveCollisions3D (feetY +
     // MAX_STEP_HEIGHT >= box.max.y) lets players ascend smoothly.
     // No back wall — the tallest step blocks the steep face, and removing the
     // wall lets players transition smoothly onto adjacent blocks at the top.
+    //
+    // This reads MAX_STEP_HEIGHT straight from physics.js and THROWS if it is not
+    // there. It used to fall back to a literal 0.3. That fallback never fired (in
+    // index.html physics.js always loads first) and was still harmful: a plausible,
+    // never-executed copy of an engine constant is not dead code, it is a TEMPLATE —
+    // two separate workers read a `|| 0.3` out of physics.js this week and built the
+    // wrong player radius on top of it. Silently reshaping every ramp's collider off
+    // a stale guess is worse than refusing to build.
     if (obj.type === 'ramp' || obj.type === 'wedge') {
       var rsx = obj.size[0], rsy = obj.size[1], rsz = obj.size[2];
       var result = [];
-      var maxStep = (typeof window.MAX_STEP_HEIGHT === 'number') ? window.MAX_STEP_HEIGHT : 0.3;
-      var N = Math.max(5, Math.ceil(rsy / maxStep));
+      if (typeof window.MAX_STEP_HEIGHT !== 'number') {
+        throw new Error('mapFormat: physics.js MAX_STEP_HEIGHT is missing — cannot build ramp colliders. ' +
+          'physics.js must load before mapFormat.js.');
+      }
+      var N = Math.max(5, Math.ceil(rsy / window.MAX_STEP_HEIGHT));
 
       for (var i = 0; i < N; i++) {
         var stepHeight = rsy * (N - i - 1) / N;
@@ -395,6 +385,24 @@
 
   window.buildArenaFromMap = function (mapData, mode) {
     mode = mode || 'ffa';
+
+    // ── Fail BEFORE mutating the scene ──
+    // This used to dereference mapData.arena.* and obj.position/obj.size with no
+    // guards, so one malformed object threw a TypeError mid-build — *after*
+    // earlier objects had already been added — leaving a half-built arena and a
+    // dead match. The server accepts any JSON body for a map, so a truncated
+    // save or a hand-edited file is enough to trigger it. Now: a structurally
+    // unusable map throws with a message naming the problem, before anything is
+    // built; individual bad objects are skipped with a warning (a missing block
+    // is a far better outcome than a dead match).
+    if (!mapData || typeof mapData !== 'object') {
+      throw new Error('buildArenaFromMap: map data is missing or not an object');
+    }
+    if (!mapData.arena || typeof mapData.arena !== 'object') {
+      throw new Error('buildArenaFromMap: map "' + (mapData.name || '<unnamed>') +
+        '" has no arena block');
+    }
+
     var group = new THREE.Group();
     group.name = 'PaintballArena';
     var solids = [];
@@ -453,9 +461,41 @@
     addPerimeterWall( halfW, 0, 0.5, halfL * 2);
 
     // Build objects from map data
-    var objs = mapData.objects || [];
+    var objs = Array.isArray(mapData.objects) ? mapData.objects : [];
+    if (!Array.isArray(mapData.objects) && mapData.objects != null) {
+      console.warn('[mapFormat] map "' + (mapData.name || '<unnamed>') +
+        '": objects is not an array — building an empty arena');
+    }
+
+    // A map object needs a 3-number position, and the size-based types need a
+    // 3-number size. Anything else used to throw and kill the whole build.
+    function isVec3(a) {
+      return Array.isArray(a) && a.length >= 3 &&
+        typeof a[0] === 'number' && isFinite(a[0]) &&
+        typeof a[1] === 'number' && isFinite(a[1]) &&
+        typeof a[2] === 'number' && isFinite(a[2]);
+    }
+    var SIZED_TYPES = ['box', 'ramp', 'wedge', 'lshape', 'arch'];
+
     for (var i = 0; i < objs.length; i++) {
       var obj = objs[i];
+      var objLabel = (obj && obj.id) ? obj.id : ('objects[' + i + ']');
+
+      if (!obj || typeof obj !== 'object') {
+        console.warn('[mapFormat] skipping ' + objLabel + ': not an object');
+        continue;
+      }
+      if (!isVec3(obj.position)) {
+        console.warn('[mapFormat] skipping ' + objLabel + ' (' + obj.type +
+          '): position must be 3 finite numbers');
+        continue;
+      }
+      if (SIZED_TYPES.indexOf(obj.type) !== -1 && !isVec3(obj.size)) {
+        console.warn('[mapFormat] skipping ' + objLabel + ' (' + obj.type +
+          '): size must be 3 finite numbers');
+        continue;
+      }
+
       var mat = new THREE.MeshLambertMaterial({ color: obj.color || '#6B5B4F' });
       var mesh = null;
       var rotY = (obj.rotation || 0) * Math.PI / 180;
@@ -531,21 +571,28 @@
         mesh.position.set(obj.position[0], GROUND_Y + yOff, obj.position[2]);
       }
 
-      if (mesh) {
-        if (rotY !== 0) mesh.rotation.y = rotY;
-        // Apply mirror geometry flip for linked pairs
-        if (obj.mirrorFlip && obj.mirrorAxis) {
-          if (obj.mirrorAxis === 'z') mesh.scale.z = -1;
-          else if (obj.mirrorAxis === 'x') mesh.scale.x = -1;
-          mesh.material.side = THREE.DoubleSide;
-        }
-        mesh.userData.mapObj = obj;
-        group.add(mesh);
-        solids.push(mesh);
-        var meshColliders = window.computeColliderForMesh(mesh);
-        mesh.userData.colliderBoxes = meshColliders;
-        for (var ci = 0; ci < meshColliders.length; ci++) colliders.push(meshColliders[ci]);
+      if (!mesh) {
+        // Unknown type: previously a silent drop — the object stayed in the file,
+        // was saved back out, and was invisible, non-colliding and unselectable
+        // forever, with nothing anywhere saying so.
+        console.warn('[mapFormat] skipping ' + objLabel + ': unknown object type "' +
+          obj.type + '"');
+        continue;
       }
+
+      if (rotY !== 0) mesh.rotation.y = rotY;
+      // Apply mirror geometry flip for linked pairs
+      if (obj.mirrorFlip && obj.mirrorAxis) {
+        if (obj.mirrorAxis === 'z') mesh.scale.z = -1;
+        else if (obj.mirrorAxis === 'x') mesh.scale.x = -1;
+        mesh.material.side = THREE.DoubleSide;
+      }
+      mesh.userData.mapObj = obj;
+      group.add(mesh);
+      solids.push(mesh);
+      var meshColliders = window.computeColliderForMesh(mesh);
+      mesh.userData.colliderBoxes = meshColliders;
+      for (var ci = 0; ci < meshColliders.length; ci++) colliders.push(meshColliders[ci]);
     }
 
     // Spawns — normalize to per-mode object, get spawns for the active mode

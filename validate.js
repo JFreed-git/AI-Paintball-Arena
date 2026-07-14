@@ -26,6 +26,16 @@ const ROOT = __dirname;
 const HEROES_DIR = path.join(ROOT, 'heroes');
 const MAPS_DIR = path.join(ROOT, 'maps');
 const NODE = '/opt/homebrew/bin/node';
+
+// Pure-data map validator, shared with the browser (window.MapSchema). Requiring
+// it here is the whole point of keeping it free of THREE: every map in maps/ gets
+// fully checked in tier-1, with no browser and no Puppeteer.
+const MapSchema = require('./mapSchema.js');
+
+// The arena size the project is aiming at. A map that cannot seat this many
+// players is a WARNING, not an error — the shipped maps top out at 4 spawns and
+// authoring more is separate work. Detection now, so it can't be forgotten.
+const TARGET_PLAYERS = 8;
 const OVERLAY_IDS = ['teleportOverlay', 'pbChargeOverlay', 'meditateOverlay', 'firePoolOverlay'];
 
 // Browser/library globals that are NOT cross-module exports — skip these in ref checks
@@ -84,6 +94,18 @@ function addError(opts) {
     expected: opts.expected || null,
     found: opts.found || null,
     context: opts.context || null,
+    hint: opts.hint || null
+  });
+}
+
+// Non-fatal findings — reported, but they do not fail the run.
+const warnings = [];
+
+function addWarning(opts) {
+  warnings.push({
+    category: opts.category || 'unknown',
+    message: opts.message || '',
+    file: opts.file || null,
     hint: opts.hint || null
   });
 }
@@ -227,17 +249,25 @@ function runJSONValidation() {
       addError({ category: 'json-schema', message: 'Invalid JSON in ' + mf, file: mPath, found: e.message });
       continue;
     }
-    if (typeof mData.name !== 'string' || !mData.name) {
-      addError({ category: 'json-schema', message: mf + ' missing required field: name', file: mPath });
+    // Full map validation via mapSchema.js — the same pure-data module the
+    // browser loads, so the validator and the game can never disagree about
+    // whether a map is valid. This is what catches the class of bug where a
+    // spawn sits inside solid geometry (the old checks only verified that a
+    // `spawns` object existed at all, which an empty `ctf: []` satisfied).
+    var report = MapSchema.validateMap(mData, { targetPlayers: TARGET_PLAYERS });
+    for (var e = 0; e < report.errors.length; e++) {
+      addError({
+        category: 'map-schema',
+        message: mf + ': ' + report.errors[e].message,
+        file: mPath
+      });
     }
-    if (!mData.arena || typeof mData.arena.width !== 'number' || typeof mData.arena.length !== 'number') {
-      addError({ category: 'json-schema', message: mf + ' missing arena.width and/or arena.length', file: mPath });
-    }
-    if (!mData.spawns || typeof mData.spawns !== 'object' || Object.keys(mData.spawns).length === 0) {
-      addError({ category: 'json-schema', message: mf + ' missing spawns or spawns has no modes', file: mPath });
-    }
-    if (!Array.isArray(mData.objects)) {
-      addError({ category: 'json-schema', message: mf + ' missing objects array', file: mPath });
+    for (var w = 0; w < report.warnings.length; w++) {
+      addWarning({
+        category: 'map-schema',
+        message: mf + ': ' + report.warnings[w].message,
+        file: mPath
+      });
     }
     count++;
   }
@@ -284,6 +314,205 @@ function isSubsequence(subset, superset) {
     if (superset[i] === subset[j]) j++;
   }
   return j === subset.length;
+}
+
+// ── mapSchema self-tests ──────────────────────────────────────────────────────
+// Every error branch in mapSchema is dead code as far as the shipped maps are
+// concerned — all 6 of them are clean, so a validator that silently stopped
+// detecting anything would still go green. These fixtures exercise each error
+// code against a deliberately broken map, so the DETECTOR itself is tested, not
+// just the data. Pure Node, no browser.
+function checkMapSchemaSelfTests() {
+  var cases = 0;
+
+  // A minimal valid map: one box well away from the single spawn.
+  function baseMap() {
+    return {
+      name: 'fixture',
+      arena: { width: 40, length: 40 },
+      objects: [{ id: 'o1', type: 'box', position: [10, 0, 10], size: [2, 3, 2] }],
+      spawns: { ffa: [{ id: 's1', position: [-10, 0, -10], team: 0 }] }
+    };
+  }
+
+  function expectCode(label, mutate, code) {
+    cases++;
+    var m = baseMap();
+    mutate(m);
+    var report = MapSchema.validateMap(m);
+    var hit = report.errors.some(function (e) { return e.code === code; });
+    if (!hit) {
+      addError({
+        category: 'map-schema-selftest',
+        message: 'mapSchema failed to detect: ' + label,
+        expected: 'an error with code "' + code + '"',
+        found: report.errors.length ? report.errors.map(function (e) { return e.code; }).join(', ') : '(no errors at all)',
+        hint: 'The detector for this failure mode is broken — maps with this defect would now pass tier-1.'
+      });
+    }
+  }
+
+  // Sanity: the clean fixture must produce NO errors, or every case below is vacuous.
+  cases++;
+  var clean = MapSchema.validateMap(baseMap());
+  if (clean.errors.length) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'the clean fixture map does not validate — every other self-test is meaningless',
+      found: clean.errors.map(function (e) { return e.code + ': ' + e.message; }).join('; ')
+    });
+  }
+
+  expectCode('an empty spawn-mode array (the Arena ctf:[] bug)',
+    function (m) { m.spawns.ctf = []; }, 'spawns.mode.empty');
+
+  expectCode('a spawn inside solid geometry',
+    function (m) { m.spawns.ffa[0].position = [10, 0, 10]; }, 'spawn.inside_geometry');
+
+  expectCode('a spawn outside the arena bounds',
+    function (m) { m.spawns.ffa[0].position = [999, 0, 999]; }, 'spawn.out_of_bounds');
+
+  expectCode('a spawn below the floor',
+    function (m) { m.spawns.ffa[0].position = [-10, -5, -10]; }, 'spawn.below_ground');
+
+  expectCode('two spawns stacked on each other (the operator\'s bug)',
+    function (m) { m.spawns.ffa.push({ id: 's2', position: [-10, 0, -10], team: 0 }); }, 'spawn.stacked');
+
+  expectCode('supportedModes declaring a mode with no spawns',
+    function (m) { m.supportedModes = ['ffa', 'ctf']; }, 'supportedModes.unbacked');
+
+  expectCode('fewer spawns than the declared maxPlayers',
+    function (m) { m.maxPlayers = 8; }, 'spawns.below_declared_max');
+
+  expectCode('an unknown object type',
+    function (m) { m.objects[0].type = 'dodecahedron'; }, 'object.type.unknown');
+
+  expectCode('a malformed object position',
+    function (m) { m.objects[0].position = [1, 2]; }, 'object.position');
+
+  expectCode('a malformed object size',
+    function (m) { m.objects[0].size = ['big', 2, 2]; }, 'object.size');
+
+  expectCode('a duplicate object id',
+    function (m) { m.objects.push({ id: 'o1', type: 'box', position: [-5, 0, 5], size: [1, 1, 1] }); },
+    'object.id.duplicate');
+
+  expectCode('a missing arena block',
+    function (m) { delete m.arena; }, 'arena.missing');
+
+  // ── THE BOUNDARY. This is the bug, pinned, in pure Node. ───────────────────
+  // The fixture box spans x 9..11, so its face is at x=9 and the engine's player
+  // radius is 0.5. A spawn 0.4 from that face is EMBEDDED; a spawn 0.6 from it is
+  // CLEAR. Those two points are what the whole task turns on:
+  //
+  //   - mapSchema once carried its own PLAYER_RADIUS = 0.3 (copied from a
+  //     never-firing physics.js fallback that modelled the map editor's fly-camera).
+  //     At 0.3, the 0.4 spawn reads as CLEAR — and tier-1 waved through a spawn the
+  //     engine would immediately teleport the player out of. It shipped green.
+  //   - Both cases now route through physics.js isPointClear(), so this asserts the
+  //     ENGINE'S answer, not a re-derivation of it.
+  //
+  // Re-introduce ANY hand-rolled radius smaller than the engine's and the first case
+  // goes red. Make the validator paranoid (flag everything) and the second goes red.
+  // A test that only checks the real maps' spawns cannot do this — they all sit
+  // metres from geometry, so the entire 0.2m error band is invisible to them. That
+  // is exactly how the first version of this suite passed on broken code.
+  cases++;
+  var embedded = baseMap();
+  embedded.spawns.ffa[0].position = [8.6, 0, 10];        // 0.4 from the face: inside
+  if (!MapSchema.validateMap(embedded).errors.some(function (e) { return e.code === 'spawn.inside_geometry'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'a spawn 0.4m from a wall face was NOT flagged — the validator is using a player radius smaller than the engine\'s 0.5',
+      expected: 'spawn.inside_geometry (the engine pushes a player out at this distance)',
+      found: '(no error — certified as a valid spawn)',
+      hint: 'This is the exact defect that shipped: a 0.3 radius leaves a 0.2m ring around every collider where tier-1 says clear and the engine says embedded. Do not re-derive the radius — call physics.js isPointClear().'
+    });
+  }
+
+  cases++;
+  var clearance = baseMap();
+  clearance.spawns.ffa[0].position = [8.4, 0, 10];        // 0.6 from the face: clear
+  if (MapSchema.validateMap(clearance).errors.some(function (e) { return e.code === 'spawn.inside_geometry'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'a spawn 0.6m from a wall face WAS flagged as inside geometry — the validator is over-rejecting',
+      expected: 'no error (the engine leaves a player here alone)',
+      found: 'spawn.inside_geometry',
+      hint: 'A validator that rejects legal spawns is not "safe" — it makes map authors distrust it, and the next real hit gets ignored.'
+    });
+  }
+
+  // The copy must not grow back. mapSchema declaring its own physics constant is the
+  // root of every mapSchema bug in this task, and it is invisible at runtime — the
+  // validator keeps showing green while it drifts. So: check the SOURCE. A plausible
+  // value with no owner does not fail, it RECRUITS; the only reliable fix is that
+  // there is nowhere for it to live.
+  cases++;
+  var schemaSrc = fs.readFileSync(path.join(ROOT, 'mapSchema.js'), 'utf8');
+  var redeclared = ['PLAYER_RADIUS', 'EYE_HEIGHT', 'GROUND_Y', 'MAX_STEP_HEIGHT'].filter(function (k) {
+    // `var K = <number>` — a literal. `var K = engine().K` is the correct form and passes.
+    return new RegExp('\\b(var|let|const)\\s+' + k + '\\s*=\\s*-?[0-9.]+').test(schemaSrc);
+  });
+  if (redeclared.length) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'mapSchema.js re-declares engine physics constants as literals: ' + redeclared.join(', '),
+      expected: 'mapSchema owns no physics constants — it reads them from physics.js via engine()',
+      found: redeclared.join(', ') + ' assigned a numeric literal',
+      hint: 'physics.js is the sole authority. A second copy drifts silently and the validator then certifies wall-spawns while green. Use engine().<CONST>.'
+    });
+  }
+
+  // An object id that collides with Object.prototype must NOT report a phantom
+  // duplicate (the seen-set has to be prototype-free).
+  cases++;
+  var protoMap = baseMap();
+  protoMap.objects[0].id = 'constructor';
+  var protoReport = MapSchema.validateMap(protoMap);
+  if (protoReport.errors.some(function (e) { return e.code === 'object.id.duplicate'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'phantom duplicate-id error for an object id of "constructor"',
+      expected: 'no error — it is the only object with that id',
+      found: 'object.id.duplicate',
+      hint: 'The seen-id set is a bare {}; use Object.create(null) so Object.prototype keys are not truthy.'
+    });
+  }
+
+  // normalizeSpawns must PRESERVE unknown keys. The editor normalises on load and
+  // writes on save, so dropping mirrorPairId here permanently destroys a map's
+  // mirror links the first time someone opens and saves it.
+  cases++;
+  var rich = {
+    ffa: [{
+      id: 'spawn_1', position: [1, 0, 2], team: 'A',
+      mirrorPairId: 'smp_1', mirrorAxis: 'z', quadGroupId: 'qg_1', quadRole: 'rot90'
+    }]
+  };
+  var normed = MapSchema.normalizeSpawns(rich).ffa[0];
+  var lost = ['mirrorPairId', 'mirrorAxis', 'quadGroupId', 'quadRole'].filter(function (k) {
+    return normed[k] !== rich.ffa[0][k];
+  });
+  if (lost.length) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'normalizeSpawns DROPS spawn keys: ' + lost.join(', ') + ' — silent, permanent map data loss',
+      expected: 'every key preserved; only team coerced to a number',
+      found: 'lost ' + lost.join(', '),
+      hint: 'Copy the spawn object and override team; do not rebuild it from {id, position, team}.'
+    });
+  }
+  if (normed.team !== 1) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'normalizeSpawns did not coerce the legacy letter team "A" to 1',
+      expected: 'team === 1',
+      found: 'team === ' + JSON.stringify(normed.team)
+    });
+  }
+
+  return cases;
 }
 
 function checkScriptOrder() {
@@ -988,6 +1217,13 @@ async function main() {
   console.log('  JSON configs: ' + jsonCount + ' files checked' + (jsonErrors ? ', ' + jsonErrors + ' error(s)' : ' OK'));
 
   errorsBefore = errors.length;
+  var schemaChecks = checkMapSchemaSelfTests();
+  var schemaErrors = errors.length - errorsBefore;
+  tier1Checks += schemaChecks;
+  tier1Errors += schemaErrors;
+  console.log('  mapSchema self-tests: ' + schemaChecks + ' cases' + (schemaErrors ? ', ' + schemaErrors + ' error(s)' : ' OK'));
+
+  errorsBefore = errors.length;
   checkScriptOrder();
   var orderErrors = errors.length - errorsBefore;
   tier1Checks += 3; // build.js exists, index.html order, dev.html order
@@ -1042,6 +1278,11 @@ async function main() {
     var page = setupResult.page;
     var collectedErrors = setupResult.collectedErrors;
     console.log('  Page loaded, game scripts ready.\n');
+
+    // Map names for the collider-parity check below
+    var mapNamesForParity = fs.readdirSync(MAPS_DIR)
+      .filter(function (f) { return f.endsWith('.json'); })
+      .map(function (f) { return f.replace(/\.json$/, ''); });
 
     // Find hero IDs (skip _global.json)
     var heroFiles = fs.readdirSync(HEROES_DIR).filter(function(f) {
@@ -1141,6 +1382,171 @@ async function main() {
       }
     }
 
+    // ── mapSchema vs the ENGINE ──────────────────────────────────────────────
+    // mapSchema gates every map in tier-1, without a browser. If it drifts from the
+    // engine it silently starts LYING — certifying maps whose spawns are inside
+    // geometry, the one thing it exists to prevent. Two things could make it drift,
+    // and each gets its own assertion below.
+    //
+    // WHAT USED TO BE HERE, and why it is gone: two checks that compared mapSchema's
+    // OWN copy of the player radius / eye height / step tolerance, and its OWN
+    // collision predicate, against the live engine. mapSchema no longer HAS a copy
+    // of either — it calls physics.js isPointClear(). Both checks would now assert
+    // that the engine agrees with itself, which is always true and therefore worth
+    // nothing. Deleting the copy is what made the tests unnecessary; keeping a green
+    // tautology around would just be a decoy for the next reader.
+
+    // (1) DELEGATION — mapSchema must ASK the engine, not decide for itself.
+    // This is the assertion that replaces both deleted ones, and it pins the thing
+    // that actually matters: not "is the copy correct" but "is there a copy at all".
+    // Swap in a spy for isPointClear, run a real validateMap, and require that the
+    // spy was CALLED. Re-introduce a hand-rolled predicate in mapSchema and this
+    // goes red immediately, no matter how correct that predicate happens to be —
+    // because a correct copy is still a copy, and correctness-by-diligence is not a
+    // property that survives the next edit.
+    var delegation = await page.evaluate(function () {
+      var mapData = {
+        name: 'DelegationProbe',
+        arena: { width: 40, length: 40 },
+        objects: [{ id: 'wall', type: 'box', position: [0, 0, 0], size: [4, 4, 4] }],
+        spawns: { ffa: [{ id: 's1', position: [15, 0, 15] }] }
+      };
+      var real = window.isPointClear;
+      var calls = 0;
+      window.isPointClear = function () { calls++; return real.apply(this, arguments); };
+      var threw = null;
+      try { window.MapSchema.validateMap(mapData); } catch (e) { threw = String(e); }
+      window.isPointClear = real;
+
+      // A leftover physics constant on the MapSchema export is a second source of
+      // truth waiting for a customer: someone reads MapSchema.PLAYER_RADIUS, trusts
+      // it, and the drift is born. There must be none.
+      var leaked = ['PLAYER_RADIUS', 'GROUND_Y', 'EYE_HEIGHT', 'MAX_STEP_HEIGHT', 'spawnInsideCollider']
+        .filter(function (k) { return window.MapSchema[k] !== undefined; });
+
+      return { calls: calls, threw: threw, leaked: leaked };
+    });
+    if (delegation.threw) {
+      tier2Errors++;
+      addError({
+        category: 'schema-delegation',
+        message: 'mapSchema.validateMap threw while checking spawns: ' + delegation.threw,
+        expected: 'validateMap runs against the live engine',
+        found: delegation.threw,
+        hint: 'mapSchema throws by design when physics.js is unreachable. Check the script order in index.html — physics.js must load BEFORE mapSchema.js.'
+      });
+      console.log('  Delegation: THREW — ' + delegation.threw);
+    } else if (delegation.calls === 0) {
+      tier2Errors++;
+      addError({
+        category: 'schema-delegation',
+        message: 'mapSchema validated a map with a spawn WITHOUT ever calling isPointClear() — it is deciding what is solid by itself again',
+        expected: 'validateMap delegates every "is this point inside geometry" decision to physics.js isPointClear()',
+        found: '0 calls to window.isPointClear during a full validateMap',
+        hint: 'A hand-rolled collision predicate in mapSchema is the exact defect that shipped players inside walls (r=0.3 vs the engine 0.5). Do not re-derive it — call the engine.'
+      });
+      console.log('  Delegation: mapSchema NEVER asked the engine');
+    } else if (delegation.leaked.length) {
+      tier2Errors++;
+      addError({
+        category: 'schema-delegation',
+        message: 'mapSchema re-exports engine physics values: ' + delegation.leaked.join(', '),
+        expected: 'MapSchema exports no physics constants and no collision predicate',
+        found: delegation.leaked.join(', '),
+        hint: 'physics.js owns these. A validator that re-exports them invites a caller to trust the copy.'
+      });
+      console.log('  Delegation: leaked ' + delegation.leaked.join(', '));
+    } else {
+      console.log('  Delegation: mapSchema asked the engine ' + delegation.calls + 'x, no constants leaked OK');
+    }
+
+    // (2) COLLIDER GEOMETRY PARITY — mapSchema's pure port vs the real THREE build.
+    // THE ONE REMAINING COPY. collidersForObject() re-derives an object's colliders
+    // from map data because the real builder needs a THREE mesh and cannot run in
+    // Node. It is therefore the only place left where this file can drift from the
+    // game, and this test is the only thing standing in the way. Do not weaken it.
+    // NOTE: the arena is built ONCE PER MAP here. An earlier version built it once
+    // per OBJECT (~160 full arena builds, each with a raycast waypoint grid) and
+    // never removed the group from the scene — unbounded scene growth in headless
+    // Chrome, risking a timeout that presents as a spurious tier-2 RED.
+    var parity = await page.evaluate(function (mapNames) {
+      var EPS = 0.001;
+      var mismatches = [];
+      var compared = 0;
+
+      return Promise.all(mapNames.map(function (n) {
+        return window.fetchMapData(n).then(function (m) { return { name: n, data: m }; });
+      })).then(function (maps) {
+        maps.forEach(function (entry) {
+          var mapData = entry.data;
+          var arena = window.buildArenaFromMap(mapData, 'ffa');   // ONCE per map
+
+          // Index the built meshes by the map object they came from.
+          var meshFor = new Map();
+          arena.solids.forEach(function (mesh) {
+            if (mesh.userData && mesh.userData.mapObj) meshFor.set(mesh.userData.mapObj, mesh);
+          });
+
+          (mapData.objects || []).forEach(function (obj) {
+            var realMesh = meshFor.get(obj);
+            if (!realMesh) return;
+            var real = window.computeColliderForMesh(realMesh);
+            var pure = window.MapSchema.collidersForObject(obj);
+            compared++;
+
+            if (real.length !== pure.length) {
+              mismatches.push(obj.id + ' (' + obj.type + '): collider COUNT ' +
+                real.length + ' (mapFormat) vs ' + pure.length + ' (mapSchema)');
+              return;
+            }
+            for (var i = 0; i < real.length; i++) {
+              var r = real[i], p = pure[i];
+              if (r.isCylinder || p.isCylinder) {
+                if (!r.isCylinder || !p.isCylinder ||
+                    Math.abs(r.radius - p.radius) > EPS ||
+                    Math.abs(r.centerX - p.centerX) > EPS ||
+                    Math.abs(r.centerZ - p.centerZ) > EPS ||
+                    Math.abs(r.min.y - p.min.y) > EPS ||
+                    Math.abs(r.max.y - p.max.y) > EPS) {
+                  mismatches.push(obj.id + ' (' + obj.type + '): cylinder collider differs');
+                }
+                continue;
+              }
+              var axes = ['x', 'y', 'z'];
+              for (var a = 0; a < 3; a++) {
+                var ax = axes[a];
+                if (Math.abs(r.min[ax] - p.min[ax]) > EPS || Math.abs(r.max[ax] - p.max[ax]) > EPS) {
+                  mismatches.push(obj.id + ' (' + obj.type + ') collider[' + i + '].' + ax +
+                    ': mapFormat [' + r.min[ax].toFixed(3) + ', ' + r.max[ax].toFixed(3) +
+                    '] vs mapSchema [' + p.min[ax].toFixed(3) + ', ' + p.max[ax].toFixed(3) + ']');
+                  break;
+                }
+              }
+            }
+          });
+
+          if (arena.group && arena.group.parent) arena.group.parent.remove(arena.group);
+        });
+        return { mismatches: mismatches.slice(0, 10), total: mismatches.length, compared: compared };
+      });
+    }, mapNamesForParity);
+
+    if (parity.total > 0) {
+      tier2Errors++;
+      addError({
+        category: 'collider-parity',
+        message: 'mapSchema.js collider math has drifted from mapFormat.js (' +
+          parity.total + ' mismatch(es)) — the tier-1 spawn-inside-geometry check is now unreliable',
+        expected: 'mapSchema.collidersForObject() == mapFormat.computeColliderForMesh() for every object',
+        found: parity.mismatches.join('; '),
+        hint: 'Collider math changed in one file but not the other. Reconcile mapSchema.js collidersForObject() with mapFormat.js computeColliderForMesh().'
+      });
+      console.log('  Collider parity: ' + parity.total + ' mismatch(es) across ' + parity.compared + ' objects');
+    } else {
+      console.log('  Collider parity: ' + parity.compared + ' objects, mapSchema == mapFormat OK');
+    }
+
+
   } catch (e) {
     tier2Errors++;
     addError({
@@ -1167,6 +1573,14 @@ function printResults(tier1Errors, tier2Errors, startTime) {
   var totalErrors = tier1Errors + tier2Errors;
   var elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
+  if (warnings.length > 0) {
+    console.log('── Warnings ──\n');
+    for (var w = 0; w < warnings.length; w++) {
+      console.log('  ! [' + warnings[w].category + '] ' + warnings[w].message);
+    }
+    console.log('');
+  }
+
   if (totalErrors > 0) {
     console.log('── Errors ──\n');
     for (var i = 0; i < errors.length; i++) {
@@ -1175,7 +1589,8 @@ function printResults(tier1Errors, tier2Errors, startTime) {
     }
     console.log('FAILED: ' + totalErrors + ' error(s) in ' + elapsed + 's');
   } else {
-    console.log('All checks passed in ' + elapsed + 's');
+    console.log('All checks passed in ' + elapsed + 's' +
+      (warnings.length ? ' (' + warnings.length + ' warning(s))' : ''));
   }
 }
 

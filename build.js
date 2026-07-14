@@ -34,6 +34,7 @@ const SCRIPTS = [
   'arenaBuilder.js',
   'arenaCompetitive.js',
   'arenaTraining.js',
+  'mapSchema.js',   // must precede mapFormat.js — mapFormat delegates normalizeSpawns to it
   'mapFormat.js',
   'mapThumbnail.js',
   'menuNavigation.js',
