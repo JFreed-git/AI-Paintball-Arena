@@ -188,10 +188,22 @@ function startMatch(w) {
   w._splitViewMode = true; // lets us drive keys via the postMessage bridge
 }
 
-/** Drive a real key press through the split-view bridge (same applyKeyDown the DOM uses). */
+/**
+ * Drive a real key press through the split-view bridge (same applyKeyDown the DOM uses).
+ *
+ * The fixture check is deliberate and must stay a HARD failure, never a quiet skip. If
+ * input.js stops registering its message listener, `(handlers || [])` would loop over
+ * nothing and every press() would become a silent no-op — leaving the assertions to fail
+ * with a baffling "expected 1, got 0" instead of naming the real problem. A test that can
+ * quietly become incapable of failing is the exact disease this whole batch exists to kill.
+ */
 function press(w, code) {
   startMatch(w);
-  for (const fn of (w._handlers.message || [])) fn({ data: { type: 'svKeyDown', code } });
+  const handlers = w._handlers.message;
+  if (!handlers || !handlers.length) {
+    throw new Error('FIXTURE UNREACHABLE: input.js registered no "message" listener, so no key can be driven. Fix the harness — do not skip.');
+  }
+  for (const fn of handlers) fn({ data: { type: 'svKeyDown', code } });
 }
 
 test('H12: rebinding a key WHILE IT IS HELD cannot latch the action on forever', (w) => {
