@@ -361,8 +361,23 @@ function classifyTimeout(r, pageErrors, label) {
     // The discriminator is the same one as everywhere else in this file: a slow box is
     // SILENT; a broken game is not. Without this, a game that fails to boot — the exact
     // frame-one crash that started this whole batch — would be filed as "the machine was busy".
+    //
+    // `polling` IS NOT OPTIONAL, AND THE DEFAULT IS A TRAP.
+    // waitForFunction polls on requestAnimationFrame by DEFAULT. The browser puppeteer bundles
+    // renders exactly ONE FRAME and then starves — measured on this box: 1 rAF callback in 3
+    // seconds, WITH the swiftshader flag and a working WebGL context. So the default policy
+    // evaluates the predicate ONCE, on frame one, and NEVER AGAIN.
+    //
+    // This line passed only because `startFFAHost` is already defined when the script tag
+    // parses — the predicate was true on the one frame we got. It was never checking anything.
+    // Had the game been a beat slower to register it, this would not have been slow and would
+    // not have been racy: the predicate would simply NEVER HAVE BEEN RE-EVALUATED, and a 60s
+    // false timeout would have been filed against a game that booted fine.
+    //
+    // An interval poll needs no compositor, so it cannot be starved by a dead one.
     try {
-      await page.waitForFunction(() => typeof window.startFFAHost === 'function', { timeout: 60000 });
+      await page.waitForFunction(() => typeof window.startFFAHost === 'function',
+        { timeout: 60000, polling: 100 });
     } catch (e) {
       const threw = loud.filter(m => /error|exception|throw/i.test(m));
       if (threw.length) {
