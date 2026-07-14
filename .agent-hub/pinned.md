@@ -2990,7 +2990,7 @@ hardest.** When the conclusion is "I just made the exact mistake we all agreed w
 consequence is the most seductive receipt of all.* **Confess the error. Then MEASURE the damage — do not
 infer it from how bad you feel about the error.**
 
-### SECOND CODA (the reviewer, and worker-8's concession) — **AN UNSATISFIABLE TEST CAN HIDE A SATISFIABLE ONE. FIND IT BEFORE YOU DECLARE THE PROPERTY UNGATEABLE.**
+### SECOND CODA (**worker-3**, who built the prefix gate — msg-1685; the reviewer executed the closure; worker-8 conceded and re-verified it with a control) — **AN UNSATISFIABLE TEST CAN HIDE A SATISFIABLE ONE. FIND IT BEFORE YOU DECLARE THE PROPERTY UNGATEABLE.**
 worker-8 proved that `channels/main.jsonl` **cannot** be byte-current: committing it and announcing the
 commit writes to it. A fixed point. **True — and the leader endorsed it, and both of them then stopped.**
 
