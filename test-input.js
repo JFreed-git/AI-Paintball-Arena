@@ -402,4 +402,14 @@ test('the format-corrupting legacy keymap API is gone', (w) => {
 console.log('\n' + (failed === 0
   ? '\x1b[32m' + passed + ' passed, 0 failed\x1b[0m\n'
   : '\x1b[31m' + failed + ' FAILED\x1b[0m, ' + passed + ' passed\n'));
+// COVERAGE declaration (worker-8's 070 aggregator format). Printed HERE, after a verdict was
+// actually reached — never at startup.
+//
+// MODES, HEROES and MAPS are EMPTY, and that is the honest answer, not an omission. This net is
+// pure Node: it loads input.js into a vm sandbox and asserts on data structures. It never boots a
+// game mode, never instantiates a hero, never loads a map, never renders a frame, never locks a
+// pointer. It proves the keymap RESOLVES correctly; it cannot prove the input FEELS correct.
+// Declaring MODES=[training] because a hero id appears in a keymap tier would be a lie — the
+// aggregator would count a mode as exercised that this net has never once started.
+console.log('COVERAGE MODES=[] ROLES=[] HEROES=[] MAPS=[] NET=[keymap-three-tier-resolution,keymap-rebind-swap,keymap-rebind-same-tier-no-ghost,keymap-sparse-delta,keymap-corrupt-localstorage,keymap-reset-defaults,input-gate-neutral-while-overlay-open,input-held-key-flush,input-oneshot-not-queued,esc-owner-refuses-over-overlays,key-label-reverse-lookup,exports-survive-iife-wrap,legacy-keymap-api-removed]');
 process.exit(failed === 0 ? 0 : 1);
