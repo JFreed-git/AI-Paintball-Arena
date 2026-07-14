@@ -4,7 +4,7 @@
 //
 // Usage: node verify-050.js            (expects a server on :3000 from the repo under test)
 
-const puppeteer = require('/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena-worker-2/node_modules/puppeteer');
+const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
 
 const PORT = process.env.PORT || 3000;
 
