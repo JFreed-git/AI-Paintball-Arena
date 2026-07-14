@@ -157,10 +157,22 @@ async function measure(page, teleport) {
     // And the sharpest one: prove the occlusion-only check CANNOT tell these two apart. This is a
     // live, self-demonstrating refutation of the "line of sight: 9/9 CLEAR ✅" that certified the
     // wall. If this ever fails, occlusion started discriminating and this comment needs rewriting.
-    check('occlusion ALONE cannot tell the range from the wall',
-          a.unoccluded === b.unoccluded && a.seen !== b.seen,
-          'unoccluded ' + a.unoccluded + ' vs ' + b.unoccluded + ' (IDENTICAL — zero discriminating ' +
-          'power), while SEEN is ' + a.seen + ' vs ' + b.seen + '. THE FRUSTUM IS THE HALF THAT SEES IT.');
+    //
+    // It can only be ASKED when the two arms are actually two different views. If the map's own
+    // spawn IS the wall spawn, arm A and arm B are the same measurement and the comparison is
+    // vacuous — so SAY THAT, and do not dress a degenerate comparison up as a second finding.
+    // (Arm A has already failed loudly in that case; one bug should report as one failure.)
+    const twoViews = a.camXZ[0] !== b.camXZ[0] || a.camXZ[1] !== b.camXZ[1];
+    if (!twoViews) {
+      console.log('\n  \x1b[33mNOT ASKED\x1b[0m occlusion-vs-frustum discriminating power — the map\'s ' +
+                  'spawn IS the wall spawn, so both arms measured the same point. Nothing to compare. ' +
+                  '(That coincidence is itself the bug, and arm A already reported it.)');
+    } else {
+      check('occlusion ALONE cannot tell the range from the wall',
+            a.unoccluded === b.unoccluded && a.seen !== b.seen,
+            'unoccluded ' + a.unoccluded + ' vs ' + b.unoccluded + ' (IDENTICAL — zero discriminating ' +
+            'power), while SEEN is ' + a.seen + ' vs ' + b.seen + '. THE FRUSTUM IS THE HALF THAT SEES IT.');
+    }
 
   } finally {
     await browser.close();
