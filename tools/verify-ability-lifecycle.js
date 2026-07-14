@@ -10,6 +10,7 @@
 // Usage: PORT=<port> node verify-051.js
 
 const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
+const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');   // the run reports what it did; nobody types it
 const PORT = process.env.PORT || 3000;
 
 let failures = 0;
@@ -37,12 +38,12 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   await page.waitForFunction(
     "!!(window.HEROES||[]).find(h=>h.id==='mage'&&h.abilities&&h.abilities.length)", { timeout: T });
 
+  await installCoverageCollector(page);
+
   // ── C4(a): TELEPORT — die with the ghost preview up ──
   console.log('\n── C4(a): die mid-teleport-preview ──');
   const tp = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'mage' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('mage');
     const p = st.player, am = p.abilityManager;
 
     am.activate('teleport');
@@ -75,9 +76,7 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // camera every frame, so an aim-based check silently passes when the beam fires and misses.
   console.log('\n── C4(b): die mid-piercing-blast-charge ──');
   const pb = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'mage' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('mage');
     const p = st.player, am = p.abilityManager;
 
     // _pbFireBeam() announces itself with a 'beam' sound event. Spy on BOTH APIs: the fixed tree
@@ -119,9 +118,7 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // ── C4(c): OVERDRIVE — stale ammo must not overwrite the fresh magazine ──
   console.log('\n── C4(c): die during Overdrive (unlimited ammo) ──');
   const ua = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'marksman' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('marksman');
     const p = st.player, am = p.abilityManager;
 
     p.weapon.ammo = 3;                               // nearly empty when Overdrive starts
@@ -148,9 +145,7 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // on the unfixed base (the range respawns/reconfigures too fast to observe the shots).
   console.log('\n── H1: dead player must stop ticking effects ──');
   const h1 = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'dronePilot' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('dronePilot');
     const p = st.player, am = p.abilityManager;
 
     window.__probeTicks = 0;
@@ -196,10 +191,40 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // ── H3: abilities actually make sounds ──
   console.log('\n── H3: ability audio ──');
   const snd = await page.evaluate(async () => {
-    if (window.loadSoundsFromServer) { try { await window.loadSoundsFromServer(); } catch (e) {} }
-    await new Promise(r => setTimeout(r, 400));
-    const reg = window.getSoundRegistry ? window.getSoundRegistry() : null;
-    const ids = reg ? (Array.isArray(reg) ? reg.map(s => s.id) : Object.keys(reg)) : [];
+    // WAS: `try { await loadSoundsFromServer(); } catch (e) {}` followed by `sleep(400)`.
+    //
+    // Two defects, both mine, both the exact things I have spent the day flagging in other
+    // people's files:
+    //
+    //   1. A BARE CATCH — a silent guard. If the sound fetch FAILED, it was swallowed, the sleep
+    //      ran anyway, and the registry came back empty. The harness then printed
+    //      "ability sounds MISSING from the registry" — a RED THAT BLAMES THE GAME FOR A NETWORK
+    //      FAILURE. That is an infrastructure failure wearing an assertion's clothes, which is
+    //      precisely what the exit-2 contract exists to prevent. In the file that defines it.
+    //
+    //   2. A FIXED SLEEP on a network fetch — a bet on the machine. 400ms is not a deadline
+    //      anybody chose; it is a guess that holds until the box is busy.
+    //
+    // Now: the load failing is LOUD (it throws -> exit 2, could-not-finish), and we wait on the
+    // REGISTRY BEING POPULATED rather than on the clock. Note this is NOT rAF-dependent — the
+    // sound registry is filled by a fetch, not by the game loop — so @worker-7's tick freeze does
+    // not reach this check.
+    const readRegistry = () => {
+      const reg = window.getSoundRegistry ? window.getSoundRegistry() : null;
+      return reg ? (Array.isArray(reg) ? reg.map(s => s.id) : Object.keys(reg)) : [];
+    };
+    if (window.loadSoundsFromServer) {
+      await window.loadSoundsFromServer();   // NO catch: a failed load must not masquerade as a red
+    }
+    const soundDeadline = performance.now() + 60000;
+    while (readRegistry().length === 0 && performance.now() < soundDeadline) {
+      await new Promise(r => setTimeout(r, 25));
+    }
+    const ids = readRegistry();
+    if (ids.length === 0) {
+      throw new Error('INFRASTRUCTURE (not an assertion): the sound registry never populated. ' +
+        'This is a load/fetch failure, NOT the game missing its ability sounds.');
+    }
     const want = ['dash', 'grapple', 'powerup', 'teleport', 'beam', 'meditate', 'firePool'];
     return {
       legacyFnExists: typeof window.playSound === 'function',
@@ -217,6 +242,10 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   console.log('\n── Page errors ──');
   errs.length === 0 ? pass('no page errors') : fail('page errors: ' + JSON.stringify(errs.slice(0, 4)));
 
+  // SNAPSHOT WHILE THE PAGE IS STILL ALIVE. A derived value has to be read from somewhere,
+  // and that somewhere dies at browser.close() — the first cut of this read a detached frame
+  // and exited 2 with all checks already green.
+  const __cov = await snapshotCoverage(page);
   await browser.close();
   console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
   // COVERAGE declaration (worker-8's 070 aggregator format). Printed HERE — after a verdict was
@@ -233,7 +262,11 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // ROLES=[] because these nets open NO SOCKET AT ALL. startLocalFFA has no networking; there is no
   // host to be. The networked path (startFFAHost + remote peers) is genuinely unexercised, and an
   // empty ROLES is what says so.
-  console.log('COVERAGE MODES=[ffa] ROLES=[] HEROES=[mage,marksman,dronePilot] MAPS=[training-range] NET=[interrupted-contract-on-death,corpse-cannot-fire,dead-player-stops-ticking,stale-ammo-restore,ability-sounds-registered]');
+  // DERIVED, not typed — see tools/coverage.js. HEROES/MAPS/MODES/ROLES are read off what the run
+  // actually built; the set can SHRINK if a start silently fails. NET stays authored because it
+  // names what the assertions MEAN, which no runtime value can derive.
+  printCoverage(__cov, ['interrupted-contract-on-death', 'corpse-cannot-fire',
+    'dead-player-stops-ticking', 'stale-ammo-restore', 'ability-sounds-registered']);
   process.exit(failures === 0 ? 0 : 1);
 })().catch(function (err) {
   // exit 0 = passed | exit 1 = a real RED | exit 2 = COULD NOT FINISH.

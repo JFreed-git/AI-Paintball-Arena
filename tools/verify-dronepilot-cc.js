@@ -5,6 +5,7 @@
 // Usage: node verify-050.js            (expects a server on :3000 from the repo under test)
 
 const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
+const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');   // the run reports what it did; nobody types it
 
 const PORT = process.env.PORT || 3000;
 
@@ -46,12 +47,15 @@ let failures = 0;
     { timeout: T }
   );
 
+  await installCoverageCollector(page);
+
   // ── Boot the Training Range as the Drone Pilot and build a Command Center ──
   const build = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'dronePilot' });
-    await new Promise(r => setTimeout(r, 600));
-
-    const st = window.getTrainingRangeState && window.getTrainingRangeState();
+    // Confirmed start + coverage record in one call (tools/coverage.js). Was
+    // `startTrainingRange(); await sleep(600)` — a fixed sleep is a bet on the machine, and on a
+    // loaded box it loses: st.player is still null and the next line throws a red that has nothing
+    // to say about the code under test.
+    const st = await window.__startAndWaitForPlayer('dronePilot');
     const player = st && st.player;
     if (!player) return { error: 'no local player' };
     const am = player.abilityManager;
@@ -164,6 +168,10 @@ let failures = 0;
   console.log('\n── Page errors ──');
   pageErrors.length === 0 ? pass('no page errors') : fail('page errors: ' + JSON.stringify(pageErrors.slice(0, 5), null, 2));
 
+  // SNAPSHOT WHILE THE PAGE IS STILL ALIVE. A derived value has to be read from somewhere,
+  // and that somewhere dies at browser.close() — the first cut of this read a detached frame
+  // and exited 2 with all checks already green.
+  const __cov = await snapshotCoverage(page);
   await browser.close();
   console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
   // COVERAGE declaration (worker-8's 070 aggregator format). Printed HERE — after a verdict was
@@ -180,7 +188,9 @@ let failures = 0;
   // ROLES=[] because these nets open NO SOCKET AT ALL. startLocalFFA has no networking; there is no
   // host to be. The networked path (startFFAHost + remote peers) is genuinely unexercised, and an
   // empty ROLES is what says so.
-  console.log('COVERAGE MODES=[ffa] ROLES=[] HEROES=[dronePilot] MAPS=[training-range] NET=[cc-takes-damage,cc-can-die,hit-candidate-contract,drone-takes-damage]');
+  // DERIVED, not typed — see tools/coverage.js. The set can SHRINK if a start silently fails.
+  printCoverage(__cov, ['cc-takes-damage', 'cc-can-die', 'hit-candidate-contract',
+    'drone-takes-damage']);
   process.exit(failures === 0 ? 0 : 1);
 })().catch(function (err) {
   // exit 0 = passed | exit 1 = a real RED | exit 2 = COULD NOT FINISH.

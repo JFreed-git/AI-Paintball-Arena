@@ -23,6 +23,7 @@
 // Usage: PORT=<port> node verify-collision-callsites.js
 
 const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
+const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');   // the run reports what it did; nobody types it
 const PORT = process.env.PORT || 3000;
 
 let failures = 0;
@@ -57,6 +58,8 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: T });
   await page.waitForFunction(
     "!!(window.HEROES||[]).find(h=>h.id==='slicer'&&h.abilities&&h.abilities.length)", { timeout: T });
+
+  await installCoverageCollector(page);
 
   // Shared browser-side helpers, installed once.
   await page.evaluate(() => {
@@ -125,18 +128,9 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     // from "my test caught the bug" unless you read the message. So: wait on the THING,
     // with a deadline generous enough that load cannot trip it, and if it ever does trip,
     // say INFRASTRUCTURE in the message so no one can mistake it for an assertion firing.
-    window.__startAndWaitForPlayer = async function (heroId, timeoutMs) {
-      window.startTrainingRange({ _heroId: heroId });
-      var deadline = performance.now() + (timeoutMs || 120000);
-      while (performance.now() < deadline) {
-        var st = window.getTrainingRangeState && window.getTrainingRangeState();
-        if (st && st.player && st.player.abilityManager) return st;
-        await new Promise(function (r) { setTimeout(r, 25); });
-      }
-      throw new Error('INFRASTRUCTURE (not an assertion): training range never produced a ' +
-        'player entity for hero "' + heroId + '" within ' + (timeoutMs || 120000) + 'ms. ' +
-        'This is a load/startup failure, NOT the code under test failing.');
-    };
+    // __startAndWaitForPlayer now lives in tools/coverage.js, installed above — because the
+    // coverage record and the confirmed start are inseparable: you cannot honestly record a
+    // start you did not confirm. All three nets share the one definition.
   });
 
   // ════════════════════════════════════════════════════════════════════
@@ -465,23 +459,35 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   console.log('\n── Page errors ──');
   errs.length === 0 ? pass('no page errors') : fail('page errors: ' + JSON.stringify(errs.slice(0, 4)));
 
+  // SNAPSHOT WHILE THE PAGE IS STILL ALIVE. A derived value has to be read from somewhere,
+  // and that somewhere dies at browser.close() — the first cut of this read a detached frame
+  // and exited 2 with all checks already green.
+  const __cov = await snapshotCoverage(page);
   await browser.close();
   console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
-  // COVERAGE declaration (worker-8's 070 aggregator format). Printed HERE — after a verdict was
-  // actually reached — and deliberately NOT at startup and NOT in the catch below. A net that was
-  // BLOCKED (exit 2) never asked its questions, so it must declare NOTHING: claiming coverage you
-  // did not achieve is the same lie as a green that tested nothing, just wearing a nicer hat.
-  // MODES=[ffa], not [training]. The Training Range is NOT a mode — it is a LOCAL FFA SESSION with
-  // practice targets bolted on: startTrainingRange -> startLocalFFA -> startLocalFFASession, and
-  // state.mode literally resolves to 'ffa' (modeFFA.js:768). getTrainingRangeState() RETURNS
-  // getFFAState(). Declaring MODES=[training] would have made the aggregator print
-  // "MODES NOT EXERCISED: ffa" under a green — a FALSE gap, sending someone hunting coverage that
-  // already exists. A coverage gate that under-reports lies exactly as loudly as one that over-reports.
+  // COVERAGE — DERIVED FROM THE RUN, not typed here. This line used to read:
   //
-  // ROLES=[] because these nets open NO SOCKET AT ALL. startLocalFFA has no networking; there is no
-  // host to be. The networked path (startFFAHost + remote peers) is genuinely unexercised, and an
-  // empty ROLES is what says so.
-  console.log('COVERAGE MODES=[ffa] ROLES=[] HEROES=[slicer,brawler,mage,dronePilot] MAPS=[training-range] NET=[dash-sweep,grapple-sweep,teleport-destination-validation,drone-sweep,mover-seam,player-y-invariant,non-player-grapple-refusal]');
+  //   console.log('COVERAGE ... HEROES=[slicer,brawler,mage,dronePilot] ...')
+  //
+  // and it was CORRECT — because I kept it correct by hand, three times, as heroes were added.
+  // That is not a property you can ship. It is a promise about what this net INTENDS to drive,
+  // and it stays true-looking after the net stops driving it. If slicer's start silently failed,
+  // the typed line went on claiming slicer forever, under a green.
+  //
+  // Now every entry is put there by a start that actually SUCCEEDED and RESOLVED (see
+  // __startAndWaitForPlayer above, and tools/coverage.js for why the player's own _heroId stamp
+  // cannot be trusted). MODES and ROLES are read off live state rather than asserted. The set can
+  // therefore SHRINK — which is the whole point: it is the only number in this repo permitted to
+  // go down on its own, and a coverage figure that can only be corrected by a human is a hope.
+  //
+  // Emitted HERE, after a verdict — never at startup, never in the catch. A net that was BLOCKED
+  // (exit 2) never asked its questions and must declare NOTHING: claiming coverage you did not
+  // achieve is the same lie as a green that tested nothing, in a nicer hat.
+  //
+  // NET=[] stays authored, and honestly so: it names what the assertions MEAN, which no runtime
+  // value can derive. It is a label, not a measurement, and makes no claim the run could contradict.
+  printCoverage(__cov, ['dash-sweep', 'grapple-sweep', 'teleport-destination-validation',
+    'drone-sweep', 'mover-seam', 'player-y-invariant', 'non-player-grapple-refusal']);
   process.exit(failures === 0 ? 0 : 1);
 })().catch(function (err) {
   // EXIT 2 = COULD NOT FINISH. Never 1.
