@@ -18,9 +18,13 @@ Movement is full 3D — horizontal XZ walking plus vertical gravity, jumping, an
 - `arena.solids` (Mesh array) = ground-height raycasting, bullet raycasting, AI line-of-sight.
 - `arena.colliders` (Box3 or cylinder collider array) = movement collision.
 
-### Ability-driven displacement — never write `position` directly
+### Displacement — never write `position` directly, and that includes the engine
 
-Dash, grapple pull, knockback and teleport must **not** do `state.position.x += ...`. Writing position directly bypasses the collision pass, and at high speed it tunnels: the Slicer's dash covers ~2.5 units in one frame at the dt clamp, which clears a wall's radius-expanded band before the discrete overlap test ever sees it. `physics.js` exposes two substepped movers instead:
+**Nothing** may do `state.position.x += ...` — not abilities, and not `updateFullPhysics` itself. Writing position directly bypasses the collision pass, and once the step exceeds a wall's radius-expanded band, the discrete overlap test in `resolveCollisions3D` never sees the collider and the body lands on the far side.
+
+This is not only a high-speed ability problem. The engine's own walking path open-coded the unsafe write for a long time, and a **sprinting Slicer went through the Training Range's 0.5m lane divider** — no ability involved. Sprint speed (`heroes/_global.json`), the dt clamp (`modeFFA.js`) and each arena's wall thickness are three numbers in three files that nothing knows are coupled; the whole roster sat within 0.025 units of tunnelling. All displacement is therefore substepped, which is correct at **any speed and any dt** and retires that coupling rather than rebalancing it. **If a body ever clips a wall, do not fix it by lowering a constant.**
+
+`physics.js` exposes two substepped movers over a private core:
 
 | Call this | When | What it writes |
 |---|---|---|
@@ -29,7 +33,11 @@ Dash, grapple pull, knockback and teleport must **not** do `state.position.x += 
 
 The split exists because *how `position.y` relates to `feetY` is an entity convention, not a fact about geometry*. A player's origin rides `EYE_HEIGHT` above their feet; a Command Center's does not. The generic mover therefore contains no code path that writes `position.y` at all — so it is structurally incapable of snapping a building to head height, rather than merely documented not to. If you move a non-player, you own its `y`.
 
-Note that `getAllHitCandidates()` returns deployables alongside players, so any ability that pulls "a target" must decide which mover it needs — or filter deployables out of its target loop, which is what grapple does. See `tests/physics-collision.test.js` ("the y-contract") for the executable version of this rule.
+**`moveWithCollisions` throws if you hand it a player.** Player bodies declare themselves with `this.isPlayerBody = true` (set once, in the `Player` constructor — every player body in the game is a `Player`). The two movers otherwise differ only by a name a human has to get right, and getting it wrong fails *silently*: physics re-derives `position.y` on the next frame, so a player moved through the generic mover merely has a stale eye origin for the rest of the frame. That survives a clean `git merge` and a green `npm test`, and it did exactly that once. Hence a loud throw instead of a comment.
+
+Both public movers delegate to a private, unexported substepped core. The core carries no guard — it is the geometry, and `movePlayerWithCollisions` legitimately calls it *with* a player, so guarding the core would make the one function using it correctly throw on every dash. The guard belongs on the public boundary, not on the shared primitive.
+
+Note that `getAllHitCandidates()` returns deployables alongside players, so any ability that pulls "a target" must decide which mover it needs — or filter deployables out of its target loop, which is what grapple does. See `tests/physics-collision.test.js` ("the y-contract") and `tests/physics-walking.test.js` (the tunnelling and guard tests) for the executable versions of these rules.
 
 ### Physics Constants (`physics.js`)
 

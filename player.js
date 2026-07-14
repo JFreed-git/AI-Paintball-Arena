@@ -59,6 +59,14 @@
     opts = opts || {};
 
     // --- Position / Physics (matches updateFullPhysics shape) ---
+    // Declares the player body contract TO THE ENGINE: this entity's origin rides EYE_HEIGHT
+    // above its feet. Deployables (Command Center, drone) do not have that invariant, which is
+    // why physics.js's generic mover throws on anything carrying this flag — moving a player
+    // through it would leave position.y stale for the rest of the frame. Every player body in
+    // the game (local, bots, remote, hero-editor preview) is a Player, so this one line marks
+    // all of them. tests/physics-walking.test.js asserts this declaration still exists: if it
+    // is removed, the engine's guard silently stops guarding.
+    this.isPlayerBody = true;
     this.position = opts.position ? opts.position.clone() : new THREE.Vector3(0, GROUND_Y + EYE_HEIGHT, 0);
     this.feetY = (typeof opts.feetY === 'number') ? opts.feetY : GROUND_Y;
     this.verticalVelocity = 0;
