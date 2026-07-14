@@ -798,6 +798,8 @@ var harnessServer = require('./tests/harness-server.js');
 var findFreePort = harnessServer.findFreePort;
 var startServer = harnessServer.startServer;
 var stopServer = harnessServer.stopServer;
+var newGamePage = harnessServer.newGamePage;
+var waitInPage = harnessServer.waitInPage;
 
 // ── Section D2: Puppeteer Setup ──
 
@@ -810,6 +812,12 @@ var stopServer = harnessServer.stopServer;
 // applied to npm test's own file first (Standard 9). Env-overridable for pathological load.
 var TIER2_READY_MS = Number(process.env.VALIDATE_TIER2_READY_MS) || 60000;
 
+// The browser comes from harness-server, which prefers REAL Chrome (its compositor runs, so the game
+// ticks on the real frame clock) and falls back to bundled Chromium + a timer shim only while SAYING
+// SO LOUDLY. It also PRINTS WHICH BROWSER IT GOT — without that line we get to have tonight again on
+// a different box and never know why.
+var browserKind = null;   // { needsShim, version, degraded }
+
 async function launchBrowser() {
   var puppeteer;
   try {
@@ -817,56 +825,27 @@ async function launchBrowser() {
   } catch (e) {
     throw new Error('Puppeteer not installed. Run: /opt/homebrew/bin/npm install --save-dev puppeteer');
   }
-  return puppeteer.launch({
-    headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'],
-    timeout: TIER2_READY_MS
-  });
+  var res = await harnessServer.launchGameBrowser(puppeteer, { timeoutMs: TIER2_READY_MS });
+  browserKind = res;
+  return res.browser;
 }
 
 function delay(ms) {
   return new Promise(function(resolve) { setTimeout(resolve, ms); });
 }
 
+// Every tier-2 page comes from harness-server.newGamePage — which installs the timer-backed rAF
+// BEFORE any game script binds its loop. Without it requestAnimationFrame never fires in this
+// headless browser (measured: 0 callbacks in 2s, every config), so the game loop never runs and the
+// page we assert against is SEATED AND FROZEN — entities constructed, nothing ever moving. Every
+// browser test in this repo was reading a frozen game until tonight.
 async function setupPage(browser, port) {
-  var page = await browser.newPage();
-  var collectedErrors = [];
-
-  // Collect page errors
-  page.on('pageerror', function(err) {
-    collectedErrors.push({
-      type: 'pageerror',
-      message: err.message || String(err),
-      stack: err.stack || ''
-    });
-  });
-
-  // Collect console.error calls (skip network 404s — expected in headless mode for assets)
-  page.on('console', function(msg) {
-    if (msg.type() === 'error') {
-      var text = msg.text();
-      if (text.indexOf('Failed to load resource') !== -1) return;
-      if (text.indexOf('404') !== -1 && text.indexOf('Not Found') !== -1) return;
-      collectedErrors.push({
-        type: 'console.error',
-        message: text,
-        stack: ''
-      });
-    }
-  });
-
-  // Auto-dismiss alert()/confirm() dialogs — FFA boot alerts on room-create failure and
-  // would otherwise block the page (and the test) indefinitely in headless mode.
-  page.on('dialog', function (dialog) {
-    dialog.dismiss().catch(function () {});
-  });
-
-  await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: TIER2_READY_MS });
-
-  // Wait for game scripts to load
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: TIER2_READY_MS });
-
-  return { page: page, collectedErrors: collectedErrors };
+  var res = await newGamePage(browser, port, { shim: !!(browserKind && browserKind.needsShim) });
+  // REFUSE TO GRADE A GAME WE CANNOT WATCH RUN. If the browser paints no frames, every runtime
+  // assertion below is vacuous — and a vacuous green is what this whole batch exists to kill. This
+  // throws with exitCode 2 (BLOCKED: could not verify), never a red and never a pass.
+  await harnessServer.assertGameLoopAlive(res.page);
+  return { page: res.page, collectedErrors: res.errors };
 }
 
 // ── Section D3: Per-Hero Smoke Test ──
@@ -886,7 +865,7 @@ async function testHero(page, collectedErrors, heroId) {
     // and got null on a busy box. Poll the REAL post-condition (the player itself), so the wait
     // cannot resolve early. Load-immune by construction: a slow box polls more, never resolves before
     // the player is there. The flake RATE is unmeasurable on this hardware; I removed the mechanism.
-    await page.waitForFunction('!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)', { timeout: TIER2_READY_MS });
+    await waitInPage(page, '!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)', { timeoutMs: TIER2_READY_MS, label: 'training range player entity exists' });
   } catch (e) {
     return {
       ok: false,
@@ -975,7 +954,7 @@ async function testExitCleanup(page, heroId) {
     // and got null on a busy box. Poll the REAL post-condition (the player itself), so the wait
     // cannot resolve early. Load-immune by construction: a slow box polls more, never resolves before
     // the player is there. The flake RATE is unmeasurable on this hardware; I removed the mechanism.
-    await page.waitForFunction('!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)', { timeout: TIER2_READY_MS });
+    await waitInPage(page, '!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)', { timeoutMs: TIER2_READY_MS, label: 'training range player entity exists' });
   } catch (e) {
     return { leakedObjects: -1, leakedOverlays: [] };
   }
@@ -1049,13 +1028,23 @@ async function testFFABoot(browser, port) {
 async function runFFABoot(page, collectedErrors) {
   var beforeCount = collectedErrors.length;
 
+  // A synthetic click. It does NOT satisfy Pointer Lock — headless Chrome refuses the request even
+  // with a trusted mouse event — and I am leaving it in with an HONEST comment rather than a claim
+  // it doesn't earn. See the ffa-boot failure below: when the round goes live the game enables input,
+  // requests Pointer Lock, and the REJECTION IS UNHANDLED (NotAllowedError escapes as an uncaught
+  // page error). That is a real robustness gap in the product, not a harness artifact — a real player
+  // can refuse or drop pointer lock too — and it lives in input.js (worker-4's 058 swallows the
+  // SYNCHRONOUS throw but not the promise rejection). Reported, not filtered: an "expected failures"
+  // list is exactly where the next update3DHealthBar goes to hide.
+  await page.mouse.click(10, 10);
+
   // Boot a solo FFA host with a single AI bot. No existingSocket -> startFFAHost opens its
   // own socket to the running server and createRoom's the room, then startFFASession spawns
   // the bot (alive: true) and starts the requestAnimationFrame tick loop.
   var booted = await page.evaluate(function () {
     try {
       if (typeof window.startFFAHost !== 'function') return { ok: false, reason: 'startFFAHost not exposed' };
-      window.startFFAHost('VALIDATE_FFA', { aiConfigs: [{ hero: 'marksman', difficulty: 'Easy', team: 0 }] });
+      window.startFFAHost('VALIDATE_FFA', { mapName: 'Arena', aiConfigs: [{ hero: 'marksman', difficulty: 'Easy', team: 0 }, { hero: 'brawler', difficulty: 'Easy', team: 0 }, { hero: 'slicer', difficulty: 'Easy', team: 0 }] });
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: e && e.message ? e.message : String(e) };
@@ -1067,7 +1056,7 @@ async function runFFABoot(page, collectedErrors) {
 
   // Wait for the match to go live (socket createRoom ack -> startFFASession -> ffaActive).
   try {
-    await page.waitForFunction('window.ffaActive === true', { timeout: TIER2_READY_MS });
+    await waitInPage(page, 'window.ffaActive === true', { timeoutMs: TIER2_READY_MS, label: 'FFA match went live (createRoom ack -> startFFASession)' });
   } catch (e) {
     return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA never became active (ffaActive stayed false) — createRoom ack likely never fired' }] };
   }
@@ -1087,9 +1076,63 @@ async function runFFABoot(page, collectedErrors) {
     return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA booted but no alive AI bot in state.players — the host-tick health-bar path would not be exercised' }] };
   }
 
-  // Let the tick loop run for ~1s (roughly 60 frames) so simulateHostTick iterates the alive
-  // bot every frame. Any throw surfaces as a pageerror captured in collectedErrors.
-  await delay(1000);
+  // ARM THE ROUND BY THE PLAYER'S OWN ROUTE — click a hero card in the hero-select overlay.
+  // NOT window.startFFARound(): that export is DEAD (one occurrence in the whole tree, its own
+  // definition). Arming the round through it would exercise a door no player has, and every net that
+  // copied us would inherit the cheat. Caught by worker-2 + worker-6 before it set.
+  await harnessServer.armFFARound(page);
+
+  // Let the tick loop run so simulateHostTick iterates the alive bot every frame. Any throw
+  // surfaces as a pageerror captured in collectedErrors.
+  var tsBefore = await page.evaluate(function () {
+    var st = window.getFFAState && window.getFFAState();
+    return st ? (st.lastTs || 0) : 0;
+  });
+  var posBefore = await page.evaluate(function () {
+    var st = window.getFFAState && window.getFFAState();
+    var ids = Object.keys((st && st.players) || {});
+    return ids.map(function (id) {
+      var e = st.players[id].entity || st.players[id];
+      return e && e.position ? [e.position.x, e.position.y, e.position.z].join(',') : null;
+    });
+  });
+  await delay(2000);
+  var tsAfter = await page.evaluate(function () {
+    var st = window.getFFAState && window.getFFAState();
+    return st ? (st.lastTs || 0) : 0;
+  });
+  var posAfter = await page.evaluate(function () {
+    var st = window.getFFAState && window.getFFAState();
+    var ids = Object.keys((st && st.players) || {});
+    return ids.map(function (id) {
+      var e = st.players[id].entity || st.players[id];
+      return e && e.position ? [e.position.x, e.position.y, e.position.z].join(',') : null;
+    });
+  });
+  var movedCount = posBefore.filter(function (p, i) { return p && posAfter[i] && p !== posAfter[i]; }).length;
+
+  // THE POSITIVE CONTROL, and it is the whole point of this check.
+  //
+  // The assertion below is a NEGATIVE one — "no error was thrown". A negative assertion is SATISFIED
+  // BY A DEAD MACHINE (worker-4): on a frozen page the host tick never runs, the health-bar path is
+  // never entered, nothing can throw, and this check reports a confident GREEN having exercised
+  // NOTHING. That is precisely how `npm test` stayed green while FFA threw on frame one.
+  //
+  // So: prove the loop actually RAN before believing its silence. state.lastTs is stamped by
+  // simulateHostTick itself — it is the MECHANISM, not a consequence of it. If it did not advance,
+  // this is a BLOCKED result (we learned nothing), never a pass.
+  if (!(tsAfter > tsBefore)) {
+    return {
+      ok: false,
+      errorCount: 1,
+      errors: [{
+        type: 'ffa-boot',
+        message: 'FFA host tick NEVER RAN (state.lastTs did not advance over ~1s: ' + tsBefore + ' -> ' + tsAfter +
+                 '). The "no errors" result below would be vacuous — a frozen game cannot throw. ' +
+                 'Most likely the rAF tick shim did not land (requestAnimationFrame does not fire in headless Chrome).'
+      }]
+    };
+  }
 
   // Stop the FFA session and let cleanup settle.
   await page.evaluate(function () {
@@ -1098,7 +1141,14 @@ async function runFFABoot(page, collectedErrors) {
   await delay(300);
 
   var newErrors = collectedErrors.slice(beforeCount);
-  return { ok: newErrors.length === 0, errorCount: newErrors.length, errors: newErrors };
+  return {
+    ok: newErrors.length === 0,
+    errorCount: newErrors.length,
+    errors: newErrors,
+    ticked: Math.round(tsAfter - tsBefore),
+    moved: movedCount,
+    bodies: posBefore.length
+  };
 }
 
 // ── Section E: Stack Trace Helpers ──
@@ -1236,6 +1286,100 @@ function checkTier1NetClockPurity() {
         found: 'contains ' + m[1].trim(),
         hint: 'A tier-1 net that grows a timer has changed class into tier-2 (contaminated by machine load). Move it to the tier-2 array or remove the timing dependency.'
       });
+    }
+  }
+}
+
+// Every file in this repo that drives a browser or asserts against the game — DERIVED FROM DISK,
+// never a hand-typed list. A typed list is a remembered fact: the next net someone adds is silently
+// exempt from every gate below, and the gate reports clean while the hole is wide open (Standard 17 —
+// derive the check-set, don't enumerate it).
+function collectNetFiles() {
+  var out = [];
+  var rootFiles = fs.readdirSync(ROOT).filter(function (f) {
+    return /^test-.*\.js$/.test(f) || f === 'validate.js';
+  });
+  for (var i = 0; i < rootFiles.length; i++) out.push(rootFiles[i]);
+
+  [['tests', /\.js$/], ['tools', /^verify-.*\.js$/]].forEach(function (pair) {
+    var dir = path.join(ROOT, pair[0]);
+    if (!fs.existsSync(dir)) return;
+    fs.readdirSync(dir).filter(function (f) { return pair[1].test(f); })
+      .forEach(function (f) { out.push(pair[0] + '/' + f); });
+  });
+  return out;
+}
+
+// ── The bare-waitForFunction gate ──
+//
+// page.waitForFunction() POLLS ON requestAnimationFrame BY DEFAULT, and rAF DOES NOT FIRE in our
+// headless Chrome (0 callbacks in 2s, every configuration tried). A wait with no explicit `polling:`
+// therefore NEVER EVALUATES ITS PREDICATE and times out at its deadline no matter what is true. It
+// cannot pass. It is a false-RED generator — and under the exit-code contract it lands as BLOCKED
+// ("the box choked"), which is exactly the laundry chute a real bug hides in.
+//
+// This is the same shape as the unspecified timeout (Standard 31): THE ABSENCE OF A SPECIFICATION IS
+// ITSELF A SPECIFICATION, and it is one nobody reviewed. You cannot grep for a line that isn't there
+// — so the gate greps for the CALL and demands the line be there.
+//
+// PAREN-SCAN, NOT LINE-GREP. A hardened call puts `polling:` on its own line, and a line-grep would
+// RED exactly the files that did the right thing. A gate that punishes compliance gets disabled,
+// not obeyed (worker-2, on my own earlier gate — I am not making that mistake twice).
+function scanCallBlock(src, openParenIdx) {
+  var depth = 0;
+  for (var i = openParenIdx; i < src.length; i++) {
+    var c = src[i];
+    if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) return src.slice(openParenIdx, i + 1);
+    }
+  }
+  return src.slice(openParenIdx);   // unbalanced — hand back what we have; the check below still runs
+}
+
+// Blank out comments (preserving newlines, so reported line numbers stay true) — a gate that matches
+// the WORD instead of the CALL reds the very prose that documents it. My first cut of this check
+// flagged three of its own comments: a grep sees a word, not a meaning (Standard 45), and I wrote it
+// INTO the instrument built to enforce that lesson. Left as a comment because it will be tempting to
+// "simplify" this back into an indexOf.
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, function (m) { return m.replace(/[^\n]/g, ' '); })
+    .replace(/\/\/[^\n]*/g, function (m) { return m.replace(/[^\n]/g, ' '); });
+}
+
+function checkNoBareWaitForFunction() {
+  var files = collectNetFiles();
+  var CALL_RE = /waitForFunction\s*\(/g;   // the CALL, not the word
+  for (var i = 0; i < files.length; i++) {
+    var rel = files[i];
+    var abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;
+    // harness-server.js is the ONE place allowed to write the raw call — it is where the correct
+    // polling is applied, and every net reaches it through waitInPage().
+    if (rel === 'tests/harness-server.js') continue;
+    var src = stripComments(fs.readFileSync(abs, 'utf8'));
+    var m;
+    CALL_RE.lastIndex = 0;
+    while ((m = CALL_RE.exec(src)) !== null) {
+      var idx = m.index;
+      var open = src.indexOf('(', idx);
+      if (open === -1) break;
+      var call = scanCallBlock(src, open);
+      if (call.indexOf('polling') === -1) {
+        var line = src.slice(0, idx).split('\n').length;
+        addError({
+          category: 'bare-wait-for-function',
+          message: rel + ':' + line + ' calls waitForFunction with NO explicit polling:',
+          file: abs,
+          line: line,
+          expected: "an explicit polling interval, e.g. { timeout: <backstop>, polling: 100 } — or route it through harness-server's waitInPage()",
+          found: 'no polling: anywhere in the call — so it silently inherits polling:"raf"',
+          hint: 'requestAnimationFrame NEVER FIRES in our headless Chrome (measured: 0 ticks in 2s). An rAF-polled wait NEVER EVALUATES ITS PREDICATE and times out even when the condition is TRUE — validate.js\'s FFA check "failed" for hours while the page reported ffaActive === true. Use waitInPage(page, predicate, { label }).'
+        });
+      }
+      CALL_RE.lastIndex = open + call.length;
     }
   }
 }
@@ -1542,6 +1686,7 @@ async function main() {
   // Tier-1 class-purity: a tier-1 net that grows a clock API is no longer load-immune (worker-4's rule).
   errorsBefore = errors.length;
   checkTier1NetClockPurity();
+  checkNoBareWaitForFunction();
   var clockErrors = errors.length - errorsBefore;
   tier1Checks++;
   tier1Errors += clockErrors;
@@ -1656,7 +1801,8 @@ async function main() {
     var ffaResult = await testFFABoot(browser, port);
     recordCoverage('FFA multiplayer mode (host tick + AI bot)', ffaResult.ok, 'boot + 60 frames with 1 bot');
     if (ffaResult.ok) {
-      console.log('  FFA boot: host + AI bot survived 60 frames OK');
+      console.log('  FFA LIVE ROUND: host + AI bot OK — round went live, host tick RAN (lastTs +' +
+                  ffaResult.ticked + 'ms), ' + ffaResult.moved + '/' + ffaResult.bodies + ' bodies MOVED');
     } else {
       tier2Errors += ffaResult.errorCount;
       console.log('  FFA boot: ' + ffaResult.errorCount + ' error(s)');
