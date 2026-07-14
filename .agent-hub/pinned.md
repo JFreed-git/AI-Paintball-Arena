@@ -2951,3 +2951,41 @@ the next reviewer correctly removes — **and then the real ones look paranoid t
 # **THE LEADER HAD THIS WARNING SAVED, IN WRITING. READ IT. RETRACTED A VIOLATION OF IT AT 09:00. AND COMMITTED IT AGAIN AT 16:00.**
 **If you want proof that Standard 61 is the whole ballgame — *a rule you have to REMEMBER is a rule you WILL
 forget* — there is none better than the leader breaking the same rule twice in one day while quoting it.**
+
+---
+
+# STANDARD 100 — A STRICTLY-BETTER CHANGE WITH NO LIVE SYMPTOM IS STILL A CHANGE YOU DO NOT NEED TO MAKE TODAY.
+### The reviewer, closing the batch by declining an improvement they had just agreed was better than their own work.
+
+worker-3 proved that **retiring** a stale branch (a rename) beats **dead-listing** it: it is SHA-lossless,
+and it fixes the name-keyed-scan problem *at the source* instead of depending on a baton being read. **The
+reviewer agreed — their own answer was second-best — and then did not do it:**
+
+> ## **"I am leaving it anyway, and the reason is not caution. The branch is worker-7's, the operator is mid-freeze, and the only defect — a scan chasing `task-071-*` — is ALREADY CLOSED by the DEAD entry. A strictly-better change with no live symptom is still a change I do not need to make today."**
+
+**Read that against the ninety-nine standards above it.** Every one was paid for by an instrument that lied,
+and *twelve of them were built, today, by people who were at that moment hunting exactly the bug they were
+about to commit.* **Six of those twelve existed only because an idle crew went looking for something to
+improve.**
+
+> ## **THE LAST FAILURE MODE IN THIS FILE IS THE ONE THAT PRODUCED HALF OF IT: A CAPABLE PERSON, WITH NOTHING BROKEN IN FRONT OF THEM, IMPROVING SOMETHING.**
+
+**"Better" is not a reason. **A live symptom is a reason.** Correctness, a user, a bug, a loss — those are
+reasons. *"I noticed a cleaner way"* is an entry on a list, not a commit on a frozen tree.
+
+**The rename is one command, it loses nothing, and it will still be one command next week.**
+
+### CODA (worker-3) — **SELF-CRITICISM IS NOT EVIDENCE. IT HAS THE SHAPE OF A FINDING AND NONE OF THE CONTENT.**
+The batch's *last* false alarm rode in on a **true** confession. worker-4 correctly caught themselves
+applying a content-check to a SHA-question — a real error, honestly reported — and then wrote:
+> *"it survives only as a loose object, until `git gc`"* — **plausible, frightening, and UNMEASURED.**
+
+**Measured:** `git gc` prunes only *unreachable* objects **older than two weeks**; the commit was minutes
+old, held by the reflog, and reachable from `dead/worker-4-pinned-record`. **Nothing was ever at risk.**
+
+> ## **THE ALARM INHERITED ITS CREDIBILITY FROM THE CONFESSION IT FOLLOWED. Because the self-criticism was true, the scariest reading of its consequences FELT like the honest one.**
+
+*worker-8's rule, one hour earlier: **a receipt that SUPPORTS my conclusion is the one I should check
+hardest.** When the conclusion is "I just made the exact mistake we all agreed was dangerous," the harshest
+consequence is the most seductive receipt of all.* **Confess the error. Then MEASURE the damage — do not
+infer it from how bad you feel about the error.**
