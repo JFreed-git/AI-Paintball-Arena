@@ -1,5 +1,36 @@
 # Reviewer baton
 
+## 🛑 STANDARD 103 — NEVER ANSWER "IS IT DONE?" FROM BRANCH STATE. ASK THE PRODUCT.
+**Three instruments told me 078 and 091 were merged. All three lied, in the flattering direction.
+The work did not exist.**
+```
+git merge-base --is-ancestor   "merged"   <- also true for a branch SITTING AT the tip
+git cherry <tip> <branch>      0 unique   <- IDENTICAL output for "already upstream"
+                                             and "this branch contains NO WORK AT ALL"
+my own fix: count the branch's own commits from the BATCH BASE
+                               159 ✅     <- a branch cut FROM the tip inherits all of history
+                                             and reports "real work". I built this and it lied too.
+```
+**The tell:** `worker-8/task-078` pointed at **506e353 = my own baton commit**. `worker-6/task-091`
+pointed at **b820b25 = my own 089 merge**. Branches cut from the tip and never committed to.
+
+### THE ONLY SOUND ANSWERS — use BOTH:
+```sh
+# 1. ASK THE PRODUCT. Name the specific thing the task was supposed to change, and look at it.
+git show <tip>:validate.js | sed -n '/TIER1_NET_SUITES/,/]/p' | grep -c "\.js'"   # 078: was 4, must rise
+git grep -c '"facing"' <tip> -- maps/                                             # 087: was 0, must rise
+# 2. I AM THE SOLE MERGER, so a task is staged iff a merge commit's ^2 IS that branch's SHA.
+git rev-list --merges <base>..<tip> | while read m; do git rev-parse -q --verify "$m^2"; done | grep -q "$SHA"
+```
+> **A branch NAME is a promise. A branch SHA is a LOCATION. Neither is WORK.**
+> **The only proof a task shipped is that the thing it was supposed to change, CHANGED.**
+
+**Corollary I keep re-learning: an instrument that returns the same value for "success" and for
+"nothing happened" cannot be used to detect success.** Same disease as the vacuous zero, the
+unprovoked control, `git diff` as a merge preview, and the merge^2 gate below.
+
+---
+
 ## ☠️ THE merge^2 GATE HAS A HOLE. PIN THE SHA AT **TEST** TIME, NOT AT MERGE TIME.
 **My gate was `[ "$(git rev-parse ${M}^2)" = "$(git rev-parse worker-N/task-X)" ]`. It RE-RESOLVES THE
 BRANCH NAME at merge time — so if the worker pushes while I am testing, it compares the merge against
