@@ -516,7 +516,7 @@ function updateFullPhysics(state, input, arena, dt) {
   // at a point where its input is not yet known.
   var speed = canSprint ? state.sprintSpeed : state.walkSpeed;
   if (dir.lengthSq() > 0) {
-    _moveWithCollisionsCore(state, dir.x * speed * dt, dir.z * speed * dt, arena);
+    _moveWithCollisionsCore(state, dir.x * speed * dt, dir.z * speed * dt, arena, true);
   }
 
   // 3. Detect ground height at new XZ (multi-ray for edge robustness)
@@ -663,7 +663,7 @@ function moveWithCollisions(state, dx, dz, arena) {
       'it has a stale position.y for the rest of the frame.'
     );
   }
-  _moveWithCollisionsCore(state, dx, dz, arena);
+  _moveWithCollisionsCore(state, dx, dz, arena, false);
 }
 
 // Displace a PLAYER (or bot — same body) horizontally with collision resolution, then restore
@@ -678,7 +678,7 @@ function moveWithCollisions(state, dx, dz, arena) {
 // boundary, not a caller crossing it. Routing it through the guard would make the one function
 // using the core correctly throw on every dash.
 function movePlayerWithCollisions(state, dx, dz, arena) {
-  _moveWithCollisionsCore(state, dx, dz, arena);
+  _moveWithCollisionsCore(state, dx, dz, arena, true);
   state.position.y = state.feetY + EYE_HEIGHT;
 }
 
@@ -692,7 +692,22 @@ function movePlayerWithCollisions(state, dx, dz, arena) {
 // the discrete overlap test in resolveCollisions3D then never sees the collider. That is not a
 // tuning problem — it is the model being wrong — so it is fixed here rather than by capping a
 // speed or shrinking a timestep somewhere else.
-function _moveWithCollisionsCore(state, dx, dz, arena) {
+// `regroundPerStep` — TRUE for bodies that WALK ON the ground (players, bots), FALSE for bodies
+// that merely occupy space (deployables, a flying drone, which own their own y).
+//
+// It is not an optimisation flag, and getting it wrong is not a performance bug — it is the
+// ramp bug. A substep is meant to be a smaller TICK, and a tick is (move -> reground -> resolve).
+// The first version of this function substepped only (move -> resolve), which left `feetY` frozen
+// at the frame's starting value for the whole sweep. resolveCollisions3D decides whether to SKIP a
+// collider by asking "is its top within MAX_STEP_HEIGHT of my feet?" — that skip is what lets you
+// walk up a ramp's staircase colliders. With a stale `feetY`, the next step up the ramp is measured
+// against the feet you had at the BOTTOM, falls outside the tolerance, and blocks you. The player
+// walked 0.5m up a 10m ramp and stopped dead.
+//
+// The old one-shot code never hit this because it resolved ONCE, at step 5, AFTER ground detection
+// had already raised `feetY`. Substepping moved a resolve to BEFORE ground detection and inherited
+// a staleness that had never existed. Half a tick is not a tick.
+function _moveWithCollisionsCore(state, dx, dz, arena, regroundPerStep) {
   var dist = Math.sqrt(dx * dx + dz * dz);
   if (!(dist > 1e-9)) return;
 
@@ -704,10 +719,22 @@ function _moveWithCollisionsCore(state, dx, dz, arena) {
   var sx = dx / steps;
   var sz = dz / steps;
   var colliders = (arena && Array.isArray(arena.colliders)) ? arena.colliders : null;
+  var solids = (regroundPerStep && arena && arena.solids) ? arena.solids : null;
 
   for (var i = 0; i < steps; i++) {
     state.position.x += sx;
     state.position.z += sz;
+
+    // Reground BEFORE resolving, so the resolver's step-skip tolerance is measured against the
+    // ground under THIS substep rather than the one we started the frame on. Only ever RAISES
+    // feetY, and getGroundHeight already caps a grounded body's rise at MAX_STEP_HEIGHT — so this
+    // can step you up a ramp, and cannot teleport you up a wall. Falling stays where it belongs,
+    // in updateFullPhysics' gravity step; this does not duplicate it.
+    if (solids && state.grounded) {
+      var gh = getGroundHeight(state.position, solids, state.feetY, true, radius);
+      if (gh > state.feetY) state.feetY = gh;
+    }
+
     if (colliders) resolveCollisions3D(state, colliders);
   }
 

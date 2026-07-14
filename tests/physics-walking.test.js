@@ -56,19 +56,32 @@ class V3 {
   addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; }
 }
 
+// The ground surface under (x, z). Swapped per-test; flat by default.
+let GROUND_SURFACE = () => -1;   // GROUND_Y
+
 const sandbox = {
   window: {},
   document: { getElementById: () => null, createElement: () => ({ style: {} }), body: { appendChild() {} } },
   performance: { now: () => 0 },
-  // No solids are registered, so the raycaster never hits anything and getGroundHeight
-  // falls through to GROUND_Y — a flat floor, which is what the lane corridor is.
-  THREE: { Vector3: V3, Raycaster: class { set() {} intersectObjects() { return []; } } },
+  // getGroundHeight reads exactly one field off a hit — hits[i].point.y — so an analytic
+  // surface function is not a "stub" in the weak sense: it is an EXACT model of what a real
+  // downward raycast against the ground mesh would report. That makes RAMPS testable in pure
+  // Node, which I wrongly claimed they were not.
+  //
+  // GROUND_SURFACE is swapped per-test. Default: a flat floor at GROUND_Y.
+  THREE: {
+    Vector3: V3,
+    Raycaster: class {
+      set(origin) { this._x = origin.x; this._z = origin.z; }
+      intersectObjects() { return [{ point: { y: GROUND_SURFACE(this._x, this._z) } }]; }
+    },
+  },
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'physics.js'), 'utf8'), sandbox);
 
-const { updateFullPhysics, moveWithCollisions, PLAYER_RADIUS, EYE_HEIGHT, GROUND_Y } = sandbox.window;
+const { updateFullPhysics, moveWithCollisions, PLAYER_RADIUS, EYE_HEIGHT, GROUND_Y, MAX_STEP_HEIGHT } = sandbox.window;
 
 // --- harness ----------------------------------------------------------------------
 let failures = 0;
@@ -247,6 +260,85 @@ test('BEHAVIOUR: moveWithCollisions still moves a NON-player (deployables are it
 test('the PRIVATE core is not exported — nobody outside physics.js gets an unguarded mover', () => {
   assert(typeof sandbox.window._moveWithCollisionsCore === 'undefined',
     'the unguarded core is exported; an ability author can now bypass the guard entirely');
+});
+
+
+// --- RAMPS: the substep loop must not freeze feetY ---------------------------------
+// THE BUG THIS CAUGHT, IN MY OWN FIX, BEFORE IT SHIPPED:
+//
+// A substep is supposed to be a smaller TICK, and a tick is (move -> reground -> resolve).
+// My first version substepped only (move -> resolve), leaving feetY frozen at the frame's
+// starting value for the whole sweep. resolveCollisions3D decides whether to SKIP a collider by
+// asking "is its top within MAX_STEP_HEIGHT of my feet?" — that skip is precisely what lets you
+// walk up a ramp's staircase colliders. Measured against the feet you had at the BOTTOM of the
+// ramp, the next step falls outside the tolerance and BLOCKS you.
+//
+//     pre-072   walk up a 10m ramp -> reaches the top
+//     072 v1    walk up a 10m ramp -> STUCK AT x=0.50. Ramps impassable. npm test: 50/50 green.
+//
+// The old one-shot code never hit this because it resolved ONCE, at step 5, AFTER ground
+// detection had already raised feetY. Substepping moved a resolve to BEFORE ground detection and
+// inherited a staleness that had never existed. HALF A TICK IS NOT A TICK.
+console.log('\nphysics: ramps (the substep loop must reground as it sweeps)');
+
+const RAMP_X0 = 0, RAMP_X1 = 10, RAMP_RISE = 3;   // 3m over 10m, ~17 degrees
+function rampSurface(x) {
+  if (x <= RAMP_X0) return GROUND_Y;
+  if (x >= RAMP_X1) return GROUND_Y + RAMP_RISE;
+  return GROUND_Y + RAMP_RISE * (x - RAMP_X0) / (RAMP_X1 - RAMP_X0);
+}
+// Staircase colliders, the way mapFormat approximates a ramp: progressively shorter AABBs,
+// one MAX_STEP_HEIGHT apart. These are the colliders the resolver must learn to step over.
+function rampColliders() {
+  const out = [];
+  const n = Math.ceil(RAMP_RISE / MAX_STEP_HEIGHT);
+  for (let i = 0; i < n; i++) {
+    out.push({
+      min: { x: RAMP_X0 + (i / n) * (RAMP_X1 - RAMP_X0), y: GROUND_Y, z: -5 },
+      max: { x: RAMP_X1 + 2, y: GROUND_Y + (i + 1) * MAX_STEP_HEIGHT, z: 5 },
+    });
+  }
+  return out;
+}
+function ascend(speed, dt) {
+  GROUND_SURFACE = (x) => rampSurface(x);
+  const arena = { colliders: rampColliders(), solids: [{}], group: { userData: {} } };
+  const p = {
+    position: new V3(-3, GROUND_Y + EYE_HEIGHT, 0), feetY: GROUND_Y, verticalVelocity: 0,
+    grounded: true, radius: PLAYER_RADIUS, walkSpeed: 4.5, sprintSpeed: speed,
+  };
+  const input = { worldMoveDir: new V3(1, 0, 0), sprint: true, moveX: 0, moveZ: 0 };
+  for (let i = 0; i < Math.ceil(6 / dt); i++) updateFullPhysics(p, input, arena, dt);
+  GROUND_SURFACE = () => GROUND_Y;
+  return p;
+}
+
+test('a player can WALK up a ramp (substepping must not freeze feetY)', () => {
+  const p = ascend(4.5, MAX_DT);
+  assert(p.feetY >= GROUND_Y + RAMP_RISE - 0.05,
+    `walked up the ramp and got stuck: feetY=${p.feetY.toFixed(2)}, x=${p.position.x.toFixed(2)} (top is ${(GROUND_Y + RAMP_RISE).toFixed(2)})`);
+});
+
+test('a player can SPRINT up a ramp — the 4-substep case that broke it', () => {
+  const p = ascend(15.5, MAX_DT);
+  assert(p.feetY >= GROUND_Y + RAMP_RISE - 0.05,
+    `sprinted up the ramp and got stuck: feetY=${p.feetY.toFixed(2)}, x=${p.position.x.toFixed(2)}`);
+});
+
+test('a DEPLOYABLE is never regrounded — a flying drone must not be snapped to the floor', () => {
+  // The reground flag is per-caller and explicit: players walk ON the ground, deployables merely
+  // occupy space. If the generic mover regrounded, a drone would be dragged down a ramp's slope.
+  GROUND_SURFACE = (x) => rampSurface(x);
+  const arena = { colliders: [], solids: [{}], group: { userData: {} } };
+  const drone = {
+    position: new V3(0, 5, 0), feetY: GROUND_Y + 6, verticalVelocity: 0,
+    grounded: false, radius: PLAYER_RADIUS,
+  };
+  moveWithCollisions(drone, 5, 0, arena);
+  GROUND_SURFACE = () => GROUND_Y;
+  assert(Math.abs(drone.position.y - 5) < 1e-9, 'the generic mover moved a deployable\'s y');
+  assert(Math.abs(drone.feetY - (GROUND_Y + 6)) < 1e-9,
+    `the generic mover regrounded a deployable: feetY=${drone.feetY}`);
 });
 
 console.log(`\n${ran - failures}/${ran} passed`);
