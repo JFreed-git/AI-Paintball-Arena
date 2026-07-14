@@ -1,4 +1,11 @@
 node_modules/
 .DS_Store
-.agent-hub/
+# NOTE the trailing /* rather than /: git CANNOT re-include a file whose parent DIRECTORY is
+# excluded, so `.agent-hub/` would make the negation below unreachable. Excluding the CONTENTS
+# leaves the directory visible and lets pinned.md through.
+.agent-hub/*
+# The standards record: 46 rules, each paid for by a bug that shipped here, and it was one
+# `rm -rf` from gone. The rest of .agent-hub/ is agent scaffolding and stays ignored.
+# A rule nobody can load is a rule that does not exist. Distilled in docs/engineering-standards.md.
+!.agent-hub/pinned.md
 bundle.min.js
