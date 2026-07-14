@@ -29,6 +29,30 @@
  * (B) is the one that actually recurs: no amount of spawn authoring survives a
  * lobby one player larger than the map.
  *
+ * ── WHAT THIS NET DOES NOT ASK ────────────────────────────────────────────────
+ * Declared, not implied. A net's silence is not coverage, and the reader of a green
+ * deserves to know which questions were never put.
+ *
+ *   ROLES  = [host]                    ROLES NOT EXERCISED = [client]
+ *   MODES  = [ffa]                     MODES NOT EXERCISED = [tdm, ctf]
+ *   MAPS   = [Arena]                   MAPS NOT EXERCISED  = [NotASwastika, Quadrants,
+ *                                                             Tower, CloseSpawns, training-range]
+ *   PHASES = [round start]             PHASES NOT EXERCISED = [respawn]
+ *   COUNTS = [8, 9]                    COUNTS NOT EXERCISED = [2..7]
+ *
+ * The two that are load-bearing, because someone WILL read a green here and assume more:
+ *
+ * 1. TDM IS NEVER STARTED. Not by this net, not by any net in the repo — `grep -rn "tdm"`
+ *    across every harness and validate.js returns ZERO. Task 060 authored 8 TDM spawns
+ *    each for Arena, Quadrants and Tower, and they are SHIPPED. Tower is TDM-ONLY, so it
+ *    is never played by any test at all. modeFFA's team-filtered assignment
+ *    (spawnsFFA[i].team === team || === 0) is a DIFFERENT code path from the FFA one
+ *    below — and it is the path that TDM spawn data feeds.
+ *
+ * 2. NO CLIENT EVER CONNECTS. This drives startFFAHost + local AI bots. A joining human's
+ *    spawn (setupClient) is never exercised, here or anywhere in the batch. This is a LAN
+ *    game and not one test in it opens a second machine.
+ *
  * Run: node tests/test-ffa-spawn-assignment.js
  * No arguments — nothing here takes a path, so a runner cannot silently redirect it at a
  * different tree.
