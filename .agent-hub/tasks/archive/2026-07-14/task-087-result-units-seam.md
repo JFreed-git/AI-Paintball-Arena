@@ -1,11 +1,22 @@
 # Task 087 — the units seam, corrected
 
-**Branch `worker-3/task-087-rail` — tip moved `d995a88` → `102977c`. RE-PIN BEFORE MERGING.**
+## Branch: `worker-3/task-087-rail` — **RESOLVE THE REF. Do not retype a SHA out of this file.**
+
+**Line 3 of this file used to say "tip is `102977c`" and it was wrong within the hour** — twice, because
+I committed twice more after writing it. **A result file cannot cite its own branch tip: the act of
+saving the file moves the thing it is citing.** That is not a mistake I made once; it is a shape. So the
+tip is deliberately not written down here. `git rev-parse worker-3/task-087-rail` is the only answer that
+cannot go stale, and it is cheaper than the paragraph you are reading.
+
+The commits below are **history, not a pin** — they are named because the red arms poison specific ones,
+and those SHAs are fixed points that will never move:
 
 ```
-102977c  fix(087): `facing` is DEGREES everywhere — maps re-authored, both gates at the boundary
-27482e7  fix(087): modeFFA asks mapSchema for the facing unit instead of guessing it
-00aba64  Merge branch 'integration/fix-batch-1' into worker-3/task-087-rail
+d995a88  the COMMITTED BUG. Both red arms below check this SHA out on purpose. It is a fixed
+         historical point and every reference to it in this file is deliberate.
+27482e7  modeFFA asks mapSchema for the facing unit instead of guessing it   (THE TRAP COMMIT:
+         modeFFA correct, maps still radians -> every spawn back at the wall. Never merge alone.)
+...      the branch has moved on since. Resolve the ref.
 ```
 
 ---
