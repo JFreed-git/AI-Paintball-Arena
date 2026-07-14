@@ -577,19 +577,40 @@ function startServer(port) {
     var timer = setTimeout(function() {
       if (!settled) {
         settled = true;
-        reject(new Error('Server did not start within 5s'));
+        reject(new Error('Server did not start within 5s (never printed its own listening line on port ' + port + ')'));
       }
     }, 5000);
 
-    child.stdout.on('data', function(data) {
-      if (!settled && data.toString().indexOf('listening') !== -1) {
+    // Negative-control guard (worker-7's port-squat finding): only trust the server once OUR
+    // server.js prints ITS OWN startup line AND the port we told it to bind. A generic
+    // "listening" — or a squatter that happens to hold the port — must never satisfy this, or
+    // the smoke test can silently run against someone else's process and report green.
+    var SENTINEL = 'LAN server listening at';
+    function scan(buf) {
+      if (settled) return;
+      var msg = buf.toString();
+      // A squatter holding the port makes server.js fail to bind (EADDRINUSE). On the base tree
+      // that crashes the process (caught by 'exit' below); once the crash guard lands (task 055)
+      // it is swallowed and logged, so the process stays alive but UNBOUND — detect the bind
+      // failure explicitly and fail LOUD + FAST rather than hanging to the timeout and then
+      // trusting whoever actually holds the port.
+      if (msg.indexOf('EADDRINUSE') !== -1) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error('Port ' + port + ' is already in use — a squatter holds it; refusing to test against another process.'));
+        return;
+      }
+      if (msg.indexOf(SENTINEL) !== -1 && msg.indexOf(':' + port) !== -1) {
         settled = true;
         clearTimeout(timer);
         resolve(child);
       }
-    });
+    }
+
+    child.stdout.on('data', scan);
 
     child.stderr.on('data', function(data) {
+      scan(data);
       // Some warnings are OK, only reject on actual crash
       var msg = data.toString();
       if (msg.indexOf('Error') !== -1 && !settled) {
@@ -1158,4 +1179,10 @@ function printResults(tier1Errors, tier2Errors, startTime) {
   }
 }
 
-main();
+// Run when invoked directly; exported for the negative-control harness (which drives the REAL
+// startServer against a squatted port to prove it fails loud, not silently against the squatter).
+if (require.main === module) {
+  main();
+} else {
+  module.exports = { startServer: startServer, stopServer: stopServer, findFreePort: findFreePort };
+}
