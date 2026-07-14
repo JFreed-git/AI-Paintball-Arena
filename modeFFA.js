@@ -181,23 +181,188 @@
     return minTeam;
   }
 
-  // Get spawn position for a specific team
-  // Filters spawns where spawn.team matches or spawn.team === 0 (any team)
-  function getTeamSpawnPosition(team) {
-    if (!state || !state.spawnsFFA || state.spawnsFFA.length === 0) {
-      return new THREE.Vector3(0, 0, 0);
+  // ── Spawn assignment ──
+  //
+  // Spawns used to be handed out round-robin (`spawns[index % spawns.length]`) with NO
+  // occupancy check, so the moment player count exceeded spawn count the modulo wrapped
+  // and two players were handed the SAME point — they spawned inside each other. Shipped
+  // maps have at most four spawns, so an 8-player match spawned two-deep on every point.
+  // The respawn path was worse: it rotated through the same index and never even looked
+  // at where the LIVING players were standing.
+  //
+  // Now every placement goes through claimSpawn(), which deals WITHOUT REPLACEMENT and
+  // refuses to hand out a point that is occupied or blocked. There are more spawn points
+  // than there are ways to ask for one, so this is the only seam that needs to be right.
+
+  var SPAWN_MIN_SEPARATION = 2.5;  // metres between two players at spawn
+  var SPAWN_CLEARANCE = 0.45;      // body radius to keep clear of world geometry
+  var SPAWN_BODY_HEIGHT = 1.8;     // column height tested against colliders
+
+  // Is this point clear of world geometry? arena.colliders is Array<THREE.Box3>.
+  function isSpawnPointClear(pos) {
+    if (!state || !state.arena || !state.arena.colliders) return true;
+    var cols = state.arena.colliders;
+    for (var i = 0; i < cols.length; i++) {
+      var b = cols[i];
+      if (!b || !b.min || !b.max) continue;
+      // The player is a column, not a point: test the body volume, inflated by its radius.
+      if (pos.x > b.min.x - SPAWN_CLEARANCE && pos.x < b.max.x + SPAWN_CLEARANCE &&
+          pos.z > b.min.z - SPAWN_CLEARANCE && pos.z < b.max.z + SPAWN_CLEARANCE &&
+          pos.y < b.max.y && (pos.y + SPAWN_BODY_HEIGHT) > b.min.y) {
+        return false;
+      }
     }
+    return true;
+  }
+
+  function isTooCloseToAny(pos, occupied) {
+    for (var i = 0; i < occupied.length; i++) {
+      if (occupied[i] && pos.distanceTo(occupied[i]) < SPAWN_MIN_SEPARATION) return true;
+    }
+    return false;
+  }
+
+  // Spawn points eligible for a team (team 0 spawns are "any team").
+  function spawnCandidates(team) {
+    if (!state || !state.spawnsFFA || !state.spawnsFFA.length) return [];
+    if (!team) return state.spawnsFFA.slice();
     var teamSpawns = [];
     for (var i = 0; i < state.spawnsFFA.length; i++) {
       if (state.spawnsFFA[i].team === team || state.spawnsFFA[i].team === 0) {
         teamSpawns.push(state.spawnsFFA[i]);
       }
     }
-    if (teamSpawns.length === 0) return getSpawnPosition(state._spawnIndex++);
-    if (!state._teamSpawnIndex) state._teamSpawnIndex = {};
-    if (!state._teamSpawnIndex[team]) state._teamSpawnIndex[team] = 0;
-    var idx = state._teamSpawnIndex[team]++ % teamSpawns.length;
-    return teamSpawns[idx].position.clone();
+    // A team with no spawns of its own falls back to the full set rather than to (0,0,0).
+    return teamSpawns.length ? teamSpawns : state.spawnsFFA.slice();
+  }
+
+  // Where is everyone standing right now? (Used by respawn, which must not drop a player
+  // on top of a living one — the round-robin index never checked this at all.)
+  function livePlayerPositions(exceptId) {
+    var out = [];
+    if (!state || !state.players) return out;
+    var ids = Object.keys(state.players);
+    for (var i = 0; i < ids.length; i++) {
+      if (ids[i] === exceptId) continue;
+      var e = state.players[ids[i]];
+      if (e && e.alive && e.entity && e.entity.position) out.push(e.entity.position.clone());
+    }
+    return out;
+  }
+
+  // Last resort: there is no free spawn left, so find a CLEAR, non-overlapping point near
+  // one. This is a fallback, not a silent one — the caller has already screamed. Stacking
+  // players is the bug; replacing it with a different silent behaviour would just hide it.
+  function findClearPointNear(base, occupied) {
+    var RINGS = [1.6, 2.6, 3.6, 5.0];
+    for (var r = 0; r < RINGS.length; r++) {
+      for (var a = 0; a < 8; a++) {
+        var ang = (Math.PI * 2 * a) / 8;
+        var cand = new THREE.Vector3(
+          base.x + Math.cos(ang) * RINGS[r],
+          base.y,
+          base.z + Math.sin(ang) * RINGS[r]
+        );
+        if (isSpawnPointClear(cand) && !isTooCloseToAny(cand, occupied)) return cand;
+      }
+    }
+    return null; // genuinely nowhere to stand — caller decides what to do
+  }
+
+  var _spawnShortageWarned = false;
+
+  /**
+   * Claim a spawn point. Deals WITHOUT REPLACEMENT: a point handed out this round is not
+   * handed out again. Never returns a point that is inside geometry or on top of another
+   * player, unless the map leaves no such point at all — and then it says so, loudly.
+   *
+   * opts.exceptId — the player being (re)spawned; their own current position is not an
+   *                 obstacle. Pass it on the respawn path.
+   * opts.respawn  — true to place relative to where players ACTUALLY are (respawn),
+   *                 false to deal from the round's fresh set (round start / join).
+   */
+  function claimSpawn(team, opts) {
+    opts = opts || {};
+    if (!state) return new THREE.Vector3(0, 0, 0);
+    if (!state._spawnsClaimed) state._spawnsClaimed = [];
+
+    var candidates = spawnCandidates(team);
+    if (!candidates.length) {
+      console.error('FFA: map has NO spawn points — falling back to origin.');
+      return new THREE.Vector3(0, 0, 0);
+    }
+
+    // Occupancy: points already dealt this round, plus (on respawn) the living players.
+    var occupied = state._spawnsClaimed.slice();
+    if (opts.respawn) occupied = occupied.concat(livePlayerPositions(opts.exceptId));
+
+    // Prefer a spawn that is unused, clear, and far enough from everyone.
+    var free = [];
+    for (var i = 0; i < candidates.length; i++) {
+      var c = candidates[i];
+      if (!opts.respawn && state._spawnsUsed && state._spawnsUsed.indexOf(c) !== -1) continue;
+      var p = c.position;
+      if (!isSpawnPointClear(p)) continue;
+      if (isTooCloseToAny(p, occupied)) continue;
+      free.push(c);
+    }
+
+    if (free.length) {
+      // Deal at random from the free set rather than in map order, so the same player
+      // doesn't get the same corner every round.
+      var pick = free[Math.floor(Math.random() * free.length)];
+      if (!state._spawnsUsed) state._spawnsUsed = [];
+      state._spawnsUsed.push(pick);
+      var pos = pick.position.clone();
+      state._spawnsClaimed.push(pos.clone());
+      return pos;
+    }
+
+    // No distinct spawn is available. THIS IS THE LOUD PATH — the old code silently
+    // stacked two players here.
+    var playerCount = state.players ? Object.keys(state.players).length : 0;
+    console.error(
+      'FFA SPAWN SHORTAGE: ' + playerCount + ' players but only ' + candidates.length +
+      ' usable spawn point(s)' + (team ? ' for team ' + team : '') +
+      '. Players cannot each get their own spawn. Offsetting to avoid stacking — ' +
+      'ADD MORE SPAWN POINTS TO THIS MAP.'
+    );
+    if (!_spawnShortageWarned) {
+      _spawnShortageWarned = true;
+      showRoundBanner('Not enough spawn points on this map', ROUND_BANNER_MS);
+    }
+
+    // Base the offset on the spawn furthest from everyone, then find a validated clear point.
+    var best = candidates[0], bestDist = -1;
+    for (var b = 0; b < candidates.length; b++) {
+      var d = Infinity;
+      for (var o = 0; o < occupied.length; o++) {
+        d = Math.min(d, candidates[b].position.distanceTo(occupied[o]));
+      }
+      if (d === Infinity) d = 0;
+      if (d > bestDist) { bestDist = d; best = candidates[b]; }
+    }
+
+    var offset = findClearPointNear(best.position, occupied);
+    if (!offset) {
+      console.error('FFA: no clear point anywhere near a spawn — placing on the spawn itself. ' +
+        'Players WILL overlap. The map is unplayable at this player count.');
+      offset = best.position.clone();
+    }
+    state._spawnsClaimed.push(offset.clone());
+    return offset;
+  }
+
+  // Reset the per-round deal. Call at the start of every round.
+  function resetSpawnClaims() {
+    if (!state) return;
+    state._spawnsClaimed = [];
+    state._spawnsUsed = [];
+  }
+
+  // Back-compat wrappers — every placement funnels through claimSpawn().
+  function getTeamSpawnPosition(team) {
+    return claimSpawn(team, {});
   }
 
   function getTeamColor(team) {
@@ -322,12 +487,11 @@
     return p;
   }
 
-  // Assign a spawn point from the FFA array, rotating through them
-  function getSpawnPosition(index) {
-    if (!state || !state.spawnsFFA || state.spawnsFFA.length === 0) {
-      return new THREE.Vector3(0, 0, 0);
-    }
-    return state.spawnsFFA[index % state.spawnsFFA.length].position.clone();
+  // Assign a spawn point. The `index` argument is vestigial — spawns are no longer handed
+  // out by a rotating index (that was the bug: `spawns[index % len]` wrapped and stacked
+  // players). Kept for call-site compatibility; claimSpawn() decides.
+  function getSpawnPosition() {
+    return claimSpawn(0, {});
   }
 
   // ── AI Bot Management ──
@@ -623,11 +787,13 @@
     var ids = Object.keys(state.players);
     state._spawnIndex = 0;
     state._teamSpawnIndex = {};
+    // Fresh deal each round: every player gets a distinct point, dealt without replacement.
+    resetSpawnClaims();
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
       var entry = state.players[id];
       if (!entry || !entry.entity) continue;
-      var spawnPos = (entry.team > 0) ? getTeamSpawnPosition(entry.team) : getSpawnPosition(state._spawnIndex++);
+      var spawnPos = claimSpawn(entry.team || 0, {});
       // Clean up Drone Pilot state before round reset
       if (entry.entity._dpCC && typeof window._dpFullCleanup === 'function') {
         window._dpFullCleanup(entry.entity);
@@ -659,7 +825,9 @@
     if (entry.entity && entry.entity._dpCC && typeof window._dpFullCleanup === 'function') {
       window._dpFullCleanup(entry.entity);
     }
-    var spawnPos = (entry.team > 0) ? getTeamSpawnPosition(entry.team) : getSpawnPosition(state._spawnIndex++);
+    // Respawn must place relative to where players ACTUALLY are — the old rotating index
+    // never looked, so you could respawn directly on top of a living opponent.
+    var spawnPos = claimSpawn(entry.team || 0, { respawn: true, exceptId: id });
     entry.entity.resetForRound(spawnPos);
     entry.alive = true;
     entry.respawnAt = 0;
@@ -3376,6 +3544,7 @@
 
   window.stopFFAInternal = function () {
     _tickErrorCount = 0;
+    _spawnShortageWarned = false;
     try { if (socket && state) socket.emit('leaveRoom'); } catch (e) {}
     if (state && state.loopHandle) {
       try { cancelAnimationFrame(state.loopHandle); } catch (e) {}
