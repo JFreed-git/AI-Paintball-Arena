@@ -1505,12 +1505,25 @@ function deriveHeroIds() {
       .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
   } catch (e) { return []; }
 }
+// The map universe is NOT just the maps/ directory. `__default__` is a REAL, PLAYABLE map with NO
+// FILE: modeFFA.js:2634/2653/3324 all branch on `mapName !== '__default__'` to SKIP the fetch and
+// build the arena in code. It is what loads when the player picks nothing — very likely the
+// most-played map in the game. Derive it from the NAMESPACE THE GAME OWNS (the sentinel modeFFA
+// compares against), not from a directory listing, or the over-claim guard calls an honest net a liar
+// about the map the operator plays most.
 function deriveMapNames() {
+  var names = [];
   try {
-    return fs.readdirSync(path.join(ROOT, 'maps'))
+    names = fs.readdirSync(path.join(ROOT, 'maps'))
       .filter(function (f) { return /\.json$/.test(f); })
-      .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
-  } catch (e) { return []; }
+      .map(function (f) { return f.replace(/\.json$/, ''); });
+  } catch (e) { /* no maps dir — the built-in below is still real */ }
+  // Ask the PRODUCT, don't assume: only claim the built-in arena if modeFFA still names it.
+  try {
+    var modeSrc = fs.readFileSync(path.join(ROOT, 'modeFFA.js'), 'utf8');
+    if (modeSrc.indexOf("'__default__'") !== -1 && names.indexOf('__default__') === -1) names.push('__default__');
+  } catch (e) { /* modeFFA unreadable — a bigger problem than coverage, and other checks red on it */ }
+  return names.sort();
 }
 function deriveNetworkRoles() {
   // The network-role namespace the game OWNS is the `isHost` boolean (ffaState.isHost /
@@ -1527,9 +1540,22 @@ function deriveNetworkRoles() {
 // UNDER-claiming (that is the net's job: derive the line from the run). But it CAN catch a line that
 // claims coverage the product cannot HAVE: a declared value outside the derived universe is a
 // FABRICATED line — proof the author typed a value nothing ran — and that fails the run. A lying
-// coverage line is worse than none: its whole purpose is to be believed about coverage. The guard
-// runs ONLY against exactly-derived axes (heroes/maps from the filesystem, roles from the isHost
-// namespace, modes from state.mode) so a flag is never a derivation gap — it is always a real lie.
+// coverage line is worse than none: its whole purpose is to be believed about coverage.
+//
+// ⚠️ THIS COMMENT USED TO END: "the guard runs only against exactly-derived axes ... so a flag is
+// never a derivation gap — it is always a real lie." THAT IS FALSE, AND IT IS THE MOST DANGEROUS
+// SENTENCE I WROTE TONIGHT. It says: when the guard fires, DO NOT CHECK — the net lied. It converts
+// every hole in MY derivation into an accusation against SOMEBODY ELSE'S honest net.
+//
+// It nearly did exactly that. `deriveMapNames()` reads the maps/ DIRECTORY, so it can only ever see
+// maps that have a FILE. `__default__` is a REAL, PLAYABLE MAP — modeFFA.js:2634/2653/3324 branch on
+// it to skip the fetch and build the arena in code — and it is what loads when the player picks
+// nothing, so it is probably the most-played map in the game. It has no .json. worker-1's net
+// HONESTLY emitted MAPS=[__default__], and this guard would have called them a liar about it.
+//
+// A GUARD IS ONLY EVER AS TRUE AS THE UNIVERSE IT COMPARES AGAINST. When it fires, the FIRST
+// suspect is the derivation, not the declarer — because the guard's author (me) is the one who
+// decided what "real" means, and the net is the one that actually ran the game.
 var coverageDeclViolations = [];   // filled by checkCoverageDeclarations, printed by the aggregator
 var COVERAGE_AXIS_SINGULAR = { modes: 'mode', roles: 'network role', heroes: 'hero', maps: 'map' };
 function checkCoverageDeclarations() {
