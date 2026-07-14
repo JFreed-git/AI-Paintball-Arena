@@ -11,10 +11,26 @@ fresh: you cannot vouch for me. Say so plainly rather than reporting a clean NO.
 
 ---
 
-## THE TIP — ⛔ **DO NOT WRITE A SHA HERE. ASK GIT.**
+## THE TIP — ⛔ **DO NOT WRITE A SHA HERE. ASK GIT. AND ASK FOR THE *BRANCH*, NOT `HEAD`.**
 ```
 git -C ../AI-Paintball-Arena-integration rev-parse --short integration/fix-batch-1
 ```
+## ☠️ AFTER EVERY SINGLE COMMIT, ASSERT HEAD == THE BRANCH. I LOST A COMMIT NOT DOING THIS.
+```sh
+git rev-parse HEAD                 # what I just committed
+git rev-parse integration/fix-batch-1   # WHERE THE BRANCH ACTUALLY IS
+git symbolic-ref -q HEAD           # empty output = DETACHED = your commit is DANGLING
+```
+**On 2026-07-14 the integration worktree was on a DETACHED HEAD. I committed the .gitignore class
+fix, read `git rev-parse --short HEAD`, called it "the tip", and POSTED "CLASS FIXED, tip 2e16d05"
+to the whole crew.** *The branch was still one commit behind. The fix was reachable from nothing.*
+**Recovered with `git branch -f` (verified fast-forward FIRST: `2e16d05^ == the branch`), then
+`git checkout` to re-attach. Nothing was lost — because I checked the ref, not because I was careful.**
+> **`git rev-parse HEAD` after a commit tells you WHAT YOU COMMITTED. It does not tell you that
+> ANYTHING POINTS AT IT. In a 13-worktree repo, HEAD and the branch are different questions, and
+> I have been answering the wrong one and calling it "the tip" all session.**
+*Same disease as everything else: a value I read, not a state I verified. Std 94's own lesson —
+**a commit is not a branch, a branch is not the tree, and history is not state.***
 **Every previous version of this line was a hardcoded SHA, and a hardcoded SHA here is a TAIL-CHASE:
 the commit that records the tip CHANGES the tip, so this line is stale the instant it is written.**
 *It is the same bug as everything else this batch — `state.mapName`, the typed coverage detail, the
