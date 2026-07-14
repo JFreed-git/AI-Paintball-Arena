@@ -214,13 +214,8 @@ function init() {
     loadCustomWeaponModelsFromServer();
   }
 
-  // Load custom menu configs (overrides hardcoded HTML with saved configs)
-  // loadCustomMenus() calls bindUI() after rendering, so we don't call it separately
-  if (typeof loadCustomMenus === 'function') {
-    loadCustomMenus();
-  } else {
-    bindUI();
-  }
+  // Wire up the menu UI (menus are static HTML in index.html)
+  bindUI();
 
   // ── SplitView mode (iframe clients from dev workbench) ──
   var urlParams = new URLSearchParams(window.location.search);

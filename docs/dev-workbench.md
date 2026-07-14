@@ -31,9 +31,6 @@ Four-view flow: **Gallery → Hub → Editor / Ability Sub-view**.
 ### Weapon Model Builder (in `devHeroEditor.js`)
 Compose weapon models from box/cylinder parts with a live orbit-camera 3D preview. Register models into `WEAPON_MODEL_REGISTRY`.
 
-### Menu Builder (`menuBuilder.js`)
-Visual drag-and-drop editor. Three-column layout: left (menu selector, element list), viewport (live DOM preview with draggable/resizable elements), right (element properties). Supports all element types (heading, text, button, slider, select, inputs, divider, image). Grid snapping, undo/redo, save/load, reset to defaults. Custom menus override game HTML via `loadCustomMenus()`.
-
 ### Map Editor (`mapEditor.js`)
 Gallery view showing all saved maps as cards. Click to open editor; exit returns to gallery. "Edit Training Range" button opens the training-range map directly. Full visual editor with all shape types, mirror modes (Z/X/Quad), multi-select, copy/paste, flexible spawn placement, arena boundary visualization, player-mode preview.
 
@@ -68,4 +65,3 @@ Press C during gameplay. Hitbox visualization, god mode, unlimited ammo, spectat
 | `devSplitScreen.js` | Split-screen: two iframes, overlay input forwarding, Tab to switch. |
 | `devHeroEditor.js` | Hero editor (gallery/hub/editor/ability views), weapon model builder. |
 | `devAudioManager.js` | Hero sound assignment UI: assign audio files to per-hero sound events. |
-| `menuBuilder.js` | Visual menu builder: drag/resize/snap, undo/redo. |

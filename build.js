@@ -27,7 +27,6 @@ const SCRIPTS = [
   'heroes.js',
   'abilities.js',
   'heroSelectUI.js',
-  'menuRenderer.js',
   'input.js',
   'environment.js',
   'player.js',

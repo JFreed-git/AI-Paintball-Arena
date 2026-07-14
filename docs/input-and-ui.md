@@ -158,11 +158,7 @@ sharedCanShoot(weapon, now, cooldownMs)     // check fire readiness
 
 Menus are DOM elements toggled via CSS `hidden` class through `showOnlyMenu(id)`. Menu IDs include: `mainMenu`, `startGameMenu`, `gameSetupMenu`, `lobbyMenu`, `trainingMenu`, `resultMenu`, `postMatchResults`.
 
-Settings (sensitivity, FOV, player name) persist in `localStorage`.
-
-### Menu Renderer (`menuRenderer.js`)
-
-Renders menu DOM from JSON config objects. `loadCustomMenus()` fetches saved menus from `/api/menus` and replaces hardcoded HTML with custom layouts.
+Settings (sensitivity, FOV, player name) persist in `localStorage`. Menus are static HTML in `index.html` wired up by `bindUI()`.
 
 ### Settings Overlay
 
@@ -180,4 +176,3 @@ ESC during gameplay opens `#settingsOverlay` instead of immediately exiting. Man
 | `crosshair.js` | Crosshair rendering, spread, scope/ADS, customization persistence |
 | `hud.js` | Health/ammo/reload/stamina/mana/ability HUD, enemy health bar on hit, weapon state machine, ability icon registry |
 | `menuNavigation.js` | Menu toggle, settings persistence, game setup UI, lobby UI |
-| `menuRenderer.js` | JSON config → DOM menu rendering, custom menu loading |

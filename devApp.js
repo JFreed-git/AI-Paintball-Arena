@@ -224,9 +224,6 @@ function init() {
   if (typeof window._initWmbPreview === 'function') {
     window._initWmbPreview();
   }
-  if (typeof window._initMenuBuilderPreview === 'function') {
-    window._initMenuBuilderPreview();
-  }
 
   // Start loop
   animate();
@@ -250,9 +247,6 @@ window.addEventListener('resize', function () {
   }
   if (typeof window._resizeWmbPreview === 'function') {
     window._resizeWmbPreview();
-  }
-  if (typeof window._resizeMenuBuilderPreview === 'function') {
-    window._resizeMenuBuilderPreview();
   }
 });
 
@@ -307,7 +301,6 @@ function getPanelElementId(panelId) {
     splitScreen: 'panelSplitScreen',
     heroEditor: 'panelHeroEditor',
     weaponModelBuilder: 'panelWeaponModelBuilder',
-    menuBuilder: 'panelMenuBuilder',
     audioManager: 'panelAudioManager',
     mapEditor: 'panelMapEditor',
     launchGame: 'launchGamePanel'
@@ -425,17 +418,6 @@ function getPanelElementId(panelId) {
           }
         }, 50);
       }
-    } else if (panelId === 'menuBuilder') {
-      var mbPreview = document.getElementById('mbPreviewContainer');
-      if (mbPreview) {
-        mbPreview.classList.remove('hidden');
-        mbPreview.classList.add('viewport-mode');
-        setTimeout(function () {
-          if (typeof window._resizeMenuBuilderPreview === 'function') {
-            window._resizeMenuBuilderPreview();
-          }
-        }, 50);
-      }
     } else if (panelId === 'weaponModelBuilder') {
       var wmbContainer = document.getElementById('wmbPreviewContainer');
       if (wmbContainer) {
@@ -499,7 +481,7 @@ function getPanelElementId(panelId) {
     });
 
     // Expand layout for editor panels (but NOT heroEditor in gallery mode)
-    if (panelId === 'weaponModelBuilder' || panelId === 'menuBuilder' || panelId === 'audioManager') {
+    if (panelId === 'weaponModelBuilder' || panelId === 'audioManager') {
       expandEditorLayout(panelId);
     }
 
@@ -538,15 +520,6 @@ function getPanelElementId(panelId) {
       if (mbToolbar) mbToolbar.classList.add('hidden');
       if (wmbPropsContent) wmbPropsContent.classList.remove('hidden');
       if (rightTitle) rightTitle.textContent = 'Part Properties';
-    } else if (panelId === 'menuBuilder') {
-      if (rightPanel) {
-        rightPanel.classList.remove('hidden');
-        if (rightExpandTab) rightExpandTab.classList.toggle('hidden', !rightPanel.classList.contains('collapsed'));
-      }
-      if (heToolbar) heToolbar.classList.add('hidden');
-      if (mbToolbar) mbToolbar.classList.remove('hidden');
-      // mbPropsContent visibility is controlled by selection in menuBuilder.js
-      if (rightTitle) rightTitle.textContent = 'Element Properties';
     } else {
       if (rightPanel) rightPanel.classList.add('hidden');
       if (heToolbar) heToolbar.classList.add('hidden');
@@ -1219,7 +1192,7 @@ function ensureMapEditorExitHook() {
 
     // Restore right panel if editor panel is active (not gallery mode)
     var heroInGallery = _activePanel === 'heroEditor' && document.getElementById('heroEditorView') && document.getElementById('heroEditorView').classList.contains('hidden');
-    if ((_activePanel === 'heroEditor' && !heroInGallery) || _activePanel === 'weaponModelBuilder' || _activePanel === 'menuBuilder') {
+    if ((_activePanel === 'heroEditor' && !heroInGallery) || _activePanel === 'weaponModelBuilder') {
       var rightPanel = document.getElementById('devRightPanel');
       var rightExpandTab = document.getElementById('devRightPanelExpand');
       if (rightPanel) {
@@ -1270,7 +1243,7 @@ function ensureMapEditorExitHook() {
       }
       // Restore right panel and toolbar if hero editor (not gallery), WMB, or menu builder is active
       var heroEditorInGallery = _activePanel === 'heroEditor' && document.getElementById('heroEditorView') && document.getElementById('heroEditorView').classList.contains('hidden');
-      if ((_activePanel === 'heroEditor' && !heroEditorInGallery) || _activePanel === 'weaponModelBuilder' || _activePanel === 'menuBuilder') {
+      if ((_activePanel === 'heroEditor' && !heroEditorInGallery) || _activePanel === 'weaponModelBuilder') {
         var rightPanel = document.getElementById('devRightPanel');
         var rightExpandTab = document.getElementById('devRightPanelExpand');
         if (rightPanel) {
@@ -1280,12 +1253,6 @@ function ensureMapEditorExitHook() {
         if (_activePanel === 'heroEditor') {
           var heToolbar = document.getElementById('heViewportToolbar');
           if (heToolbar) heToolbar.classList.remove('hidden');
-        }
-        if (_activePanel === 'menuBuilder') {
-          var mbToolbar = document.getElementById('mbViewportToolbar');
-          var mbPreview = document.getElementById('mbPreviewContainer');
-          if (mbToolbar) mbToolbar.classList.remove('hidden');
-          if (mbPreview) mbPreview.classList.remove('hidden');
         }
       }
       setTimeout(resizeRenderer, 50);
