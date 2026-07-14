@@ -1,6 +1,10 @@
 # Task 078 — Cut the branch and wire the nine nets
 
-**Branch:** `worker-8/task-078` (3 commits: `762ae1b`, `75043fd`, `34469e7`)
+**Branch:** `worker-8/task-078` — **resolve the branch, do not retype a SHA.** A SHA in a document is a
+photograph of a moving thing; this line has already been wrong once, and it was wrong about *itself*.
+*(At the time of writing the tip carried the wiring, the Standard-29 fix, the Drone Pilot finding, the
+harness fix, and this record.)*
+
 **`npm test` today: EXIT 1 — 14 of 14 nets EXECUTED, 13 green, 1 RED.**
 The red is a real product bug, named below. **It is not fixed here.**
 
