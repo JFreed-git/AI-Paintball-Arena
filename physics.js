@@ -223,11 +223,20 @@ function pickPushAxis(state, penXPos, penXNeg, penZPos, penZNeg, penDown, penUp)
   if (!rising) minPen = Math.min(minPen, penUp);
 
   // Precedence on ties matches the original resolver: down, up, then the lateral faces.
-  if (minPen === penDown) return 'down';
+  if (minPen === penDown && !state.grounded) return 'down';
   if (!rising && minPen === penUp) return 'up';
-  if (minPen === penXPos) return 'xPos';
-  if (minPen === penXNeg) return 'xNeg';
-  if (minPen === penZPos) return 'zPos';
+
+  // A GROUNDED player is never pushed down — they are standing on the floor, and there is
+  // nowhere down to go. If the shallowest face is the ceiling, the real situation is that the
+  // player does not FIT under this block, so the correct response is to block them
+  // horizontally, exactly as a wall would. (Pushing them down instead was a no-op anyway:
+  // updateFullPhysics re-snaps a grounded player to the ground height immediately afterwards,
+  // silently cancelling the ceiling push and letting them walk on through with their head
+  // inside the geometry.)
+  var minLateral = Math.min(penXPos, penXNeg, penZPos, penZNeg);
+  if (minLateral === penXPos) return 'xPos';
+  if (minLateral === penXNeg) return 'xNeg';
+  if (minLateral === penZPos) return 'zPos';
   return 'zNeg';
 }
 
@@ -238,8 +247,11 @@ function applyVerticalPush(state, axis, box) {
     state.feetY = box.max.y;
     state.verticalVelocity = 0;
     state.grounded = true;
-  } else { // 'down' — ceiling
-    state.feetY = box.min.y - EYE_HEIGHT - 1e-3;
+  } else { // 'down' — ceiling (only reachable while airborne; see pickPushAxis)
+    // Clamp to the world floor. Without this, a low overhang pushes the head clear by putting
+    // the FEET underneath the ground plane, and the player visibly sinks through the world
+    // before the next frame's ground snap drags them back.
+    state.feetY = Math.max(GROUND_Y, box.min.y - EYE_HEIGHT - 1e-3);
     if (state.verticalVelocity > 0) state.verticalVelocity = 0;
   }
 }
