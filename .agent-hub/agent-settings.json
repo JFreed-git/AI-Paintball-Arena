@@ -1,0 +1,36 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$HUB_AS\" ] && printf active > \"/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena/.agent-hub/activity/$HUB_AS.act\" || true"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$HUB_AS\" ] && printf active > \"/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena/.agent-hub/activity/$HUB_AS.act\" || true"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$HUB_AS\" ] && printf asleep > \"/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena/.agent-hub/activity/$HUB_AS.act\" || true"
+          }
+        ]
+      }
+    ]
+  }
+}

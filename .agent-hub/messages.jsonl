@@ -1,0 +1,11 @@
+{"id":1,"ts":1770815341326,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub started. Speaker is ready for your interview.","meta":null}
+{"id":2,"ts":1770815356765,"channel":"speaker","sender":"User","type":"text","content":"Hello?","meta":null}
+{"id":3,"ts":1770815604122,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub started. Speaker is ready for your interview.","meta":null}
+{"id":4,"ts":1770815610288,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub stopped.","meta":null}
+{"id":5,"ts":1770815627134,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub started. Speaker is ready for your interview.","meta":null}
+{"id":6,"ts":1770815696405,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub stopped.","meta":null}
+{"id":7,"ts":1770815697499,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub started. Speaker is ready for your interview.","meta":null}
+{"id":8,"ts":1770815700695,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub stopped.","meta":null}
+{"id":9,"ts":1770815701121,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub started. Speaker is ready for your interview.","meta":null}
+{"id":10,"ts":1770815948908,"channel":"main","sender":"Hub","type":"status","content":"Agent Hub started. Speaker is ready for your interview.","meta":null}
+{"id":11,"ts":1770816016001,"channel":"speaker","sender":"User","type":"text","content":"I'm ready for your interview","meta":null}

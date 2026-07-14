@@ -1,0 +1,10 @@
+D  .agent-hub/tasks/task-023-result.md
+ M dev.html
+ M docs/file-structure.md
+ M docs/game-modes.md
+ M heroes/dronePilot.json
+ M modeFFA.js
+ M modeTraining.js
+ M physics.js
+ M player.js
+ M projectiles.js
