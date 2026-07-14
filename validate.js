@@ -503,7 +503,17 @@ async function launchBrowser() {
   }
   return puppeteer.launch({
     headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader']
+    // --enable-unsafe-swiftshader is REQUIRED on current Chrome. Without it, software WebGL is
+    // refused, THREE.WebGLRenderer throws "Error creating WebGL context", game.js's init() dies
+    // at renderer creation — and every line after it, INCLUDING loadHeroesFromServer(), never
+    // runs. The hero roster then never loads at all.
+    //
+    // That is the true cause of the "flaky" suite. It was never machine load: the old hardcoded
+    // fallback roster silently covered marksman and brawler, while mage/slicer/dronePilot had no
+    // fallback entry and failed with "No player entity in training range" — which is exactly why
+    // the failure only ever named those three heroes.
+    args: ['--no-sandbox', '--disable-setuid-sandbox',
+           '--use-gl=swiftshader', '--enable-unsafe-swiftshader']
   });
 }
 
@@ -516,10 +526,21 @@ async function setupPage(browser, port) {
   var collectedErrors = [];
 
   // Collect page errors
+  // Pointer lock genuinely cannot work in headless Chrome (no real user gesture / document), so
+  // requestPointerLock() always rejects here. This is an ENVIRONMENT artifact, not a product bug —
+  // it only started surfacing once --enable-unsafe-swiftshader made WebGL actually initialise, so
+  // the game gets far enough to ask for pointer lock at all. Suppressing environment noise is not
+  // the same as guarding an assertion: nothing about the game under test is being skipped.
+  function isHeadlessEnvNoise(text) {
+    return text.indexOf('pointer lock') !== -1 || text.indexOf('WrongDocumentError') !== -1;
+  }
+
   page.on('pageerror', function(err) {
+    var msgText = err.message || String(err);
+    if (isHeadlessEnvNoise(msgText)) return;
     collectedErrors.push({
       type: 'pageerror',
-      message: err.message || String(err),
+      message: msgText,
       stack: err.stack || ''
     });
   });
@@ -530,6 +551,7 @@ async function setupPage(browser, port) {
       var text = msg.text();
       if (text.indexOf('Failed to load resource') !== -1) return;
       if (text.indexOf('404') !== -1 && text.indexOf('Not Found') !== -1) return;
+      if (isHeadlessEnvNoise(text)) return;
       collectedErrors.push({
         type: 'console.error',
         message: text,
@@ -542,6 +564,16 @@ async function setupPage(browser, port) {
 
   // Wait for game scripts to load
   await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: 8000 });
+
+  // HARD PRECONDITION — wait for the hero roster.
+  // The roster is fetched from the server and there is no hardcoded fallback any more (task 063:
+  // the old one held 2 of 5 heroes with empty abilities and stale damage, and starting a mode
+  // before the fetch landed SILENTLY produced the wrong hero — that is the intermittent
+  // "No player entity in training range / hero=slicer|mage|dronePilot" failure, which only ever
+  // named the three heroes the fallback was missing and got likelier under load).
+  // Starting a mode before this resolves now throws, so this must be an assertion that FAILS on
+  // timeout, never a guard that skips quietly.
+  await page.waitForFunction('window.areHeroesLoaded && window.areHeroesLoaded()', { timeout: 10000 });
 
   return { page: page, collectedErrors: collectedErrors };
 }

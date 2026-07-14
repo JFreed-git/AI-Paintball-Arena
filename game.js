@@ -200,13 +200,28 @@ function init() {
   // Start loop
   animate();
 
-  // Ensure HUD hidden on load and main menu visible
+  // Ensure HUD hidden on load
   setHUDVisible(false);
-  showOnlyMenu('mainMenu');
 
-  // Load heroes from server (overrides built-in defaults with any edited versions)
+  // Load the hero roster from the server, and do not let anyone into a mode until it lands.
+  // There is no hardcoded fallback roster any more (it had drifted: 2 of 5 heroes, empty
+  // abilities, stale damage), so starting a mode before this resolves would throw. Showing the
+  // menu only once the roster is in closes the race for real players; applyHeroToPlayer's throw
+  // still catches any programmatic path that jumps the gun.
+  function showMenuIfIdle() {
+    // Only take over the screen if nothing has started a mode in the meantime. A caller that
+    // already waited for the roster itself (the test harnesses do) can start a mode before this
+    // promise settles, and showing the menu on top of it would tear that mode down.
+    if (!window.trainingRangeActive && !window.ffaActive) showOnlyMenu('mainMenu');
+  }
+
   if (typeof loadHeroesFromServer === 'function') {
-    loadHeroesFromServer();
+    loadHeroesFromServer().then(showMenuIfIdle).catch(function (err) {
+      console.error('[game] hero roster failed to load — the game has no playable heroes.', err);
+      showMenuIfIdle();   // still show the menu; starting a mode will now throw, loudly
+    });
+  } else {
+    showOnlyMenu('mainMenu');
   }
 
   // Load custom weapon models (GLTF + parts-based) from server

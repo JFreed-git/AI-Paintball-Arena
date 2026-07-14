@@ -72,154 +72,39 @@
   };
   window.HERO_BASELINE = DEFAULT_BASELINE;
 
-  var HEROES = [
-    {
-      id: 'marksman',
-      name: 'Marksman',
-      description: 'Precise single-shot marker. High accuracy, moderate fire rate.',
-      color: 0x66ffcc,
-
-      // Character stats
-      maxHealth: 100,
-      walkSpeed: 4.5,
-      sprintSpeed: 8.5,
-      jumpVelocity: 8.5,
-
-      // Hitbox segments — head/torso/legs with damage multipliers
-      hitbox: [
-        { name: "head",  width: 0.5, height: 0.5, depth: 0.5, offsetY: 2.95, damageMultiplier: 2.0 },
-        { name: "torso", width: 0.6, height: 0.9, depth: 0.5, offsetY: 2.05, damageMultiplier: 1.0 },
-        { name: "legs",  width: 0.5, height: 1.1, depth: 0.5, offsetY: 0.55, damageMultiplier: 0.75 }
-      ],
-
-      // Visual model key (future: maps to hero model builder)
-      modelType: 'standard',
-
-      // Weapon configuration — passed to new Weapon(hero.weapon)
-      weapon: {
-        cooldownMs: 166,
-        magSize: 6,
-        reloadTimeSec: 2.5,
-        damage: 20,
-        spreadRad: 0,
-        sprintSpreadRad: 0.012,
-        maxRange: 200,
-        projectileSpeed: 120,
-        projectileGravity: 0,
-        splashRadius: 0,
-        scope: {
-          type: 'scope',
-          zoomFOV: 35,
-          overlay: null,
-          spreadMultiplier: 0.15
-        },
-        modelType: 'rifle',
-        tracerColor: 0x66ffcc,
-        crosshair: {
-          style: 'cross',
-          baseSpreadPx: 8,
-          sprintSpreadPx: 20,
-          color: '#00ffaa'
-        },
-        meleeDamage: 25,
-        meleeRange: 2.0,
-        meleeCooldownMs: 600,
-        meleeSwingMs: 350,
-        meleeUseHitMultiplier: true,
-        abilities: []
-      },
-
-      // Weapon modifiers (behavioral overrides applied after weapon creation)
-      weaponModifiers: [],
-
-      // Visual body parts (custom 3D model pieces)
-      bodyParts: [
-        { name: "head", shape: "sphere", radius: 0.25, offsetX: 0, offsetY: 1.6, offsetZ: 0, rotationX: 0, rotationY: 0, rotationZ: 0 },
-        { name: "torso", shape: "cylinder", radius: 0.275, height: 0.9, offsetX: 0, offsetY: 1.1, offsetZ: 0, rotationX: 0, rotationY: 0, rotationZ: 0 }
-      ],
-
-      // Passive abilities (checked by game systems like physics.js)
-      passives: [],
-
-      // Active abilities with cooldowns (managed by abilities.js)
-      abilities: []
-    },
-
-    {
-      id: 'brawler',
-      name: 'Brawler',
-      description: 'Devastating close-range shotgun. 8 pellets per blast.',
-      color: 0xff8844,
-
-      maxHealth: 120,
-      walkSpeed: 4.2,
-      sprintSpeed: 8.0,
-      jumpVelocity: 8.5,
-
-      hitbox: [
-        { name: "head",  width: 0.55, height: 0.5, depth: 0.55, offsetY: 2.95, damageMultiplier: 2.0 },
-        { name: "torso", width: 0.7,  height: 0.9, depth: 0.55, offsetY: 2.05, damageMultiplier: 1.0 },
-        { name: "legs",  width: 0.55, height: 1.1, depth: 0.55, offsetY: 0.55, damageMultiplier: 0.75 }
-      ],
-
-      modelType: 'standard',
-
-      weapon: {
-        cooldownMs: 600,
-        magSize: 4,
-        reloadTimeSec: 3.0,
-        damage: 8,
-        spreadRad: 0.06,
-        sprintSpreadRad: 0.10,
-        maxRange: 60,
-        pellets: 8,
-        projectileSpeed: 120,
-        projectileGravity: 0,
-        splashRadius: 0,
-        scope: {
-          type: 'ironsights',
-          zoomFOV: 55,
-          overlay: null,
-          spreadMultiplier: 0.5
-        },
-        modelType: 'shotgun',
-        tracerColor: 0xff8844,
-        crosshair: {
-          style: 'circle',
-          baseSpreadPx: 24,
-          sprintSpreadPx: 40,
-          color: '#ff8844'
-        },
-        meleeDamage: 40,
-        meleeRange: 3.0,
-        meleeCooldownMs: 600,
-        meleeSwingMs: 350,
-        meleeUseHitMultiplier: true,
-        abilities: []
-      },
-
-      // Weapon modifiers (behavioral overrides applied after weapon creation)
-      weaponModifiers: [],
-
-      bodyParts: [
-        { name: "head", shape: "sphere", radius: 0.275, offsetX: 0, offsetY: 1.6, offsetZ: 0, rotationX: 0, rotationY: 0, rotationZ: 0 },
-        { name: "torso", shape: "cylinder", radius: 0.3, height: 0.9, offsetX: 0, offsetY: 1.1, offsetZ: 0, rotationX: 0, rotationY: 0, rotationZ: 0 }
-      ],
-
-      passives: [],
-      abilities: []
-    }
-  ];
-
-  // These are the built-in defaults, used as fallbacks and for seeding.
-  var BUILTIN_HEROES = HEROES;
+  // The hero registry is loaded from the server (heroes/*.json) — see loadHeroesFromServer().
+  //
+  // There is deliberately NO hardcoded fallback roster here. There used to be one, and it was a
+  // second source of truth that had silently drifted from the real data: it carried only 2 of the
+  // 5 shipped heroes (mage, slicer and dronePilot were simply absent), both entries had EMPTY
+  // abilities and passives arrays, and their weapon damage had gone stale (marksman 20 vs the real
+  // 15, brawler 8 vs 6). Because applyHeroToPlayer() substituted HEROES[0] for any id it could not
+  // resolve, asking for a Drone Pilot before the fetch landed silently handed you a stale,
+  // ability-less Marksman wearing the Drone Pilot name — no error, no clue.
+  //
+  // A partial fallback is strictly worse than none: it turns a loud failure into a wrong one.
+  // Callers must wait for the registry (heroesReady / whenHeroesReady) — asking for a
+  // hero before it is loaded now THROWS instead of quietly producing the wrong character.
+  var HEROES = [];
+  var _heroesLoaded = false;
 
   /**
-   * Look up a hero by its string id.
-   * Returns the hero object or null if not found.
+   * True once the roster has actually been loaded from the server.
+   */
+  function areHeroesLoaded() {
+    return _heroesLoaded && !!(window.HEROES && window.HEROES.length);
+  }
+
+  /**
+   * Look up a hero by its string id. Returns the hero object, or null.
+   *
+   * This is a pure lookup and stays null-tolerant on purpose: read-only callers (HUD,
+   * crosshair, scoreboard) legitimately ask about a hero that may not resolve, and should
+   * not be crashed for it. The LOUD failure lives in applyHeroToPlayer(), which is the
+   * function that actually produced a wrong character — see the note there.
    */
   function getHeroById(id) {
-    var list = window.HEROES || BUILTIN_HEROES;
+    var list = window.HEROES || [];
     for (var i = 0; i < list.length; i++) {
       if (list[i].id === id) return list[i];
     }
@@ -227,11 +112,19 @@
   }
 
   /**
-   * Load all heroes from the server API and replace window.HEROES.
-   * Falls back to built-in heroes on failure.
-   * Returns a Promise that resolves when heroes are loaded.
+   * Load the hero roster from the server API into window.HEROES.
+   *
+   * Idempotent — repeated calls return the SAME promise, so callers can await it freely
+   * without firing extra fetches. There is no fallback roster: if this fails, the game has
+   * no heroes and says so, loudly. It does not quietly substitute a stale one.
+   *
+   * Returns a Promise resolving to the loaded roster (also exposed as window.heroesReady).
    */
+  var _loadPromise = null;
+
   function loadHeroesFromServer() {
+    if (_loadPromise) return _loadPromise;
+
     // Load global baseline alongside heroes
     var baselinePromise = fetch('/api/heroes/_global')
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -245,19 +138,38 @@
       return Promise.all(promises);
     });
 
-    return Promise.all([heroesPromise, baselinePromise]).then(function (results) {
+    _loadPromise = Promise.all([heroesPromise, baselinePromise]).then(function (results) {
       var heroes = results[0];
       var baseline = results[1];
       if (baseline && baseline._isGlobalBaseline) {
         window.HERO_BASELINE = baseline;
       }
-      if (heroes && heroes.length) {
-        var valid = heroes.filter(function (h) { return h && h.id; });
-        if (valid.length) window.HEROES = valid;
+      var valid = (heroes || []).filter(function (h) { return h && h.id; });
+      if (!valid.length) {
+        // No roster means no game. Fail loudly rather than limping on with a wrong character.
+        throw new Error('[heroes] server returned no valid heroes — the game has no playable roster.');
       }
-    }).catch(function () {
-      // Keep built-in heroes as fallback
+      window.HEROES = valid;
+      HEROES = valid;
+      _heroesLoaded = true;
+      return valid;
+    }).catch(function (err) {
+      _heroesLoaded = false;
+      // Do NOT swallow this. The old code caught and ignored it, "keeping built-in heroes as
+      // fallback" — which is how a failed hero load became invisible.
+      console.error('[heroes] FAILED to load the hero roster. The game has no heroes.', err);
+      throw err;
     });
+
+    return _loadPromise;
+  }
+
+  /**
+   * Run cb once the roster is loaded (immediately if it already is).
+   */
+  function whenHeroesReady(cb) {
+    if (areHeroesLoaded()) { cb(window.HEROES); return; }
+    loadHeroesFromServer().then(cb);
   }
 
   /**
@@ -276,7 +188,40 @@
    */
   function applyHeroToPlayer(player, heroId) {
     if (!player) return null;
-    var hero = getHeroById(heroId) || window.HEROES[0] || BUILTIN_HEROES[0];
+
+    // THE RACE. This function BUILDS a character, so it is the one place that must never
+    // guess. The old line was:
+    //     var hero = getHeroById(heroId) || window.HEROES[0] || BUILTIN_HEROES[0];
+    // Before the roster landed, a Drone Pilot / Mage / Slicer request silently became
+    // HEROES[0] — a stale, ability-less Marksman wearing the requested hero's name. No error,
+    // no abilities, no clue. Nothing legitimate applies a hero before the roster loads, so
+    // this is always a race or a programmer bug: say so, loudly.
+    if (!areHeroesLoaded()) {
+      throw new Error(
+        '[heroes] applyHeroToPlayer(' + JSON.stringify(heroId) + ') called before the hero roster ' +
+        'loaded. There is no fallback roster by design — a partial one silently handed out the ' +
+        'wrong character. Await the heroesReady promise / whenHeroesReady callback before ' +
+        'starting a mode.'
+      );
+    }
+
+    var hero = getHeroById(heroId);
+
+    if (!hero) {
+      // The roster IS loaded, but there is no such hero. Unlike the race above, this id can
+      // arrive from the network (a LAN client picks its own hero), so it must NOT throw into
+      // the host tick — a malicious client could abort the match with a junk id. Fail LOUDLY
+      // and fall back to an explicit, named default instead of a silent one.
+      // (Validating client-supplied heroIds at the socket boundary belongs to the input-spoofing
+      // work — task 055 / worker-8 — not here.)
+      var fallback = window.HEROES[0];
+      console.error(
+        '[heroes] unknown heroId ' + JSON.stringify(heroId) + ' — no such hero in the roster (' +
+        window.HEROES.map(function (h) { return h.id; }).join(', ') + '). ' +
+        'Falling back to ' + JSON.stringify(fallback.id) + '.'
+      );
+      hero = fallback;
+    }
 
     // Apply weapon
     player.weapon = new Weapon(hero.weapon);
@@ -424,10 +369,20 @@
   }
 
   // --- Expose ---
-  window.HEROES = HEROES;
-  window.BUILTIN_HEROES = BUILTIN_HEROES;
+  window.HEROES = HEROES;                       // [] until the server roster lands
   window.getHeroById = getHeroById;
   window.applyHeroToPlayer = applyHeroToPlayer;
   window.loadHeroesFromServer = loadHeroesFromServer;
+
+  // Wait for the roster before starting a mode or applying a hero.
+  window.areHeroesLoaded = areHeroesLoaded;
+  window.whenHeroesReady = whenHeroesReady;
+  Object.defineProperty(window, 'heroesReady', {
+    get: function () { return loadHeroesFromServer(); }
+  });
+
+  // window.BUILTIN_HEROES is intentionally GONE. It was a hand-maintained duplicate of
+  // heroes/*.json that had drifted (2 of 5 heroes, empty abilities, stale damage numbers).
+  // If you are reaching for a hardcoded roster, you want window.heroesReady instead.
 
 })();
