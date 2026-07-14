@@ -1331,34 +1331,58 @@ function listNetFiles() {
   add(path.join(ROOT, 'tools'), /^verify-.*\.js$/);
   return files;
 }
-function deriveProductModes() {
-  var modes = {};
-  var jsSrc = fs.readdirSync(ROOT)
+function productJsSrc() {
+  return fs.readdirSync(ROOT)
     .filter(function (f) { return /\.js$/.test(f) && f !== 'validate.js'; })
     .map(function (f) { try { return fs.readFileSync(path.join(ROOT, f), 'utf8'); } catch (e) { return ''; } })
     .join('\n');
-  // Base vocabulary, seeded from the msg-0749 absence-grep and CONFIRMED present in the product —
-  // a mode deleted from the game drops off this list because the grep stops finding its literal.
-  ['ffa', 'tdm', 'elimination', 'training'].forEach(function (c) {
-    if (new RegExp("['\"]" + c + "['\"]").test(jsSrc)) modes[c] = true;
-  });
-  // Auto-discover any mode that ships a win-condition function — this is the structural signal that
-  // surfaced `elimination`, and it will surface the NEXT unknown mode without anyone updating a list.
-  var m, re = /check([A-Z][a-zA-Z]*)Win/g;
-  while ((m = re.exec(jsSrc))) modes[m[1].toLowerCase()] = true;
+}
+function deriveProductModes() {
+  // Modes are ONLY the values `state.mode` actually takes — the namespace the game itself controls —
+  // NOT arbitrary string literals and NOT check<X>Win. The v1 of this grep matched 'elimination' and
+  // called it a mode; the reviewer proved 'elimination' is a KILL-SOUND name (playGameSound) and a
+  // win-condition for a FLAG, never a value of state.mode. An over-sensitive oracle over a namespace
+  // we don't own hands back a confident WRONG answer (Standard 18), and this one was about to send
+  // someone authoring spawns.elimination that buildArenaFromMap never reads. 'ffa' is the baseline
+  // default; every other real mode appears as an explicit `state.mode === '<x>'`.
+  var src = productJsSrc();
+  var modes = { ffa: true };
+  var m, re = /state\.mode\s*===?\s*['"](\w+)['"]/g;
+  while ((m = re.exec(src))) modes[m[1]] = true;
   return Object.keys(modes).sort();
 }
-function printModeAbsenceGrep() {
+function deriveMatchFlags() {
+  // Match-setting flags initialised from the lobby settings (`<flag>: !!(settings...)`). A flag
+  // MULTIPLIES the win/round matrix instead of adding a mode row, so it needs its own axis — a mode
+  // list can never find it. noRespawns is the live one: with it ticked, checkEliminationWin runs and
+  // the normal kill-limit win is short-circuited entirely, so mode-only coverage misses the ONE win
+  // path that actually fires. The gate is mode × flag, not mode.
+  var src = productJsSrc();
+  var flags = {}, m, re = /(\w+):\s*!!\(settings/g;
+  while ((m = re.exec(src))) flags[m[1]] = true;
+  return Object.keys(flags).sort();
+}
+function printCoverageAbsenceGrep() {
   var netSrcs = listNetFiles().map(function (f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } });
+  function touched(tok) {
+    var re = new RegExp('\\b' + tok + '\\b', 'i');
+    return netSrcs.some(function (s) { return re.test(s); });
+  }
   var modes = deriveProductModes();
-  var uncovered = modes.filter(function (mode) {
-    var re = new RegExp('\\b' + mode + '\\b', 'i');
-    return !netSrcs.some(function (s) { return re.test(s); });
-  });
-  console.log('  product modes (derived): ' + modes.join(', '));
-  if (uncovered.length) {
-    console.log('  >>> MODES IN THE PRODUCT TOUCHED BY ZERO NETS: ' + uncovered.join(', '));
-    console.log('      (found by absence-grep, not by any report — the operator must play these blind)');
+  var flags = deriveMatchFlags();
+  console.log('  product modes (from state.mode): ' + modes.join(', '));
+  console.log('  match-setting flags (from settings): ' + flags.join(', '));
+  var uncoveredModes = modes.filter(function (x) { return !touched(x); });
+  var uncoveredFlags = flags.filter(function (x) { return !touched(x); });
+  if (uncoveredModes.length) {
+    console.log('  >>> MODES touched by ZERO nets: ' + uncoveredModes.join(', '));
+  }
+  if (uncoveredFlags.length) {
+    console.log('  >>> MATCH FLAGS touched by ZERO nets: ' + uncoveredFlags.join(', '));
+    var combos = [];
+    modes.forEach(function (mo) { uncoveredFlags.forEach(function (fl) { combos.push(mo + '+' + fl); }); });
+    console.log('      untested mode×flag combinations: ' + combos.join(', '));
+    console.log('      (a flag multiplies the matrix; enumerating modes alone never finds these)');
   }
 }
 
@@ -1378,8 +1402,8 @@ function printCoverageInventory() {
     console.log('    NOT EXERCISED is not a pass; it is a question nobody asked. The frame-one crash lived here.');
   }
   console.log('');
-  // Standard 39: derive the product's mode vocabulary and flag any mode no net touches.
-  printModeAbsenceGrep();
+  // Standard 39: derive the product's mode × match-flag vocabulary and flag what no net touches.
+  printCoverageAbsenceGrep();
   console.log('');
 }
 
