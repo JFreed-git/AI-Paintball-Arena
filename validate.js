@@ -1433,9 +1433,47 @@ function deriveNetworkRoles() {
   // if the product ever dropped the host/client split, this axis would vanish with it.
   return /\bisHost\b/.test(productJsSrc()) ? ['host', 'client'] : [];
 }
+// Over-claim guard (reviewer msg-0854): a COVERAGE line must be EMITTED BY THE RUN, never typed by
+// the author. A hand-typed line drifts from what actually ran — 071 drove TDM yet declared it did
+// not, "a copy of a fact maintained by diligence" in the very block whose purpose is to be believed.
+// The runner CANNOT tell a derived line from a typed one by inspection, so it cannot robustly catch
+// UNDER-claiming (that is the net's job: derive the line from the run). But it CAN catch a line that
+// claims coverage the product cannot HAVE: a declared value outside the derived universe is a
+// FABRICATED line — proof the author typed a value nothing ran — and that fails the run. A lying
+// coverage line is worse than none: its whole purpose is to be believed about coverage. The guard
+// runs ONLY against exactly-derived axes (heroes/maps from the filesystem, roles from the isHost
+// namespace, modes from state.mode) so a flag is never a derivation gap — it is always a real lie.
+var coverageDeclViolations = [];   // filled by checkCoverageDeclarations, printed by the aggregator
+var COVERAGE_AXIS_SINGULAR = { modes: 'mode', roles: 'network role', heroes: 'hero', maps: 'map' };
+function checkCoverageDeclarations() {
+  coverageDeclViolations = [];
+  var universes = { modes: deriveProductModes(), roles: deriveNetworkRoles(), heroes: deriveHeroIds(), maps: deriveMapNames() };
+  var before = errors.length;
+  netDeclarations.forEach(function (d) {
+    if (!d.ran || !d.decl) return;            // no line at all is the aggregator's hole check, not this.
+    Object.keys(universes).forEach(function (axis) {
+      var uni = universes[axis];
+      d.decl[axis].forEach(function (val) {
+        if (uni.indexOf(val) !== -1) return;
+        coverageDeclViolations.push({ path: d.path, axis: axis, val: val });
+        addError({
+          category: 'coverage-declaration',
+          message: d.path + ' declares ' + axis.toUpperCase() + ' "' + val + '", which is not a real ' + COVERAGE_AXIS_SINGULAR[axis] + ' in the product',
+          expected: 'every declared ' + axis + ' value ∈ the product universe (' + (uni.length ? uni.join(', ') : 'none') + ')',
+          found: 'declared "' + val + '"',
+          context: 'coverage aggregator — over-claim guard',
+          hint: 'A COVERAGE line must be EMITTED BY THE RUN, never typed. A value the product cannot have proves the line was authored, not derived — collect what actually ran (add each value to a Set inside the drive call) and print THAT.'
+        });
+      });
+    });
+  });
+  return errors.length - before;
+}
+
 function printCoverageAggregator() {
   console.log('── Coverage aggregator (nets self-declare; the runner cross-checks the product) ──');
-  console.log('  Each net prints one COVERAGE line; the runner unions them and names what NO net touches.');
+  console.log('  Each net EMITS one COVERAGE line FROM THE RUN (never typed); the runner unions them,');
+  console.log('  names what NO net touches, and reds any line claiming coverage the product cannot have.');
   console.log('  An empty axis is a VALID declaration (an audited zero); a net with NO line is an unaudited hole.\n');
 
   var undeclared = [];
@@ -1474,6 +1512,13 @@ function printCoverageAggregator() {
   axisReport('ROLES (network)', deriveNetworkRoles(), union('roles'), '>>> NETWORK ROLE NOT EXERCISED: ');
   axisReport('HEROES', deriveHeroIds(), union('heroes'), '>>> HEROES NOT EXERCISED: ');
   axisReport('MAPS', deriveMapNames(), union('maps'), '>>> MAPS NOT EXERCISED: ');
+  if (coverageDeclViolations.length) {
+    console.log('');
+    console.log('  🔴 FABRICATED DECLARATION(S) — a typed line claiming coverage the product cannot have (fails the run):');
+    coverageDeclViolations.forEach(function (v) {
+      console.log('     ' + v.path + ' declares ' + v.axis.toUpperCase() + ' "' + v.val + '" — not a real ' + COVERAGE_AXIS_SINGULAR[v.axis] + '. Emit the line from the run, do not type it.');
+    });
+  }
   console.log('');
 }
 
@@ -1576,6 +1621,9 @@ async function main() {
     netDeclarations.push({ path: TIER1_NET_SUITES[t1], ran: t1res.ran, ok: t1res.ok, decl: t1res.coverage });
     console.log('  Net ' + TIER1_NET_SUITES[t1] + ': ' + (t1res.ok ? (t1res.summary || 'OK') : t1res.summary));
   }
+  // Over-claim guard: a declared COVERAGE value the product cannot have is a fabricated (typed, not
+  // emitted) line and fails the run. Counted into tier1Errors via the same errorsBefore window.
+  checkCoverageDeclarations();
   tier1Errors += (errors.length - errorsBefore);
 
   // Coverage inventory — what the tier-1 nets actually exercised.
