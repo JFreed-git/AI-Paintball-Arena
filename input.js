@@ -144,8 +144,28 @@ function recomputeAxis(axisAction) {
 function onMouseDownGeneric(e) { applyKeyDown('Mouse' + e.button); }
 function onMouseUpGeneric(e) { applyKeyUp('Mouse' + e.button); }
 
-// One-shot accessor for reload
+/**
+ * The single point where a game-mode tick consumes input (modeFFA.js:1343,
+ * modeTraining.js). One-shot actions are consumed (cleared) on read.
+ *
+ * Gating HERE as well as in the key handlers is deliberate belt-and-braces. The keydown
+ * gate stops NEW presses while an overlay is up, but a key already HELD when the overlay
+ * opens is still latched in INPUT_STATE — so without this, opening the settings menu while
+ * holding fire would keep the player shooting. Returning a neutral snapshot means the tick
+ * cannot act on stale input no matter which path opened the overlay.
+ *
+ * The live INPUT_STATE is intentionally NOT cleared here: the keys are still physically
+ * down, and their key-up must still resolve normally when the overlay closes.
+ */
+function neutralInputState() {
+  var out = {};
+  for (var k in INPUT_STATE) out[k] = (typeof INPUT_STATE[k] === 'number') ? 0 : false;
+  return out;
+}
+
 function getInputState() {
+  if (!isGameplayInputLive()) return neutralInputState();
+
   const out = { ...INPUT_STATE };
   if (INPUT_STATE.reloadPressed) {
     out.reloadPressed = true;

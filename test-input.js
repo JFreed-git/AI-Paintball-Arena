@@ -145,21 +145,52 @@ test('three-tier: hero delta overrides global, global overrides defaults', (w) =
 
 /* ── H12 / stuck keys: resetInputState must zero EVERYTHING ── */
 test('H12: resetInputState zeroes every field, including the one-shots', (w) => {
-  const S = w.getInputState; // force the module to exist
-  assert(typeof S === 'function', 'getInputState missing');
-  // Latch every field via the keymap, the way a held key would.
-  w.applyResolvedKeymap(null);
+  press(w, 'KeyW');       // latch an axis
+  press(w, 'ShiftLeft');  // latch a toggle
+  press(w, 'Space');      // latch a one-shot
   w.resetInputState();
   const s = w.getInputState();
   for (const k of Object.keys(s)) {
-    const v = s[k];
-    assert(v === false || v === 0, 'field ' + k + ' not reset (got ' + v + ')');
+    assert(s[k] === false || s[k] === 0, 'field ' + k + ' not reset (got ' + s[k] + ')');
   }
 });
 
+/* ── H3: a key HELD when an overlay opens must not keep driving the player ── */
+test('H3: a key held BEFORE the settings overlay opens stops driving the player', (w) => {
+  press(w, 'KeyW');
+  eq(w.getInputState().moveZ, 1, 'precondition: W held in a live match drives moveZ');
+
+  // The overlay opens while W is still physically down. The keydown gate cannot help here —
+  // the press already happened — so the tick must not be handed the stale input.
+  w.isSettingsOpen = () => true;
+
+  eq(w.isGameplayInputLive(), false, 'input must not be live while settings is open');
+  eq(w.getInputState().moveZ, 0, 'player kept walking with the settings menu open');
+  eq(w.getInputState().fireDown, false, 'player kept firing with the settings menu open');
+
+  // Closing it hands control straight back — the key is still genuinely held.
+  w.isSettingsOpen = () => false;
+  eq(w.getInputState().moveZ, 1, 'input should resume when the overlay closes');
+});
+
+test('H3: one-shots are not consumed while an overlay is open (no queued ability on resume)', (w) => {
+  press(w, 'KeyQ');           // ability1 armed
+  w.isSettingsOpen = () => true;
+  eq(w.getInputState().ability1, false, 'ability must not fire while settings is open');
+  w.isSettingsOpen = () => false;
+  eq(w.getInputState().ability1, true, 'the still-armed one-shot resolves once on resume');
+  eq(w.getInputState().ability1, false, 'and is consumed exactly once');
+});
+
+/** Put the sandbox in a live match, so isGameplayInputLive() is true. */
+function startMatch(w) {
+  w.trainingRangeActive = true;
+  w._splitViewMode = true; // lets us drive keys via the postMessage bridge
+}
+
 /** Drive a real key press through the split-view bridge (same applyKeyDown the DOM uses). */
 function press(w, code) {
-  w._splitViewMode = true;
+  startMatch(w);
   for (const fn of (w._handlers.message || [])) fn({ data: { type: 'svKeyDown', code } });
 }
 
