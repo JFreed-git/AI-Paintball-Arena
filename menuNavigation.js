@@ -1546,8 +1546,10 @@ window.toggleSettingsOverlay = function () {
     // opened Settings, and Resume then stole the pointer so no hero card could be clicked.
     if (typeof window.requestGameplayPointerLock === 'function') {
       window.requestGameplayPointerLock();
-    } else if (canvas) {
-      canvas.requestPointerLock();
+    } else if (typeof window.safeRequestPointerLock === 'function') {
+      // This fallback was itself a RAW call — the one unguarded lock request left in the file.
+      // A safety net that can throw is not a safety net (task 081).
+      window.safeRequestPointerLock(canvas);
     }
   } else {
     // Open settings, pause input
@@ -2622,8 +2624,10 @@ function _chHandleChange(key, value) {
     // Single acquirer — see the note at the Resume path above.
     if (typeof window.requestGameplayPointerLock === 'function') {
       window.requestGameplayPointerLock();
-    } else if (canvas) {
-      canvas.requestPointerLock();
+    } else if (typeof window.safeRequestPointerLock === 'function') {
+      // This fallback was itself a RAW call — the one unguarded lock request left in the file.
+      // A safety net that can throw is not a safety net (task 081).
+      window.safeRequestPointerLock(canvas);
     }
   });
 })();
