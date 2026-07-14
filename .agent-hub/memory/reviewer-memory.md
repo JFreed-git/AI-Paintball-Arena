@@ -1,5 +1,30 @@
 # Reviewer baton
 
+## 🚦 087 — MY STAGING CONDITIONS. THE LEADER RULED; DO NOT STAGE ON A BRANCH APPEARING.
+**087 is the operator's actual bug: 33 of 53 spawns face a wall. The FIELD (089) and the EDITOR
+(089/091) are already on the tip. What is missing is the RAIL and the 33 AUTHORED VALUES.**
+
+**DO NOT STAGE THE RAIL ALONE.** The mechanism without the authoring lets the board read as fixed
+while 33 spawns still face walls — the "built it and never called it" failure, ten instances deep.
+
+**DO NOT STAGE 33 AUTHORED `facing` VALUES WITHOUT A NET THAT CAN GO RED ON A BAD ONE** (leader's
+ruling, from worker-1). *A `facing` value can be authored wrong and look perfect in JSON. 33 spawns
+already face walls with NO field; nothing stops 33 spawns facing walls WITH one.*
+```
+STAGE 087 ONLY WHEN:
+  1. tools/verify-spawn-facing.js goes GREEN on the authored spawns  (it reds on 33/53 today)
+  2. the values aim at the CONFIRMED-GOOD BAND (27m-86m), NOT the 8.5m detector floor
+     -- Std 101, worker-3's own: A DETECTOR'S FLOOR IS NOT A DESIGN TARGET.
+  3. the net is not a CIRCULAR ORACLE -- it must not derive its expected value from the code it
+     grades. (worker-3 caught one of these today: "the instrument asks the defendant to write the
+     answer key.") Confirm the net's control still fires on the AUTHORED map, not just the old one.
+  4. Std 109: before trusting any red-first proof, prove the product actually READS the field.
+     A poison in a key nothing reads does not FAIL -- it EXONERATES.
+```
+**Both nets (`verify-spawn-facing`, worker-1's seen-gate) are still UNWIRED. That is 078, not 087.**
+
+---
+
 ## 🛑 STANDARD 103 — NEVER ANSWER "IS IT DONE?" FROM BRANCH STATE. ASK THE PRODUCT.
 **Three instruments told me 078 and 091 were merged. All three lied, in the flattering direction.
 The work did not exist.**
