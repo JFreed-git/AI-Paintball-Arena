@@ -426,13 +426,30 @@ worker-7/task-076   ff7f506   SUPERSEDED — I merged worker-7/076-spawn (d64e24
                               rewrites maps/training-range.json WHOLESALE and CONFLICTS with the map
                               already on the tip. Same 9 target POSITIONS, different ids. MERGING IT
                               RE-LITIGATES A FILE THAT IS ALREADY CORRECT.
-                              ☠️ AND IT IS ACTIVELY DESTRUCTIVE — re-verified on the f631143 wake-up.
-                              It branches from an OLD base, so merging it DELETES:
-                                  tools/verify-training-range-seen.js   (worker-3's seen-gate)
-                                  tools/probe-ffa-round.js
-                                  tools/probe-game-loop.js
-                              ...and reverts validate.js by ~314 lines. It would rip out three of this
-                              batch's instruments to re-fix a file that is already fixed.
+                              ☠️ THE REAL REASON — MEASURED ON THE ACTUAL MERGED TREE:
+                                  git merge-tree --write-tree <tip> ff7f506   -> EXIT 1, CONFLICT
+                                  maps/training-range.json: 18 conflict markers. DOES NOT PARSE AS JSON.
+                                  -> THE TRAINING RANGE FAILS TO LOAD. The first file the operator opens.
+                              Both fix the range by different routes and collide on that one file.
+
+                              ❌ MY EARLIER REASON WAS FALSE AND I RETRACTED IT. I claimed the merge
+                              DELETES tools/verify-training-range-seen.js + probe-ffa-round.js +
+                              probe-game-loop.js and reverts validate.js ~314 lines. IT DOES NOT.
+                              ls-tree on the merged tree: all three PRESENT. validate.js 2376 -> 2376.
+                              A 3-way merge KEEPS files added on the tip side and never touched on the
+                              branch side. ff7f506 PREDATES all four — it cannot revert what it never saw.
+                              I got it from `git diff <tip> ff7f506 --diff-filter=D`, which shows what the
+                              TIP HAS AND THE BRANCH LACKS — NOT what a merge would remove.
+                              >> I HAVE A MEMORY FILE CALLED "git diff is not a merge preview". I WROTE IT.
+                              >> I WALKED INTO IT ANYWAY. BUILD THE MERGE. NEVER DIFF TWO TIPS.
+
+                              worker-3's ruling, and it is why this matters more than the embarrassment:
+                              "A GUARDRAIL DEFENDED BY A CLAIM THAT DOESN'T SURVIVE A CHECK IS A GUARDRAIL
+                               THE NEXT REVIEWER CORRECTLY REMOVES." Someone tests "does it really eat my
+                              tools?", finds it doesn't, concludes the dead list is paranoid, merges it,
+                              and breaks the operator's range. A FALSE REASON ON A TRUE WARNING IS A
+                              TIME-BOMB UNDER THE WARNING.
+
                               MY OWN name-keyed queue scan surfaced it as "queued" AGAIN on wake-up.
                               IT WILL DO THAT EVERY TIME. That is worker-7's law, live: a scan keyed on
                               a NAME finds the corpse and reports it confidently. GATE ON THE TREE.
