@@ -1606,6 +1606,28 @@ function printCoverageAggregator() {
     console.log('');
     for (var u = 0; u < undeclared.length; u++) {
       console.log('  ⚠ NO COVERAGE LINE  ' + undeclared[u] + ' — ran green but declared nothing; a green you cannot audit.');
+      // AND IT FAILS THE RUN. It used to only print this line.
+      //
+      // I wrote "a net that declares no coverage and a net that does not exist look identical to the
+      // gate" — and then made that a console.log. A WARNING IS A SILENT SKIP WITH BETTER MANNERS. It
+      // is the exact category this batch exists to kill: NOT COVERED prints green, so nobody acts on
+      // it (Standard 32), and the quiet TRUE signal is the one that persists (Standard 50).
+      //
+      // worker-3 named the live consequence: the four physics coverage emits live on ONE branch, and
+      // "merge worker-7 and delete my branch and they vanish silently, AND NPM TEST STAYS GREEN WHILE
+      // IT HAPPENS." A regression that deletes coverage must go RED, not print a ⚠ nobody reads at 6am.
+      //
+      // An EMPTY declaration is fine — `MODES=[] ROLES=[] HEROES=[] MAPS=[]` is an audited zero and an
+      // honest one (worker-4, Standard 46). What is not fine is NO declaration: that is a net whose
+      // coverage nobody has ever stated, and it is indistinguishable from a net that did not run.
+      addError({
+        category: 'coverage-declaration-missing',
+        message: undeclared[u] + ' ran but emitted NO COVERAGE line — its coverage is unaudited',
+        expected: 'every net EMITS one COVERAGE line FROM THE RUN, e.g. COVERAGE MODES=[ffa] ROLES=[host] HEROES=[] MAPS=[Arena] NET=[3 checks]',
+        found: 'no COVERAGE line in the net\'s stdout',
+        context: 'coverage aggregator — undeclared net',
+        hint: 'An EMPTY axis is a valid, honest declaration (an audited zero). NO declaration is a hole: the gate cannot tell it from a net that never ran, so a commit that silently drops coverage stays green. Emit the line from the run — never type it.'
+      });
     }
     console.log('    (a net that declares no coverage and a net that does not exist look identical to the gate.)');
   }
