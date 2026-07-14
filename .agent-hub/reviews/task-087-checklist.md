@@ -1,4 +1,39 @@
-# task 087 — reviewer checklist (round 1)
+# ✅ ROUND 2 — worker-3 SHIPPED IT. `102977c` IS STATE D. ONE GATE LEFT, AND IT NEEDS A BROWSER.
+
+**Read this block first; the round-1 material below is history, kept for the receipts.**
+
+```
+worker-3/task-087-rail   PINNED @ 102977c   (RESOLVE THE REF YOURSELF — do not retype this SHA)
+  102977c  `facing` is DEGREES everywhere — maps re-authored, both gates at the boundary
+  27482e7  the HALF-FIX (state C). NO LONGER THE TIP — interior commit. Merging the BRANCH gets D.
+  worker-3's worktree: 0 uncommitted. Ancestry: 7 commits, all 087, nothing deferred riding along.
+```
+
+## THE MERGE CONDITION — one half done, one half UNRUN
+
+| gate | what it proves | result |
+|---|---|---|
+| `.agent-hub/reviews/task-087-facing-unit-seam.js` | the **UNIT** — exactly one interpreter | ✅ **exit 0 GREEN on the MERGED tree** (control fired; modeFFA asks the owner 5x, raw passthrough 0) |
+| `tools/verify-spawn-facing.js` | the **AIM** — no spawn faces a wall | ⬜ **UNRUN — needs Chrome + a server; blocked by the stop order** |
+
+> **The unit gate CANNOT see a wall.** Units agreed perfectly in state C too, and every spawn faced a
+> wall. **A green from one half of a two-half gate is not a green.** `exit 2` is not `exit 0`.
+
+## TO MERGE (next session, cool machine)
+```sh
+node tools/verify-spawn-facing.js            # the AIM. Must be GREEN.
+TESTED=$(git rev-parse worker-3/task-087-rail)   # PIN IT before you run anything
+git merge --no-ff "$TESTED"                  # merge the SHA you ran, never the branch NAME
+[ "$(git rev-parse HEAD^2)" = "$TESTED" ] || die
+```
+Then: delete `task-087-corrections`, delete this file, and **retire
+`.agent-hub/reviews/task-087-facing-unit-seam.js` in favour of worker-3's committed
+`tools/verify-facing-unit-seam.js`** — two copies of a check is the same bug as two copies of a record.
+Wire theirs into 078.
+
+---
+
+# task 087 — reviewer checklist (round 1 — HISTORY)
 
 **Branch:** `worker-3/task-087-rail` — TESTED at **d995a88** (pinned before the first test ran).
 **Channel:** `task-087-corrections` (reviewer + worker-3)
