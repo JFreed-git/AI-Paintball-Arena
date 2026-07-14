@@ -64,11 +64,26 @@ function makeSandbox(srcOverride) {
 }
 
 let passed = 0, failed = 0;
+
+/**
+ * The COVERAGE line is DERIVED, never typed. A name lands in here only when its test has
+ * actually run to completion — so a suite that dies early, or a check someone deletes, emits
+ * a SHORTER list and 070's gate sees it. The line can under-claim; it can never over-claim.
+ *
+ * This is not a style preference. The typed version of this line was wrong for hours: it
+ * declared 13 checks for a file containing 19, and I told another agent it was in this file
+ * when it was only ever in a chat message. A declaration a human maintains is a copy of a
+ * fact; only a derived one can go DOWN.
+ */
+const _covered = [];
+function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+
 function test(name, fn) {
   try {
     fn(makeSandbox());
     console.log('  \x1b[32mPASS\x1b[0m ' + name);
     passed++;
+    _covered.push(slug(name));
   } catch (err) {
     console.log('  \x1b[31mFAIL\x1b[0m ' + name + '\n        ' + err.message);
     failed++;
@@ -402,4 +417,19 @@ test('the format-corrupting legacy keymap API is gone', (w) => {
 console.log('\n' + (failed === 0
   ? '\x1b[32m' + passed + ' passed, 0 failed\x1b[0m\n'
   : '\x1b[31m' + failed + ' FAILED\x1b[0m, ' + passed + ' passed\n'));
+
+/**
+ * COVERAGE (070 aggregator format). Printed AFTER the verdict, never at startup — a declaration
+ * emitted before the work is a promise, not a measurement.
+ *
+ * MODES / ROLES / HEROES / MAPS are EMPTY BY CONSTRUCTION, and that is the honest answer, not
+ * modesty: this is a tier-1 net. It runs input.js under `vm` in a fake DOM. It boots no mode,
+ * instantiates no hero, loads no map and never locks a pointer. An over-claiming COVERAGE line
+ * would make that blind spot INVISIBLE rather than merely unmeasured.
+ *
+ * If this net ever drives a real mode, these must become derived too — collect them where the
+ * run learns them, exactly as NET is collected in test().
+ */
+console.log('COVERAGE MODES=[] ROLES=[] HEROES=[] MAPS=[] NET=[' + _covered.join(',') + ']');
+
 process.exit(failed === 0 ? 0 : 1);
