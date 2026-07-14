@@ -1769,9 +1769,10 @@ function printCoverageAggregator() {
     var untouched = universe.filter(function (x) { return declared.indexOf(x) === -1; });
     console.log('');
     console.log('  ' + label + ' — product universe: ' + (universe.length ? universe.join(', ') : '(none derived)'));
-    console.log('    exercised by nets: ' + (declared.length ? declared.join(', ') : '(none)'));
+    console.log('    declared by COMMITTED NET FILES: ' + (declared.length ? declared.join(', ') : '(none)'));
     if (untouched.length) console.log('    ' + loudPrefix + untouched.join(', '));
   }
+
   axisReport('MODES', deriveProductModes(), union('modes'), '>>> MODES NOT EXERCISED: ');
   // ROLES is MANDATORY (leader): a host-only green is silent about half the network contract — the
   // client's own predicted/reconciled path never ran. Today no net declares EITHER role, so both are
@@ -1780,6 +1781,40 @@ function printCoverageAggregator() {
   axisReport('ROLES (network)', deriveNetworkRoles(), union('roles'), '>>> NETWORK ROLE NOT EXERCISED: ');
   axisReport('HEROES', deriveHeroIds(), union('heroes'), '>>> HEROES NOT EXERCISED: ');
   axisReport('MAPS', deriveMapNames(), union('maps'), '>>> MAPS NOT EXERCISED: ');
+
+  // ⚠ THIS AGGREGATOR AND THE INVENTORY ABOVE IT DISAGREE, AND IT MUST SAY SO OUT LOUD.
+  //
+  // The inventory prints "exercised — FFA live round, 3 bots on Arena". Thirty lines later this
+  // aggregator prints ">>> MODES NOT EXERCISED: ffa". Both are true, and they read as opposites: the
+  // aggregator unions COVERAGE lines emitted by committed NET FILES, and validate.js's own INLINE
+  // tier-2 checks (FFA, per-hero, training range) are not net files and emit none. The axes they cover
+  // are genuinely exercised but UNDECLARED to this gate.
+  //
+  // It under-claims, which is the safe direction — but that is not why it stays. It stays because
+  // FABRICATING the declaration to tidy the output is exactly the false green this file exists to
+  // catch, and task 084 is the proof that a claim typed to look right IS the bug. Name the
+  // disagreement; do not silence it. A GATE THAT ARGUES WITH ITSELF GETS IGNORED — so it explains
+  // itself, from the run. Task 078 (make the tier-2 nets EMIT) is what actually closes it.
+  var inlineAxes = [];
+  if (coverage.some(function (c) { return c.exercised && /^FFA multiplayer mode/.test(c.system); })) {
+    inlineAxes.push('MODES=ffa', 'ROLES=host', 'MAPS=' + FFA_NET_CONFIG.mapName);
+  }
+  var inlineHeroes = coverage
+    .filter(function (c) { return c.exercised && c.system.indexOf('hero driven in a live game: ') === 0; })
+    .map(function (c) { return c.system.replace('hero driven in a live game: ', ''); });
+  if (inlineHeroes.length) inlineAxes.push('HEROES=' + inlineHeroes.join('+'));
+  if (inlineAxes.length) {
+    console.log('');
+    console.log('  ⚠ THE AXES ABOVE DISAGREE WITH THE COVERAGE INVENTORY, AND THE INVENTORY IS RIGHT.');
+    console.log('    This aggregator counts ONLY COVERAGE lines emitted by committed NET FILES.');
+    console.log('    validate.js\'s own inline tier-2 checks are not net files and emit none — so this');
+    console.log('    run really did exercise:');
+    console.log('      ' + inlineAxes.join('   '));
+    console.log('    ...and every axis above still calls them NOT EXERCISED. It is an UNDER-claim (safe),');
+    console.log('    left standing on purpose: inventing the declaration to make this tidy is the exact');
+    console.log('    false green this file exists to catch. Task 078 closes it by making the nets EMIT.');
+  }
+
   if (coverageDeclViolations.length) {
     console.log('');
     console.log('  🔴 FABRICATED DECLARATION(S) — a typed line claiming coverage the product cannot have (fails the run):');
