@@ -49,7 +49,7 @@
       feetY: GROUND_Y,
       walkSpeed: this._patrolSpeed,
       sprintSpeed: this._patrolSpeed,
-      radius: 0.5,
+      radius: window.PLAYER_RADIUS,
       maxHealth: opts.maxHealth || 60,
       color: opts.color || 0xff5555,
       cameraAttached: false,

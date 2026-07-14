@@ -7,10 +7,14 @@
  *
  * EXPORTS (window):
  *   GROUND_Y, GRAVITY, JUMP_VELOCITY, EYE_HEIGHT, MAX_STEP_HEIGHT — physics constants
+ *   PLAYER_RADIUS — the player's collision radius. THE authoritative copy; never duplicate it.
  *   getGroundHeight(pos, solids, feetY, grounded) — raycast ground detection
  *   resolveCollisions3D(state, colliders) — unified 3D AABB collision (walls+ceiling+block-tops)
  *   resolveCollisions2D(position, radius, aabbs, feetY) — legacy XZ-only push-out (used by mapEditor)
  *   updateFullPhysics(state, input, arena, dt) — full physics update cycle
+ *   isPointClear(x, z, feetY, arena) — can a player stand here? Ask the engine, don't re-derive it.
+ *   moveWithCollisions(state, dx, dz, arena) — collision-resolved displacement (dash/knockback/pull)
+ *   clampToArenaBounds(state, arena) — hard containment inside the arena
  *   hasBlockingBetween(origin, target, solids) — LOS test
  *
  * DEPENDENCIES: Three.js (THREE), game.js (camera global)
@@ -36,12 +40,29 @@
 
 // Inputs are kept in input.js (WASD, Shift, Space). This file focuses on physics only.
 
+// NODE INTEROP. This file is a plain <script> in the browser and is also require()d by Node
+// tests and by validate.js tier 1. It touches THREE and the DOM only INSIDE functions, so it
+// loads cleanly with neither present — which means a validator can ask THE REAL ENGINE whether
+// a point is solid instead of re-implementing a copy of it that drifts. (A hand-rolled AABB
+// copy already shipped that ignored cylinder colliders entirely — no amount of tuning its
+// constant would have caught a spawn inside a Tower.json cylinder. The engine knows; the copy
+// cannot.) In the browser this is a no-op; the real window is untouched.
+if (typeof window === 'undefined') { globalThis.window = {}; }
+
 // --- Vertical physics constants ---
 var GROUND_Y = -1;
 var GRAVITY = -20;
 var JUMP_VELOCITY = 8.5;
 var EYE_HEIGHT = 2.0;
 var MAX_STEP_HEIGHT = 0.3;
+
+// The player's collision radius — the ONE authoritative copy. The engine expands every
+// collider by this when resolving movement, so anything that wants to know whether a player
+// fits somewhere (spawn allocators, map validators) must use THIS number, not its own.
+// It was previously duplicated in five places at two different values, which is how a spawn
+// validator could certify a point that the engine considered embedded in a wall.
+// Do not copy it. Call isPointClear() and let the engine answer.
+var PLAYER_RADIUS = 0.5;
 
 // Compute camera-relative movement direction on the XZ plane:
 // moveZ: forward/back (-1..1), moveX: right/left (-1..1)
@@ -81,12 +102,12 @@ function computeMoveDirXZ(moveZ, moveX) {
 // Uses multiple rays at foot corners to avoid missing block edges.
 // pos: THREE.Vector3 (XZ used), solids: array of THREE.Mesh, feetY: current feet Y,
 // grounded: boolean (when airborne, accept any surface below feetY; when grounded, limit to step height)
-// radius: optional player radius for multi-ray spread (defaults to 0.3)
+// radius: optional player radius for multi-ray spread (defaults to PLAYER_RADIUS)
 function getGroundHeight(pos, solids, feetY, grounded, radius) {
   if (!solids || solids.length === 0) return GROUND_Y;
 
   var currentFeetY = (typeof feetY === 'number') ? feetY : GROUND_Y;
-  var r = (typeof radius === 'number') ? radius : 0.3;
+  var r = (typeof radius === 'number') ? radius : PLAYER_RADIUS;
   var rc = new THREE.Raycaster();
   var downDir = new THREE.Vector3(0, -1, 0);
   var originY = currentFeetY + EYE_HEIGHT + 5;
@@ -262,7 +283,7 @@ function applyVerticalPush(state, axis, box) {
 // axis has the smallest penetration. Multi-pass handles being wedged between blocks.
 function resolveCollisions3D(state, colliders) {
   if (!colliders || colliders.length === 0) return;
-  var radius = state.radius || 0.3;
+  var radius = state.radius || PLAYER_RADIUS;
   // When grounded, use a generous Y-skip tolerance (MAX_STEP_HEIGHT) so ramp
   // staircase steps are reliably skipped even on steeper slopes.  When airborne,
   // keep the tight 0.1 tolerance to prevent clipping through obstacles mid-jump.
@@ -486,7 +507,7 @@ function updateFullPhysics(state, input, arena, dt) {
 
   // 3. Detect ground height at new XZ (multi-ray for edge robustness)
   var solids = (arena && arena.solids) ? arena.solids : [];
-  var pRadius = state.radius || 0.3;
+  var pRadius = state.radius || PLAYER_RADIUS;
   var groundH = getGroundHeight(state.position, solids, state.feetY, state.grounded, pRadius);
 
   // 4. Jump (use per-hero _jumpVelocity if available, else global JUMP_VELOCITY)
@@ -585,7 +606,7 @@ function getArenaBounds(arena) {
 function clampToArenaBounds(state, arena) {
   var b = getArenaBounds(arena);
   if (!b) return;
-  var r = state.radius || 0.3;
+  var r = state.radius || PLAYER_RADIUS;
   var maxX = Math.max(0, b.halfW - r);
   var maxZ = Math.max(0, b.halfL - r);
   if (state.position.x > maxX) state.position.x = maxX;
@@ -609,7 +630,7 @@ function moveWithCollisions(state, dx, dz, arena) {
   var dist = Math.sqrt(dx * dx + dz * dz);
   if (!(dist > 1e-9)) return;
 
-  var radius = state.radius || 0.3;
+  var radius = state.radius || PLAYER_RADIUS;
   // Half the player radius: small enough that the player always overlaps a collider on some
   // substep before reaching its far side. Capped so a pathological delta can't spin forever.
   var maxStep = Math.max(0.05, radius * 0.5);
@@ -626,6 +647,41 @@ function moveWithCollisions(state, dx, dz, arena) {
 
   clampToArenaBounds(state, arena);
   state.position.y = state.feetY + EYE_HEIGHT;
+}
+
+// --- "Can a player stand here?" — the single authoritative answer -------------------
+//
+// True iff a player standing at (x, z) with their feet at feetY overlaps no collider.
+//
+// HOW, and why it matters: this does not re-derive the geometry test. It builds a probe
+// player, runs the REAL resolver against it, and reports whether the resolver had to move
+// them. So it inherits AABB, OBB and cylinder handling for free, and it cannot drift from
+// the engine's idea of "solid" — because it IS the engine's idea of solid.
+//
+// Spawn allocators and map validators must call this rather than comparing distances against
+// their own copy of the player radius. Two separate tasks shipped their own copies (0.2 and
+// 0.45) against the engine's real 0.5, which meant a validator could certify a spawn point
+// that the engine treats as embedded in a wall — and then show green while doing it.
+//
+// The probe is grounded and stationary, which is exactly what a freshly-spawned player is.
+function isPointClear(x, z, feetY, arena) {
+  if (!arena || !Array.isArray(arena.colliders) || arena.colliders.length === 0) return true;
+
+  var fy = (typeof feetY === 'number') ? feetY : GROUND_Y;
+  var probe = {
+    position: { x: x, y: fy + EYE_HEIGHT, z: z },
+    feetY: fy,
+    verticalVelocity: 0,
+    grounded: true,
+    radius: PLAYER_RADIUS,
+  };
+
+  resolveCollisions3D(probe, arena.colliders);
+
+  // If the resolver did not have to move them, they fit.
+  return Math.abs(probe.position.x - x) < 1e-6 &&
+         Math.abs(probe.position.z - z) < 1e-6 &&
+         Math.abs(probe.feetY - fy) < 1e-6;
 }
 
 // Line-of-sight test (ray vs colliders), returns true if any solid blocks LOS.
@@ -658,6 +714,14 @@ window.updateFullPhysics = updateFullPhysics;
 window.hasBlockingBetween = hasBlockingBetween;
 window.getArenaBounds = getArenaBounds;
 window.clampToArenaBounds = clampToArenaBounds;
+// The ONE authoritative player radius. Spawn allocators / map validators: do NOT copy this
+// number — call isPointClear() and let the engine answer, so you can never drift from it.
+window.PLAYER_RADIUS = PLAYER_RADIUS;
+window.isPointClear = isPointClear;
+
+// Node: `const physics = require('./physics.js')` gives the same surface as `window` does in the
+// browser — one engine, one set of numbers, for the game AND its validators. Browser: no-op.
+if (typeof module !== 'undefined' && module.exports) module.exports = window;
 // Ability-driven displacement MUST go through this rather than writing position directly,
 // or it bypasses collision and tunnels through walls at high speed / low framerate.
 window.moveWithCollisions = moveWithCollisions;
