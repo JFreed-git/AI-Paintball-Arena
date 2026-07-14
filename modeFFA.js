@@ -237,19 +237,64 @@
   // cannot place a body and silently forget which way it points, because there is no
   // position-only value for them to get hold of.
 
-  // The yaw (radians) the map author pointed this spawn at. ABSENT MEANS 0 — which is
-  // exactly the old hardcoded behaviour, so every un-authored map behaves as it does today.
-  // Reads a raw map spawn or a spawn result: both carry `facing`, on purpose.
+  // The ENGINE YAW (radians) for a spawn. ABSENT MEANS 0 — exactly the old hardcoded
+  // behaviour, so every un-authored map behaves as it does today.
+  //
+  // ── `facing` IS STORED IN DEGREES. THIS FUNCTION DOES NOT KNOW THAT, AND MUST NOT. ──────
+  // The first version of this rail read the raw field and used it AS RADIANS. The game was
+  // self-consistent — I authored radians and read radians — and it disagreed with the editor,
+  // the mirror and the validator BY A FACTOR OF 57.3. The editor drew all 33 "fixed" spawns
+  // at 0.4°–5.9° (i.e. still at the wall), and one Mirror click wrote a corrupted file.
+  //
+  // `mapSchema.js` owns the unit and says so in its own comment: *"The value is interpreted
+  // exactly once, at the boundary, in spawnFacingRadians()."* THIS FILE WAS A SECOND
+  // INTERPRETATION POINT. So it no longer interprets: it ASKS.
+  //
+  // Do NOT "fix" this by writing `deg * Math.PI / 180` here. That is a second copy of the
+  // conversion, which is task 069 (crosshair.js owns the FOV bounds; menuNavigation.js
+  // re-implements them and nothing makes them agree) — the exact bug this repo is still
+  // paying for. Two copies of a unit is how the seam comes back.
+  //
+  // A MISSING BOUNDARY IS A HARD FAILURE, NOT A FALLBACK. If mapSchema.js has not loaded,
+  // a silent `|| 0` here would spawn every player at yaw 0 and the wall-facing bug would be
+  // back, green and invisible. `|| 0.3` — a plausible value with no owner — is the single
+  // most expensive line in this project's history. So: throw.
   function spawnFacing(sp) {
-    return (sp && typeof sp.facing === 'number' && isFinite(sp.facing)) ? sp.facing : 0;
+    if (typeof window.spawnFacingRadians !== 'function') {
+      throw new Error(
+        'modeFFA: window.spawnFacingRadians is missing — mapSchema.js owns the `facing` unit ' +
+        '(degrees) and must load before modeFFA.js. Refusing to guess the unit: guessing it ' +
+        'wrong is what made every spawn face a wall while the gate showed green.'
+      );
+    }
+    return window.spawnFacingRadians(sp);   // degrees -> radians, ONCE, at the owner's boundary
   }
 
-  function spawnResult(position, facing) {
-    return { position: position, facing: facing || 0 };
+  // ── TWO UNITS, TWO NAMES. THIS IS THE FIX FOR THE SEAM, NOT A TIDY-UP. ──────────────────
+  //   `facing`  = DEGREES.  What the map file stores and the editor writes. mapSchema owns it.
+  //   `yaw`     = RADIANS.  What the engine turns a body by.
+  //
+  // A spawn RESULT carries `yaw`, already converted, because it has crossed the boundary.
+  // A raw map spawn carries `facing`, because it has not.
+  //
+  // The names differ ON PURPOSE. My first fix delegated `spawnFacing()` to the boundary and
+  // left the result field called `facing` — so `applySpawnFacing` converted the ALREADY
+  // CONVERTED value a second time, and 3.5 radians became 0.06. One field name carrying two
+  // units is what produced the original seam; giving the same name to both sides of the
+  // boundary would have rebuilt it inside the fix for it.
+  //
+  // Now a double conversion is UNWRITABLE: `spawnFacingRadians()` reads `.facing`, and a
+  // result has no such field to give it (Std 47 — build the guard from the contract).
+  function spawnResult(position, yaw) {
+    return { position: position, yaw: yaw || 0 };
   }
 
   /**
    * Point a body the way its spawn says to point.
+   *
+   * Takes a spawn RESULT (already in engine radians — see above). It does NOT convert:
+   * the value crossed the boundary once, in claimSpawn, and converting again here is
+   * precisely the bug this comment exists to prevent.
    *
    * For the LOCAL player the look direction IS the camera rotation (the mesh is hidden and
    * the camera is synced to the entity — see CLAUDE.md), so turning the camera is the whole
@@ -258,7 +303,7 @@
    */
   function applySpawnFacing(entity, spawn, isLocal) {
     if (!entity || !spawn) return;
-    var yaw = spawnFacing(spawn);
+    var yaw = (typeof spawn.yaw === 'number' && isFinite(spawn.yaw)) ? spawn.yaw : 0;
     entity.yaw = yaw;
     entity._hitboxYaw = yaw;
     if (entity._meshGroup) entity._meshGroup.rotation.set(0, yaw, 0);
@@ -372,7 +417,7 @@
       state._spawnsUsed.push(pick);
       var pos = pick.position.clone();
       state._spawnsClaimed.push(pos.clone());
-      return spawnResult(pos, spawnFacing(pick));
+      return spawnResult(pos, pick.yaw);   // already radians — converting again is the seam
     }
 
     // No distinct spawn is available. THIS IS THE LOUD PATH — the old code silently
@@ -409,7 +454,7 @@
     // The offset point stands NEAR `best`, so it inherits `best`'s direction — a player
     // shuffled 2m sideways should still be looking where that spawn looks, not at yaw 0.
     state._spawnsClaimed.push(offset.clone());
-    return spawnResult(offset, spawnFacing(best));
+    return spawnResult(offset, best.yaw);   // already radians — do not re-convert
   }
 
   // Reset the per-round deal. Call at the start of every round.
@@ -3104,7 +3149,7 @@
         state.spawnsFFA.push({
           position: new THREE.Vector3(sp.position[0], sp.position[1] || 0, sp.position[2]),
           team: sp.team || 0,
-          facing: spawnFacing(sp)
+          yaw: spawnFacing(sp)   // degrees -> radians, ONCE
         });
       }
     }
@@ -3288,7 +3333,7 @@
           state.spawnsFFA.push({
             position: new THREE.Vector3(sp.position[0], sp.position[1] || 0, sp.position[2]),
             team: sp.team || 0,
-            facing: spawnFacing(sp)
+            yaw: spawnFacing(sp)   // degrees -> radians, ONCE
           });
         }
       }
@@ -3490,7 +3535,7 @@
         state.spawnsFFA.push({
           position: new THREE.Vector3(sp.position[0], sp.position[1] || 0, sp.position[2]),
           team: sp.team || 0,
-          facing: spawnFacing(sp)
+          yaw: spawnFacing(sp)   // degrees -> radians, ONCE
         });
       }
     }
