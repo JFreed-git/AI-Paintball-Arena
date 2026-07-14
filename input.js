@@ -201,8 +201,17 @@ function requestGameplayPointerLock() {
   var canvas = (typeof renderer !== 'undefined' && renderer) ? renderer.domElement : null;
   if (!canvas || !canvas.requestPointerLock) return;
   if (document.pointerLockElement === canvas) return; // already locked
-  var p = canvas.requestPointerLock();
-  if (p && typeof p.catch === 'function') p.catch(function () { /* browser refused; user can click to re-lock */ });
+
+  // requestPointerLock can fail two DIFFERENT ways and both have to be swallowed here, or
+  // a refused lock becomes an uncaught error that kills whatever tick called us:
+  //   - SYNCHRONOUS throw (WrongDocumentError in a detached/headless document,
+  //     SecurityError without a user gesture) — observed in headless Chrome;
+  //   - a REJECTED PROMISE (newer Chrome, e.g. requesting too soon after a user Escape).
+  // Failing to lock is never fatal: clicking the canvas re-acquires it.
+  try {
+    var p = canvas.requestPointerLock();
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  } catch (e) { /* refused — not fatal */ }
 }
 
 function bindPlayerControls(renderer) {
