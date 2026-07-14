@@ -33,6 +33,14 @@
     this._pathIndex = 0;
     this._pathDirection = 1; // 1 = forward, -1 = backward (ping-pong)
 
+    // Stuck recovery: if cover sits on the straight patrol line, the physics
+    // push-out exactly cancels the pure-axis move and the bot grinds in place
+    // forever. Detect no-progress and strafe perpendicular to slide around it.
+    this._stuckPos = null;
+    this._stuckTimer = 0;
+    this._avoidTimer = 0;
+    this._avoidSign = 1;
+
     this.arena = opts.arena || null;
     this.alive = true;
     this._respawnTimer = 0;
@@ -84,6 +92,16 @@
   TrainingBot.prototype.faceToward = function (pos) { if (this.player) this.player.faceToward(pos); };
 
   TrainingBot.prototype.update = function (dt, cameraPos) {
+    // Death is driven by the underlying Player: it is damaged directly through the
+    // hit-candidate system (Player.takeDamage), NOT through this wrapper — so watch
+    // this.player.alive here rather than relying on TrainingBot.takeDamage (which
+    // nothing calls). Without this, a killed bot's Player is dead/hidden while the
+    // wrapper still thinks it is alive, so it never respawns: an unhittable ghost.
+    if (this.alive && this.player && !this.player.alive) {
+      this.alive = false;
+      this._respawnTimer = this._respawnDelay;
+    }
+
     if (!this.alive) {
       this._respawnTimer -= dt;
       if (this._respawnTimer <= 0) {
@@ -117,6 +135,31 @@
     var moveDir = new THREE.Vector3(dx, 0, dz);
     if (moveDir.lengthSq() > 1e-6) moveDir.normalize();
 
+    // Stuck detection: sample progress every 0.5s. If we barely moved while
+    // trying to, we're wedged on cover — strafe perpendicular for ~1s to slide
+    // around it. Alternate the side each time so a bad guess self-corrects.
+    this._stuckTimer += dt;
+    if (this._stuckTimer >= 0.5) {
+      this._stuckTimer = 0;
+      if (this._stuckPos) {
+        if (pos.distanceTo(this._stuckPos) < 0.1 && this._avoidTimer <= 0) {
+          this._avoidSign = -this._avoidSign;
+          this._avoidTimer = 1.0;
+        }
+        this._stuckPos.copy(pos);
+      } else {
+        this._stuckPos = pos.clone();
+      }
+    }
+    if (this._avoidTimer > 0) {
+      this._avoidTimer -= dt;
+      // Strafe mostly sideways (perpendicular dominates the blocked forward dir) so
+      // the bot decisively rounds the obstacle instead of grinding along its face.
+      var perp = new THREE.Vector3(-moveDir.z, 0, moveDir.x).multiplyScalar(this._avoidSign);
+      moveDir.multiplyScalar(0.35).add(perp);
+      if (moveDir.lengthSq() > 1e-6) moveDir.normalize();
+    }
+
     // Use physics for movement
     if (this.arena) {
       updateFullPhysics(
@@ -138,14 +181,10 @@
 
   };
 
-  TrainingBot.prototype.takeDamage = function (amount) {
-    if (!this.alive) return;
-    this.player.takeDamage(amount);
-    if (!this.player.alive) {
-      this.alive = false;
-      this._respawnTimer = this._respawnDelay;
-    }
-  };
+  // NOTE: TrainingBot has no takeDamage() — damage is applied to the underlying
+  // Player directly via the hit-candidate system, and update() detects the death.
+  // A wrapper takeDamage() here would have zero callers and reintroduce the
+  // dual-alive-flag divergence that made killed bots into permanent ghosts.
 
   TrainingBot.prototype.respawn = function () {
     var spawnPos = this.patrolPath.length > 0 ? this.patrolPath[0] : new THREE.Vector3(0, GROUND_Y + EYE_HEIGHT, 0);
@@ -160,6 +199,9 @@
     this.alive = true;
     this._pathIndex = 0;
     this._pathDirection = 1;
+    this._stuckPos = null;
+    this._stuckTimer = 0;
+    this._avoidTimer = 0;
   };
 
   TrainingBot.prototype.getHitTarget = function () {
