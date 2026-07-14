@@ -230,11 +230,17 @@ async function runMatch(page, mapName, total, mode, teams) {
     for (;;) {
       // THE PRECONDITION IS "THE LOBBY SEATED EVERYONE", NOT "THE ROUND IS LIVE".
       //
-      // I first gated on state.match.roundActive. It never fires here, and running the
-      // test is the only reason I know: roundActive is set in roundFlow's onReady (:437),
-      // a UI/round-start callback a headless spawn harness never drives. My net would have
-      // been a PERMANENT exit-2 BLOCKED in the runner — never green, never able to fail
-      // honestly either. It reported "the box is saturated" at load 5.7.
+      // I first gated on state.match.roundActive, and it hung — so I wrote here that it
+      // "never fires in headless." THAT WAS FALSE, and I only found out by playing the game
+      // (task 079): the hero-select overlay AUTO-LOCKS on a timer and the round starts on
+      // its own at ~25 SECONDS, with no click, on any browser — the chain is setTimeout end
+      // to end, so it fires even when the render loop is stone dead.
+      //
+      // My gate had a 30s deadline. I measured nine seconds and wrote "never."
+      // "It never happens" is a claim about a DURATION, and I did not state mine.
+      //
+      // Gating on it would still be WRONG, but for the honest reason: this net does not
+      // need a round at all, and waiting ~25s for one would be 25s of nothing.
       //
       // The right gate is entity creation, and it is the right one on the merits, not just
       // because it works: claimSpawn() is called DURING creation (modeFFA.js:812,
