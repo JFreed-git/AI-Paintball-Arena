@@ -412,6 +412,146 @@ function checkCrossModuleRefs() {
   return issueCount;
 }
 
+// ── Section C2: Player prototype method reference check ──
+//
+// The cross-module check above only sees `window.NAME(` calls, so it is BLIND to
+// method calls on entity instances — e.g. `entry.entity.update3DHealthBar()`. That exact
+// call shipped to HEAD while the method did not exist on the Player prototype, and every
+// green build missed it. This check closes that gap.
+//
+// Convention it relies on (verified in the codebase): player entities are stored on an
+// `.entity` property (state.players[id].entity is a Player instance), so every
+// `.entity.METHOD(` call site must resolve to a real `Player.prototype.METHOD`.
+function checkPrototypeMethodRefs() {
+  var buildScripts = parseScriptsFromBuildJS();
+  if (buildScripts.length === 0) return 0;
+
+  // 1. Collect the set of methods defined on the Player prototype across the bundle.
+  var playerMethods = new Set();
+  for (var i = 0; i < buildScripts.length; i++) {
+    var defPath = path.join(ROOT, buildScripts[i]);
+    if (!fs.existsSync(defPath)) continue;
+    var defSrc = fs.readFileSync(defPath, 'utf8');
+    var defRe = /Player\.prototype\.(\w+)\s*=/g;
+    var dm;
+    while ((dm = defRe.exec(defSrc)) !== null) playerMethods.add(dm[1]);
+  }
+  if (playerMethods.size === 0) return 0; // Player prototype not in this bundle — nothing to verify
+
+  // 2. Find every `.entity.METHOD(` call site and verify the method exists on Player.
+  var issueCount = 0;
+  var callRe = /\.entity\.(\w+)\s*\(/g;
+  for (var j = 0; j < buildScripts.length; j++) {
+    var filePath = path.join(ROOT, buildScripts[j]);
+    if (!fs.existsSync(filePath)) continue;
+    var content = fs.readFileSync(filePath, 'utf8');
+    var cm;
+    while ((cm = callRe.exec(content)) !== null) {
+      var method = cm[1];
+      if (playerMethods.has(method)) continue;
+      var lineNum = content.substring(0, cm.index).split('\n').length;
+      var lineContent = content.split('\n')[lineNum - 1].trim();
+      addError({
+        category: 'prototype-method',
+        message: 'Call to entity.' + method + '() but Player.prototype.' + method + ' is not defined',
+        file: filePath,
+        line: lineNum,
+        code: lineContent,
+        expected: 'Player.prototype.' + method + ' = function (...) { ... } defined in player.js',
+        hint: 'Either the method was renamed/removed on the Player prototype, or this call is a typo. ' +
+              'This is the class of bug that let update3DHealthBar() ship as a call with no definition.'
+      });
+      issueCount++;
+    }
+  }
+  return issueCount;
+}
+
+// ── Section C3: Hero-JSON <-> effect-registry cross-check ──
+//
+// Every ability and weapon-modifier id declared in a hero JSON must resolve to a real
+// registered implementation, or the hero silently gets a no-op (the "7 abilities had no
+// audio for months" class of bug). Both live in real, statically-discoverable registries:
+//   - abilities:       ability.id  -> AbilityManager.registerEffect('id', ...)
+//   - weaponModifiers: modifier.id -> AbilityManager.registerWeaponModifier('id', ...)
+// This is the forward direction only (hero -> handler). The reverse (a registered handler no
+// hero uses) is intentionally NOT flagged: registered-but-unused is legitimate here (e.g. the
+// 'meleeOnly' modifier is registered but referenced by no shipped hero).
+//
+// Passives are deliberately NOT cross-checked: they have no handler registry. Shipped passives
+// (manaRegen, manaSprint, doubleJump) are param-driven — their behaviour comes from mana/config
+// params read generically, not from an `id === 'x'` dispatch — so a static id->handler check
+// would false-positive on every legitimate passive. (The only literal 'manaRegen' in the tree
+// lives in devHeroEditor.js, which isn't even in the production bundle.)
+function checkHeroEffectRegistry() {
+  var buildScripts = parseScriptsFromBuildJS();
+  if (buildScripts.length === 0) return 0;
+
+  // Concatenate the JS bundle once for registry + literal extraction.
+  var blob = '';
+  for (var i = 0; i < buildScripts.length; i++) {
+    var p = path.join(ROOT, buildScripts[i]);
+    if (fs.existsSync(p)) blob += '\n' + fs.readFileSync(p, 'utf8');
+  }
+
+  var registeredEffects = new Set();
+  var em;
+  var effectRe = /registerEffect\(\s*['"](\w+)['"]/g;
+  while ((em = effectRe.exec(blob)) !== null) registeredEffects.add(em[1]);
+
+  var registeredModifiers = new Set();
+  var mm;
+  var modRe = /registerWeaponModifier\(\s*['"](\w+)['"]/g;
+  while ((mm = modRe.exec(blob)) !== null) registeredModifiers.add(mm[1]);
+
+  // If neither registry is present, this bundle doesn't own abilities — skip.
+  if (registeredEffects.size === 0 && registeredModifiers.size === 0) return 0;
+
+  var issueCount = 0;
+  var heroFiles;
+  try {
+    heroFiles = fs.readdirSync(HEROES_DIR).filter(function (f) {
+      return f.endsWith('.json') && f !== '_global.json';
+    });
+  } catch (e) { return 0; }
+
+  for (var h = 0; h < heroFiles.length; h++) {
+    var heroPath = path.join(HEROES_DIR, heroFiles[h]);
+    var hero;
+    try { hero = JSON.parse(fs.readFileSync(heroPath, 'utf8')); }
+    catch (e) { continue; } // malformed JSON is reported by runJSONValidation
+
+    (hero.abilities || []).forEach(function (a) {
+      if (!a || !a.id) return;
+      if (!registeredEffects.has(a.id)) {
+        addError({
+          category: 'effect-registry',
+          message: 'Hero "' + (hero.id || heroFiles[h]) + '" declares ability "' + a.id + '" with no registered effect',
+          file: heroPath,
+          expected: "AbilityManager.registerEffect('" + a.id + "', { onActivate, ... }) in abilities.js",
+          hint: 'The ability will silently do nothing. Register an effect for this id, or fix the id.'
+        });
+        issueCount++;
+      }
+    });
+
+    (hero.weaponModifiers || []).forEach(function (mod) {
+      if (!mod || !mod.id) return;
+      if (!registeredModifiers.has(mod.id)) {
+        addError({
+          category: 'effect-registry',
+          message: 'Hero "' + (hero.id || heroFiles[h]) + '" declares weaponModifier "' + mod.id + '" with no registered handler',
+          file: heroPath,
+          expected: "AbilityManager.registerWeaponModifier('" + mod.id + "', fn) in abilities.js",
+          hint: 'The modifier will silently do nothing. Register a handler for this id, or fix the id.'
+        });
+        issueCount++;
+      }
+    });
+  }
+  return issueCount;
+}
+
 // ── Section D1: Server Management ──
 
 function findFreePort() {
@@ -437,19 +577,40 @@ function startServer(port) {
     var timer = setTimeout(function() {
       if (!settled) {
         settled = true;
-        reject(new Error('Server did not start within 5s'));
+        reject(new Error('Server did not start within 5s (never printed its own listening line on port ' + port + ')'));
       }
     }, 5000);
 
-    child.stdout.on('data', function(data) {
-      if (!settled && data.toString().indexOf('listening') !== -1) {
+    // Negative-control guard (worker-7's port-squat finding): only trust the server once OUR
+    // server.js prints ITS OWN startup line AND the port we told it to bind. A generic
+    // "listening" — or a squatter that happens to hold the port — must never satisfy this, or
+    // the smoke test can silently run against someone else's process and report green.
+    var SENTINEL = 'LAN server listening at';
+    function scan(buf) {
+      if (settled) return;
+      var msg = buf.toString();
+      // A squatter holding the port makes server.js fail to bind (EADDRINUSE). On the base tree
+      // that crashes the process (caught by 'exit' below); once the crash guard lands (task 055)
+      // it is swallowed and logged, so the process stays alive but UNBOUND — detect the bind
+      // failure explicitly and fail LOUD + FAST rather than hanging to the timeout and then
+      // trusting whoever actually holds the port.
+      if (msg.indexOf('EADDRINUSE') !== -1) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error('Port ' + port + ' is already in use — a squatter holds it; refusing to test against another process.'));
+        return;
+      }
+      if (msg.indexOf(SENTINEL) !== -1 && msg.indexOf(':' + port) !== -1) {
         settled = true;
         clearTimeout(timer);
         resolve(child);
       }
-    });
+    }
+
+    child.stdout.on('data', scan);
 
     child.stderr.on('data', function(data) {
+      scan(data);
       // Some warnings are OK, only reject on actual crash
       var msg = data.toString();
       if (msg.indexOf('Error') !== -1 && !settled) {
@@ -536,6 +697,12 @@ async function setupPage(browser, port) {
         stack: ''
       });
     }
+  });
+
+  // Auto-dismiss alert()/confirm() dialogs — FFA boot alerts on room-create failure and
+  // would otherwise block the page (and the test) indefinitely in headless mode.
+  page.on('dialog', function (dialog) {
+    dialog.dismiss().catch(function () {});
   });
 
   await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: 15000 });
@@ -691,6 +858,83 @@ async function testExitCleanup(page, heroId) {
   return { leakedObjects: leaked, leakedOverlays: leakedOverlays };
 }
 
+// ── Section D5: FFA Boot Smoke Test ──
+//
+// Tier 2 only ever booted the Training Range, so modeFFA.js (the primary mode) and the
+// entire Socket.IO layer were executed by NO test. This boots a solo FFA host with one AI
+// bot and asserts the game loop survives N frames without throwing — which is exactly the
+// path that crashed on frame one when update3DHealthBar() was called but never defined
+// (simulateHostTick -> entry.entity.update3DHealthBar() for every alive bot).
+//
+// Runs on its OWN fresh page: booting FFA on the page already used by the per-hero training
+// tests intermittently stalled the socket handshake (accumulated WebGL/GC state), whereas a
+// pristine page connects and activates in ~50ms deterministically.
+async function testFFABoot(browser, port) {
+  var setup = await setupPage(browser, port);
+  var page = setup.page;
+  var collectedErrors = setup.collectedErrors;
+  try {
+    return await runFFABoot(page, collectedErrors);
+  } finally {
+    try { await page.close(); } catch (e) {}
+  }
+}
+
+async function runFFABoot(page, collectedErrors) {
+  var beforeCount = collectedErrors.length;
+
+  // Boot a solo FFA host with a single AI bot. No existingSocket -> startFFAHost opens its
+  // own socket to the running server and createRoom's the room, then startFFASession spawns
+  // the bot (alive: true) and starts the requestAnimationFrame tick loop.
+  var booted = await page.evaluate(function () {
+    try {
+      if (typeof window.startFFAHost !== 'function') return { ok: false, reason: 'startFFAHost not exposed' };
+      window.startFFAHost('VALIDATE_FFA', { aiConfigs: [{ hero: 'marksman', difficulty: 'Easy', team: 0 }] });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, reason: e && e.message ? e.message : String(e) };
+    }
+  });
+  if (!booted.ok) {
+    return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA host failed to start: ' + booted.reason }] };
+  }
+
+  // Wait for the match to go live (socket createRoom ack -> startFFASession -> ffaActive).
+  try {
+    await page.waitForFunction('window.ffaActive === true', { timeout: 8000 });
+  } catch (e) {
+    return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA never became active (ffaActive stayed false) — createRoom ack likely never fired' }] };
+  }
+
+  // Assert an AI bot is actually alive — otherwise the crashing code path is never entered
+  // and a green result would be meaningless.
+  var botAlive = await page.evaluate(function () {
+    var st = window.getFFAState && window.getFFAState();
+    if (!st || !st.players) return false;
+    var ids = Object.keys(st.players);
+    for (var i = 0; i < ids.length; i++) {
+      if (st.players[ids[i]] && st.players[ids[i]].isAI && st.players[ids[i]].alive) return true;
+    }
+    return false;
+  });
+  if (!botAlive) {
+    return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA booted but no alive AI bot in state.players — the host-tick health-bar path would not be exercised' }] };
+  }
+
+  // Let the tick loop run for ~1s (roughly 60 frames) so simulateHostTick iterates the alive
+  // bot every frame. Any throw surfaces as a pageerror captured in collectedErrors.
+  await delay(1000);
+
+  // Stop the FFA session and let cleanup settle.
+  await page.evaluate(function () {
+    if (window.stopFFAInternal) window.stopFFAInternal();
+  });
+  await delay(300);
+
+  var newErrors = collectedErrors.slice(beforeCount);
+  return { ok: newErrors.length === 0, errorCount: newErrors.length, errors: newErrors };
+}
+
 // ── Section E: Stack Trace Helpers ──
 
 function extractFileFromStack(stack) {
@@ -757,6 +1001,20 @@ async function main() {
   tier1Errors += crossErrors;
   console.log('  Cross-module refs: window.* export/call analysis' + (crossErrors ? ', ' + crossErrors + ' error(s)' : ' OK'));
 
+  errorsBefore = errors.length;
+  checkPrototypeMethodRefs();
+  var protoErrors = errors.length - errorsBefore;
+  tier1Checks++;
+  tier1Errors += protoErrors;
+  console.log('  Prototype methods: entity.*() vs Player.prototype' + (protoErrors ? ', ' + protoErrors + ' error(s)' : ' OK'));
+
+  errorsBefore = errors.length;
+  checkHeroEffectRegistry();
+  var registryErrors = errors.length - errorsBefore;
+  tier1Checks++;
+  tier1Errors += registryErrors;
+  console.log('  Effect registry: hero ability/modifier/passive ids resolve' + (registryErrors ? ', ' + registryErrors + ' error(s)' : ' OK'));
+
   console.log('');
 
   if (tier1Only) {
@@ -820,6 +1078,32 @@ async function main() {
             hint: 'Check the stack trace for the source of this error'
           });
         }
+      }
+    }
+
+    // FFA boot smoke test — exercises modeFFA.js + the host tick loop with a live bot.
+    tier2Checks++;
+    console.log('');
+    var ffaResult = await testFFABoot(browser, port);
+    if (ffaResult.ok) {
+      console.log('  FFA boot: host + AI bot survived 60 frames OK');
+    } else {
+      tier2Errors += ffaResult.errorCount;
+      console.log('  FFA boot: ' + ffaResult.errorCount + ' error(s)');
+      for (var fe = 0; fe < ffaResult.errors.length; fe++) {
+        var ferr = ffaResult.errors[fe];
+        var ffile = extractFileFromStack(ferr.stack);
+        var fline = extractLineFromStack(ferr.stack);
+        var fcode = extractCodeSnippet(ffile, fline);
+        addError({
+          category: 'ffa-boot',
+          message: ferr.message,
+          file: ffile,
+          line: fline,
+          code: fcode,
+          context: 'FFA host boot with 1 AI bot',
+          hint: 'modeFFA.js host tick threw while a bot was alive — this is the class of crash npm test previously passed through.'
+        });
       }
     }
 
@@ -895,4 +1179,10 @@ function printResults(tier1Errors, tier2Errors, startTime) {
   }
 }
 
-main();
+// Run when invoked directly; exported for the negative-control harness (which drives the REAL
+// startServer against a squatted port to prove it fails loud, not silently against the squatter).
+if (require.main === module) {
+  main();
+} else {
+  module.exports = { startServer: startServer, stopServer: stopServer, findFreePort: findFreePort };
+}
