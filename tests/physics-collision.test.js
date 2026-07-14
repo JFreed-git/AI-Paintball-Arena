@@ -58,8 +58,15 @@ function near(a, b, tol, msg) {
 }
 
 // A player standing at the origin, 0.5 radius, feet on the ground plane.
+//
+// `isPlayerBody` is not decoration and it is not here to satisfy the guard. This factory is the
+// suite's MODEL OF A PLAYER, and a real one declares the marker in its constructor (player.js:69)
+// — every body that reaches movePlayerWithCollisions in production carries it. Without it, this
+// fixture modelled a body with a position and no player contract... which is EXACTLY the shape of
+// the practice target that NaN'd in the Training Range. The fixture was the bug, and it was green.
 function makePlayer(over) {
   return Object.assign({
+    isPlayerBody: true,
     position: { x: 0, y: 0, z: 0 },
     feetY: -1,
     verticalVelocity: 0,
