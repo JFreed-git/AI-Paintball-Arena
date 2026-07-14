@@ -37,9 +37,21 @@ const { resolveCollisions3D, GROUND_Y, EYE_HEIGHT, MAX_STEP_HEIGHT } = sandbox.w
 
 let failures = 0, ran = 0;
 const failed = [];
+// ── COVERAGE (070 aggregator format) ─────────────────────────────────────────────────
+// DERIVED FROM THE RUN, NEVER TYPED. A name lands here only when its check has actually
+// PASSED — so deleting a check, renaming it, or breaking it makes the emitted list SHRINK,
+// and 070's gate sees that. This line can under-claim. It can never over-claim.
+//
+// MODES / ROLES / HEROES / MAPS are EMPTY BY CONSTRUCTION and that is the honest answer, not
+// modesty: this is a tier-1 net. It runs physics.js under `vm` against plain objects. It boots
+// no mode, joins no socket, instantiates no hero and loads no map. Claiming any of them would
+// make a real blind spot INVISIBLE rather than merely unmeasured — which is worse than silence.
+const _covered = [];
+function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+
 function test(name, fn) {
   ran++;
-  try { fn(); console.log(`  ok   ${name}`); }
+  try { fn(); console.log(`  ok   ${name}`); _covered.push(slug(name)); }
   catch (e) { failures++; failed.push(name); console.log(`  FAIL ${name}\n       ${e.message}`); }
 }
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
@@ -236,10 +248,10 @@ test('T1: normal movement cannot tunnel a wall at max sprint speed and the dt cl
 });
 
 console.log(`\n${ran - failures}/${ran} invariants hold`);
-if (failures) {
-  console.log(`\n${failures} VIOLATED:`);
-  failed.forEach(f => console.log(`  - ${f}`));
-  console.log('');
-  process.exit(1);
-}
-console.log('');
+if (failures) console.log(`${failures} FAILED`);
+
+// Emitted after the work, never before it: a declaration printed at startup is a promise, not
+// a measurement. Emitted even on failure, because a shorter list is exactly the signal.
+console.log('COVERAGE MODES=[] ROLES=[] HEROES=[] MAPS=[] NET=[' + _covered.join(',') + ']');
+
+process.exit(failures === 0 ? 0 : 1);
