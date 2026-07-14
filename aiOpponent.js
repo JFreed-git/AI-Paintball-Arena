@@ -56,7 +56,7 @@ class AIOpponent {
       feetY: GROUND_Y,
       walkSpeed: 4.5,
       sprintSpeed: 8.5,
-      radius: 0.5,
+      radius: window.PLAYER_RADIUS,
       maxHealth: 100,
       color: color,
       cameraAttached: false,
