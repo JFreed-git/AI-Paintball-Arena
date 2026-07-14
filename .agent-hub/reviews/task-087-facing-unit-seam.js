@@ -15,6 +15,16 @@
 //   Std 84: an instrument that cannot observe the cure will CONVICT the cure.
 //   Std 63: a comment describes what someone once intended; only the code says what it does.
 //
+// ☠️ AND THE HALF I MISSED — worker-3 found it, and it is the worse half:
+//   THE OLD GATE **PASSED THE ORIGINAL BUG.** On pre-087 (no `facing` authored anywhere, every spawn
+//   at a wall) both readings returned 0, so it printed "one field, one meaning" — PASS. I had proved
+//   RED-on-d995a88 and GREEN-on-the-tip and called that two arms. The tip had no authored facings:
+//   my "GREEN" WAS THE GATE PASSING THE DISEASE, and I read it as health.
+//
+//   >> A gate that PASSES the bug and FAILS the fix is not broken. It is INVERTED — and I anchored it
+//   >> as the merge condition. Both arms must be a state you have actually SEEN, not two runs that
+//   >> happen to differ. THE ARM I NEVER TESTED IS THE ONE THAT WAS LYING (Std 14).
+//
 // THE FIX IS NOT A FRESHER COPY. IT IS TO STOP MODELLING THE PRODUCT AND ASK IT.
 // A units seam can only exist if modeFFA INTERPRETS `facing` ITSELF. So do not compare numbers —
 // ASSERT THE DELEGATION (Crew Standard 4: when correctness depends on module A asking module B
