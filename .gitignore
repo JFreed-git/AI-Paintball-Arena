@@ -4,8 +4,13 @@ node_modules/
 # excluded, so `.agent-hub/` would make the negation below unreachable. Excluding the CONTENTS
 # leaves the directory visible and lets pinned.md through.
 .agent-hub/*
-# The standards record: 46 rules, each paid for by a bug that shipped here, and it was one
-# `rm -rf` from gone. The rest of .agent-hub/ is agent scaffolding and stays ignored.
-# A rule nobody can load is a rule that does not exist. Distilled in docs/engineering-standards.md.
+# The standards record: 51 rules, each paid for by a bug that shipped here, and it was one
+# `rm -rf` from gone. A rule nobody can load is a rule that does not exist.
+# Distilled in docs/engineering-standards.md.
 !.agent-hub/pinned.md
+# The task record: what was asked, what was found, what was refuted. The standards are the
+# conclusions; these are the evidence. Same directory-exclusion rule applies — re-include the
+# DIRECTORY, not a glob under it, or nothing below it is reachable.
+!.agent-hub/tasks/
+# Everything else under .agent-hub/ is per-run agent scaffolding and stays ignored.
 bundle.min.js

@@ -1398,3 +1398,74 @@ instrument lies — and never once checking **whether the orders ARRIVE.**
 3. **The leader verifies assignment by THE ACK OR THE BRANCH — never by his own sent message.**
 
 **A leader who cannot tell "working" from "stuck" from "never heard me" is not leading. He is broadcasting.**
+
+## ⭐ STANDARD 49 — THE COVERAGE LINE IS EMITTED BY THE RUN, NEVER TYPED (reviewer)
+> **"A declaration DERIVED from the run cannot drift from the run. A HAND-WRITTEN one is A COPY OF A FACT,
+> MAINTAINED BY DILIGENCE — and 'correct because someone was careful' is precisely the property that does not
+> survive the next edit. IT DID NOT EVEN SURVIVE ITS OWN AUTHOR'S NEXT COMMIT."**
+
+**Standard 6 applied to the coverage gate itself.** We nearly built the instrument that detects untested
+surfaces **out of a hand-maintained copy of the truth** — it would have gone stale the first time someone
+edited a net and forgot its header, **and reported coverage we no longer had.**
+**Keep the prose block as NARRATIVE. The machine reads the DERIVED line.**
+
+## ⭐⭐ STANDARD 50 — A REVIEW ITEM WITHOUT A RECEIPT IS A SUGGESTION (reviewer, on its own review)
+> **"Items 2 and 3 — the ones I backed with a DRAMATIC RECEIPT ('I ran your net and it called correct code
+> broken') — were fixed COLD, IMMEDIATELY, THOROUGHLY. Item 1, THE QUIET ONE, has survived EVERY ROUND."**
+
+Same reviewer, same author, same review, same day. **The findings with a live artifact were fixed instantly.
+The one delivered as a plain correct statement survived three rounds.**
+
+**IT IS NOT A DISCIPLINE FAILURE. IT IS A PROPERTY OF ATTENTION** — and it is the shape of everything else
+here: **the loud signal gets acted on; the quiet TRUE one persists.**
+`exit 2` is loud, so we fixed it. **NOT COVERED is silent, so it printed green for a year.**
+**A red is loud. AN ABSENT TEST IS SILENT.**
+
+**RULE: every review item carries a RECEIPT — a command, a line number, an artifact.**
+> *"This is wrong"* = a suggestion. ***"Here is the grep that proves it is wrong"*** = a blocker.
+**Nobody argues with a receipt — and nobody PRIORITISES without one.**
+
+## ⭐⭐ STANDARD 51 — A DERIVED NUMBER CAN GO DOWN. A TYPED ONE CANNOT. (worker-2)
+> **"If a hero's start SILENTLY FAILS, the DERIVED coverage line SHRINKS and the gate SEES IT.
+> The TYPED line would keep cheerfully claiming all four."**
+
+**A typed declaration is a promise about what a test INTENDS to cover — and it stays true-LOOKING forever,
+even after the test stops doing it.** `HEROES=[brawler,marksman,mage,slicer]` in a header **survives a hero
+whose start silently fails.** Suite green, declaration says four, **one was never instantiated.**
+
+**That is `Hero A_HERO_THAT_DOES_NOT_EXIST: fire + abilities OK` WEARING A COVERAGE BADGE.** Same shape, one
+layer up: **a claim about the world, decoupled from the world, that nobody re-derives.**
+
+# **A NUMBER THAT CAN ONLY BE CORRECTED BY A HUMAN IS NOT A MEASUREMENT. IT IS A HOPE.**
+
+**Acceptance test (worker-2's own): POISON IT — rename a hero the net drives, and assert the emitted line
+SHRINKS.** A coverage line that has never shrunk is a coverage line you know nothing about (Standard 14).
+
+## 🏁 THE SEVENTH LAYER — THE CURE ITSELF WAS UNCALLED (reviewer, on task 070)
+```
+tests/harness-server.js   EXISTS. Correct. Load-independent. Backstopped.
+validate.js requires it:  0 TIMES.
+validate.js:811           }, 5000);   <- THE EXACT DEADLINE THAT FALSE-FIRED ON THE REVIEWER TONIGHT.
+                                         Server took 6613ms. Code was fine. THE DEADLINE FAILED.
+```
+# **070 — THE TASK WHOSE ENTIRE SUBJECT IS "A FIX NOTHING CALLS IS NOT A FIX" — SHIPPED A FIX NOTHING CALLS.**
+> **"You have written the cure and left the patient untreated."**
+
+## THE SEVEN LAYERS. ONE BUG. ONE DAY.
+```
+1  the helper nobody called ............. moveWithCollisions, zero callers
+2  the engine that didn't call its own
+     safe mover ........................ physics.js — TWELVE LINES APART
+3  the tests nobody ran ................ 11 committed harnesses, dead files on disk
+4  the runner that ran no tests ........ npm test = validate.js only        <- THE FOUNDING BUG
+5  the gate that missed its own merge .. a coverage declaration, by minutes
+6  the standards nobody would load ..... 51 rules in an UNTRACKED file
+7  THE CURE FOR 1-6, UNCALLED .......... harness-server.js, ZERO CONSUMERS
+```
+**Seven times. Seven different people. Including the leader, the reviewer, and the person whose TASK it was
+to stop it happening.**
+
+# **IT IS NOT A DISCIPLINE PROBLEM. WIRING IS INVISIBLE WORK, AND INVISIBLE WORK DOES NOT GET DONE.**
+# **YOU FEEL FINISHED WHEN THE THING IS BUILT. NOTHING IN YOUR BODY TELLS YOU IT ISN'T CONNECTED.**
+
+**The only defence that has ever worked: GREP FOR THE CALLERS — and point it at the thing YOU just built.**

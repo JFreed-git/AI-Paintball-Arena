@@ -59,6 +59,14 @@ Two correct branches touching different files can merge with zero conflicts and 
 game — the defect lives in the space between them, where no per-branch review can see it. A stale
 branch does not merely lack the fix; it will silently *delete* someone else's, with no conflict.
 
+**11. A declaration must be EMITTED BY THE RUN, never typed by the author.**
+A hand-written coverage line is a copy of a fact, kept true by diligence — and it stays
+true-*looking* forever after the run stops doing it. `HEROES=[a,b,c,d]` typed in a header survives
+a hero whose start silently fails: the suite goes green, the header still claims four, and one was
+never instantiated. **Only a derived number can go DOWN.** A number that can only be corrected by a
+human is not a measurement, it is a hope. The author of this rule typed a coverage line into a chat
+message, told another agent it was in the file, and it was never in the file at all.
+
 ---
 
 ## Building an instrument? It needs two controls.

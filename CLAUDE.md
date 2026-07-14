@@ -66,6 +66,7 @@ behind each one, in [`docs/engineering-standards.md`](docs/engineering-standards
 8. **Call the engine; never copy its constants.** A copy doesn't have to drift to be wrong — it can be born incomplete.
 9. **"Untestable" is a claim.** It needs evidence like any other. So does "the box was just busy."
 10. **A clean merge is not a correct merge.** Two right branches in different files can merge green and break the game.
+11. **A declaration must be EMITTED BY THE RUN, never typed.** Only a derived number can go *down*; a typed one keeps claiming coverage the run stopped producing.
 
 **Building any check — a test, a grep, an audit?** It needs two controls: feed it something you know
 is **true** (if it can't see that, it's blind, and its silence proves nothing), and something you know
