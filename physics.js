@@ -498,11 +498,25 @@ function updateFullPhysics(state, input, arena, dt) {
     }
   }
 
-  // Apply horizontal movement
+  // Apply horizontal movement — THROUGH THE SUBSTEPPED CORE, never `position += v * dt`.
+  //
+  // This line used to be the one-shot write, and it was the tunnelling bug that four audited
+  // ability call sites were not: a sprinting Slicer (15.5 u/s) at the MAX_DT clamp steps 0.775
+  // units, against a Training Range lane divider whose radius-expanded band is 0.75 — and went
+  // through it. The whole roster sat within 0.025 of that cliff, because sprintSpeed (15, in
+  // heroes/_global.json), MAX_DT (0.05, in modeFFA.js) and wall thickness (per arena) are three
+  // numbers in three files that nothing knew were coupled.
+  //
+  // The core is tunnel-proof at any speed and any dt, so that coupling is now retired rather
+  // than rebalanced. Do not "fix" a future clip here by lowering a constant.
+  //
+  // It calls the CORE, not movePlayerWithCollisions: updateFullPhysics owns position.y itself
+  // at step 9, AFTER ground detection has settled feetY. Restoring the eye origin here would
+  // compute it from last frame's feetY and then overwrite it — a line that claims an invariant
+  // at a point where its input is not yet known.
   var speed = canSprint ? state.sprintSpeed : state.walkSpeed;
   if (dir.lengthSq() > 0) {
-    state.position.x += dir.x * speed * dt;
-    state.position.z += dir.z * speed * dt;
+    _moveWithCollisionsCore(state, dir.x * speed * dt, dir.z * speed * dt, arena);
   }
 
   // 3. Detect ground height at new XZ (multi-ray for edge robustness)
@@ -635,7 +649,50 @@ function clampToArenaBounds(state, arena) {
 // what kind of thing it was handed — and it would guess "player" for a deployable, silently,
 // which is how you levitate a building to head height. If you are moving a player, call
 // movePlayerWithCollisions() below; if you are moving something else, you own its y.
+//
+// THIS IS THE PUBLIC EDGE, AND IT REFUSES PLAYERS. A player handed to the generic mover is
+// the 067/068 seam bug: it "works" — physics re-derives position.y on the next frame — so the
+// eye origin is merely stale WITHIN the frame, git merges clean, npm test goes green, and the
+// author's own harness passes because it samples state a tick later. It cannot be caught by
+// looking at outcomes. So it is made unwritable instead.
 function moveWithCollisions(state, dx, dz, arena) {
+  if (state && state.isPlayerBody === true) {
+    throw new Error(
+      'moveWithCollisions() was handed a player body. Use movePlayerWithCollisions(): the ' +
+      'generic mover deliberately does not restore the eye origin, so a player moved through ' +
+      'it has a stale position.y for the rest of the frame.'
+    );
+  }
+  _moveWithCollisionsCore(state, dx, dz, arena);
+}
+
+// Displace a PLAYER (or bot — same body) horizontally with collision resolution, then restore
+// the player's own invariant: the origin rides EYE_HEIGHT above the feet.
+//
+// The name carries the contract. `moveWithCollisions` that also snapped you to eye height was
+// a helper whose behaviour you could only learn by reading it — and every ability author who
+// reached for the nearest-looking mover got the player rule applied to whatever they passed in.
+// This is the ONE place that rule lives. Dash, grapple pull and knockback on a player go here.
+//
+// It calls the CORE, not the guarded edge — it is the implementation on the inside of that
+// boundary, not a caller crossing it. Routing it through the guard would make the one function
+// using the core correctly throw on every dash.
+function movePlayerWithCollisions(state, dx, dz, arena) {
+  _moveWithCollisionsCore(state, dx, dz, arena);
+  state.position.y = state.feetY + EYE_HEIGHT;
+}
+
+// The substepped sweep itself — the geometry, with no opinion about what kind of body it moved.
+// PRIVATE and deliberately NOT exported: it is the one layer with no type-guard, and the only
+// callers that may reach it are the two public movers above and updateFullPhysics, all of which
+// live in this file. Nothing outside physics.js can get an unguarded mover.
+//
+// Substepping is what makes displacement tunnel-proof AT ANY SPEED AND ANY dt. A single-shot
+// `position += v * dt` crosses a wall's radius-expanded band whenever the step exceeds it, and
+// the discrete overlap test in resolveCollisions3D then never sees the collider. That is not a
+// tuning problem — it is the model being wrong — so it is fixed here rather than by capping a
+// speed or shrinking a timestep somewhere else.
+function _moveWithCollisionsCore(state, dx, dz, arena) {
   var dist = Math.sqrt(dx * dx + dz * dz);
   if (!(dist > 1e-9)) return;
 
@@ -655,18 +712,6 @@ function moveWithCollisions(state, dx, dz, arena) {
   }
 
   clampToArenaBounds(state, arena);
-}
-
-// Displace a PLAYER (or bot — same body) horizontally with collision resolution, then restore
-// the player's own invariant: the origin rides EYE_HEIGHT above the feet.
-//
-// The name carries the contract. `moveWithCollisions` that also snapped you to eye height was
-// a helper whose behaviour you could only learn by reading it — and every ability author who
-// reached for the nearest-looking mover got the player rule applied to whatever they passed in.
-// This is the ONE place that rule lives. Dash, grapple pull and knockback on a player go here.
-function movePlayerWithCollisions(state, dx, dz, arena) {
-  moveWithCollisions(state, dx, dz, arena);
-  state.position.y = state.feetY + EYE_HEIGHT;
 }
 
 // --- "Can a player stand here?" — the single authoritative answer -------------------
