@@ -1303,6 +1303,36 @@ function checkTier1NetClockPurity() {
   }
 }
 
+// ── Section E3: coverage inventory (Standard 32) ──
+// "A green with no inventory is a green you cannot audit." The exit-code scheme (RED / BLOCKED)
+// speaks only about the checks that RAN. It is structurally silent about what was NEVER TESTED —
+// and that silent NOT-COVERED lane is the category the founding bug lived in: `update3DHealthBar`
+// threw on frame one and `npm test` was green, because "green" meant "the ~20% we exercise is fine"
+// and nobody had counted the 20%. This isn't a coverage tool — no metric, no instrumentation — it's
+// a printed LIST: what the runner exercised, and, as loudly, what it did NOT. A human reading
+// "FFA: NOT exercised" next to a green suite catches the gap in one second.
+var coverage = [];
+function recordCoverage(system, exercised, detail) {
+  coverage.push({ system: system, exercised: !!exercised, detail: detail || '' });
+}
+function printCoverageInventory() {
+  console.log('── Coverage inventory ──');
+  console.log('  A green with no inventory is a green you cannot audit.\n');
+  var did = coverage.filter(function (c) { return c.exercised; });
+  var didnt = coverage.filter(function (c) { return !c.exercised; });
+  for (var i = 0; i < did.length; i++) {
+    console.log('  exercised      ' + did[i].system + (did[i].detail ? ' — ' + did[i].detail : ''));
+  }
+  for (var j = 0; j < didnt.length; j++) {
+    console.log('  NOT EXERCISED  ' + didnt[j].system + (didnt[j].detail ? ' — ' + didnt[j].detail : ''));
+  }
+  if (didnt.length) {
+    console.log('\n  ⚠ ' + didnt.length + ' system(s) NOT EXERCISED — this suite is green ONLY about the exercised set above.');
+    console.log('    NOT EXERCISED is not a pass; it is a question nobody asked. The frame-one crash lived here.');
+  }
+  console.log('');
+}
+
 // ── Section F: main() ──
 
 async function main() {
@@ -1371,16 +1401,32 @@ async function main() {
   // Run the committed tier-1 nets (worker-3 physics contract + worker-4 input). Pure Node, sub-second,
   // load-immune — they run in tier-1 even under --tier1. Explicit paths, trust exit codes.
   errorsBefore = errors.length;
+  var t1results = {};
   for (var t1 = 0; t1 < TIER1_NET_SUITES.length; t1++) {
     tier1Checks++;
     var t1res = runCommittedSuite(TIER1_NET_SUITES[t1], 'tier1-net', 'committed tier-1 net (pure Node, load-immune)');
+    t1results[TIER1_NET_SUITES[t1]] = t1res.ok;
     console.log('  Net ' + TIER1_NET_SUITES[t1] + ': ' + (t1res.ok ? (t1res.summary || 'OK') : t1res.summary));
   }
   tier1Errors += (errors.length - errorsBefore);
 
+  // Coverage inventory — what the tier-1 nets actually exercised.
+  var physicsGreen = t1results['tests/physics-collision.test.js'] && t1results['tests/physics-invariants.test.js'] && t1results['tests/physics-pointclear.test.js'];
+  recordCoverage('physics engine contract (collision / invariants / point-clear)', physicsGreen, 'worker-3 vm suites over real physics.js');
+  recordCoverage('input keymap parsing / sparse-delta format', t1results['test-input.js'], 'worker-4 test-input.js (vm)');
+
   console.log('');
 
   if (tier1Only) {
+    // On --tier1 the whole browser tier is skipped: everything it would have exercised is, honestly,
+    // NOT exercised this run. Say so — a green --tier1 must not read as "the game is fine".
+    recordCoverage('FFA multiplayer mode (host tick + bots)', false, 'tier-2 only; not run under --tier1');
+    recordCoverage('Training Range (per-hero fire + abilities)', false, 'tier-2 only; not run under --tier1');
+    recordCoverage('hero roster driven in a live game', false, 'tier-2 only; not run under --tier1');
+    recordCoverage('scene / overlay cleanup on exit', false, 'tier-2 only; not run under --tier1');
+    recordCoverage('pointer lock', false, 'no net exercises it');
+    recordCoverage('HUD / scoreboard', false, 'no net exercises it');
+    printCoverageInventory();
     printResults(tier1Errors, 0, startTime);
     process.exit(tier1Errors > 0 ? 1 : 0);
     return;
@@ -1421,11 +1467,13 @@ async function main() {
       } catch (e) { return null; }
     }).filter(Boolean);
 
+    recordCoverage('Training Range (per-hero fire + abilities)', heroIds.length > 0, heroIds.length + ' hero(es) available');
     // Test each hero
     for (var hi = 0; hi < heroIds.length; hi++) {
       var hid = heroIds[hi];
       tier2Checks++;
       var result = await testHero(page, collectedErrors, hid);
+      recordCoverage('hero driven in a live game: ' + hid, result.ok, 'Training Range fire + abilities');
       if (result.ok) {
         console.log('  Hero ' + hid + ': fire + abilities OK');
       } else {
@@ -1453,6 +1501,7 @@ async function main() {
     tier2Checks++;
     console.log('');
     var ffaResult = await testFFABoot(browser, port);
+    recordCoverage('FFA multiplayer mode (host tick + AI bot)', ffaResult.ok, 'boot + 60 frames with 1 bot');
     if (ffaResult.ok) {
       console.log('  FFA boot: host + AI bot survived 60 frames OK');
     } else {
@@ -1691,7 +1740,13 @@ async function main() {
     }
   }
 
+  // Systems no net exercises today — stated so a green can be audited, not just trusted.
+  recordCoverage('pointer lock', false, 'no net exercises it (also the source of a benign boot pageerror)');
+  recordCoverage('HUD / scoreboard / kill feed', false, 'no net exercises it');
+  recordCoverage('settings / input-remap UI', false, 'no net exercises it');
+
   console.log('');
+  printCoverageInventory();
   printResults(tier1Errors, tier2Errors, startTime);
   process.exit((tier1Errors + tier2Errors) > 0 ? 1 : 0);
 }
