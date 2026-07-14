@@ -16,9 +16,20 @@
 # of the committed blob -- so `git status` in a worktree compares the committed copy to itself,
 # is always clean, and can NEVER see this. That clean status is the whole trap.
 #
+# RUN THIS AT PARK TIME, AS THE LAST ACTION -- not continuously.
+# pinned.md grows every time the leader pins a standard, so during a live session this gate is
+# RED BY CONSTRUCTION: it went 2888 -> 2918 -> 2953 in the ten minutes I spent committing the fix
+# for it being stale. Chasing that commit-by-commit is a tail-chase.
+#
+# The tempting "fix" is to reclassify pinned.md as append-only so the gate goes green. DON'T.
+# That is fixing the instrument to make the number look right, and the red is TRUE -- the
+# committed record really IS behind. What the red means is "re-anchor before you park", and the
+# number that matters is the SIZE of the gap: 35 lines behind is a live session; 1,417 lines
+# behind is thirty-one hours of standards that were never committed at all.
+#
 # EXIT CODES:
 #   0 = PASS     every authored record on the branch matches the live file.
-#   1 = STALE    an authored record has drifted. Named. Re-anchor it.
+#   1 = STALE    an authored record has drifted. Named, with the gap. Re-anchor it.
 #   2 = BLOCKED  could not run, or the positive control failed to fire.
 
 set -u
