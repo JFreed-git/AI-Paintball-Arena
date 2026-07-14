@@ -20,7 +20,6 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `heroes.js` | Hero registry, `applyHeroToPlayer()`, baseline system, `loadHeroesFromServer()` |
 | `abilities.js` | `AbilityManager` — effect registry, cooldowns, activation, mana system, weapon modifiers, `DeployableEntity` class |
 | `heroSelectUI.js` | Card-based hero selection overlay |
-| `menuRenderer.js` | Menu config → DOM renderer, `loadCustomMenus()` |
 | `input.js` | Keyboard/mouse input, pointer lock, remappable keymap system (global + per-hero) |
 | `environment.js` | Scene setup — lights, sky, fog, ground plane |
 | `player.js` | `Player` class — segmented hitbox, body parts mesh, weapon, `AbilityManager`, shared input pipeline (`applyMovementFreezes`, `applyCombatSuppression`, `syncCameraWithModeCheck`) |
@@ -69,7 +68,6 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `devApp.js` | Dev workbench bootstrap (replaces `game.js` in dev.html) |
 | `devHeroEditor.js` | Hero/weapon editor with 3D preview, gallery, hub view |
 | `devSplitScreen.js` | Split-screen mode: two independent iframes |
-| `menuBuilder.js` | Visual menu builder with drag-and-drop |
 | `mapEditor.js` | Visual map editor with fly camera, training target/bot placement, waypoint editing |
 | `devApp.css` | Dev workbench layout styles |
 | `dev.html` | Dev workbench HTML |
@@ -82,7 +80,6 @@ Consult this doc when working on: module dependencies, script load order, unders
 Three.js (CDN) → GLTFLoader (CDN) → Socket.IO (CDN) →
 config.js → vfxRegistry.js → audio.js → weapon.js → weaponModels.js → physics.js → crosshair.js →
 hud.js → roundFlow.js → heroes.js → abilities.js → heroSelectUI.js →
-menuRenderer.js →
 input.js → environment.js →
 player.js → arenaBuilder.js → arenaCompetitive.js → arenaTraining.js →
 mapSchema.js → mapFormat.js → mapThumbnail.js →
@@ -104,13 +101,12 @@ Loads the same shared scripts but replaces `game.js` with dev-specific bootstrap
 Three.js (CDN) → GLTFLoader (CDN) → electron-fetch-shim.js → interactionEngine.js →
 config.js → vfxRegistry.js → audio.js → weapon.js → weaponModels.js → physics.js → crosshair.js →
 hud.js → roundFlow.js → heroes.js → abilities.js → heroSelectUI.js →
-menuRenderer.js →
 input.js → environment.js →
 player.js → arenaBuilder.js → arenaCompetitive.js → arenaTraining.js →
 mapSchema.js → mapFormat.js → menuNavigation.js → mapEditor.js →
 projectiles.js → weaponModifiers.js → aiOpponent.js → trainingBot.js →
 modeTraining.js → modeFFA.js →
-menuBuilder.js → devAudioManager.js → devSplitScreen.js → devHeroEditor.js → devConsole.js → devApp.js
+devAudioManager.js → devSplitScreen.js → devHeroEditor.js → devConsole.js → devApp.js
 ```
 
-Note: dev.html omits `ffaScoreboard.js`, `mapThumbnail.js`, and `game.js` (replaced by dev-specific bootstrap). It includes `modeFFA.js` (required by `modeTraining.js` for `startLocalFFA()`). It adds `mapEditor.js`, `menuBuilder.js`, and other dev-only files.
+Note: dev.html omits `ffaScoreboard.js`, `mapThumbnail.js`, and `game.js` (replaced by dev-specific bootstrap). It includes `modeFFA.js` (required by `modeTraining.js` for `startLocalFFA()`). It adds `mapEditor.js` and other dev-only files.
