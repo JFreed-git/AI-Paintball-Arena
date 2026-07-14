@@ -558,9 +558,14 @@
       // `position.x += v*dt` teleports the player across the gap between frames: at
       // dash speed and a long frame it lands on the far side of a wall, and the
       // push-out pass — which only ever sees the END point — finds no overlap and
-      // agrees. That is the tunnel. moveWithCollisions() substeps by half-radius and
-      // resolves each step, so the wall is never skipped over.
-      window.moveWithCollisions(
+      // agrees. That is the tunnel. The mover substeps by half-radius and resolves each
+      // step, so the wall is never skipped over.
+      //
+      // movePlayerWithCollisions, NOT the bare moveWithCollisions: the player-flavoured
+      // one also restores the player's own invariant, that the origin rides EYE_HEIGHT
+      // above the feet. The generic mover deliberately will not guess an entity's y
+      // convention (physics.js:630). We are moving a player, so we owe it the player rule.
+      window.movePlayerWithCollisions(
         player,
         player._dashDir.x * speed * dtSec,
         player._dashDir.z * speed * dtSec,
@@ -702,13 +707,13 @@
       for (var i = 0; i < hitCandidates.length; i++) {
         var candidate = hitCandidates[i].entity;
 
-        // Grapple pulls PEOPLE. getAllHitCandidates() also offers deployables (the
-        // Drone Pilot's Command Center and drone) because they are hittable — but they
-        // are not player-shaped. moveWithCollisions() restores the player invariant
-        // `position.y === feetY + EYE_HEIGHT` after every move, and a deployable does
-        // not hold that invariant: pull one and the Command Center levitates to eye
-        // height while the drone is slammed out of the air. A bolted-down structure
-        // should not be yankable by a hook regardless.
+        // Grapple pulls PEOPLE. getAllHitCandidates() also offers deployables (the Drone
+        // Pilot's Command Center and drone) because they are hittable — but they are not
+        // player-shaped, and the pull below moves the target with movePlayerWithCollisions,
+        // which restores the player invariant `position.y === feetY + EYE_HEIGHT`. A
+        // deployable does not hold that invariant: pull one and the Command Center
+        // levitates to eye height while the drone is slammed out of the air. A bolted-down
+        // structure should not be yankable by a hook regardless.
         if (candidate instanceof DeployableEntity) continue;
 
         var toTarget = candidate.position.clone().sub(origin);
@@ -818,8 +823,10 @@
       // once. Push-out only ever sees the END point, so at high pullSpeed / a long
       // frame the target lands past a wall, push-out finds no overlap, and the target
       // is dragged straight through the geometry. Sweeping fixes the whole class.
+      // movePlayerWithCollisions: the target is always a player body (Player or TrainingBot —
+      // deployables are excluded at acquisition, below), so it gets the player y-invariant.
       var invDist = 1 / Math.max(dist, 0.01);
-      window.moveWithCollisions(
+      window.movePlayerWithCollisions(
         target,
         dx * invDist * pullSpeed * dtSec,
         dz * invDist * pullSpeed * dtSec,
@@ -2325,11 +2332,15 @@
   }
 
   // ── Drone collision ───────────────────────────────────────────────
-  // The drone is the one mover here that must NOT use window.moveWithCollisions().
-  // That helper is horizontal-only and finishes by restoring the PLAYER invariant
-  // `position.y = feetY + EYE_HEIGHT` — apply it to a flyer and the drone is yanked
-  // down to standing height every frame. The drone needs true 3D resolution, so it
-  // keeps its own push-out; what it was MISSING is the sweep. See the call site.
+  // The drone uses NEITHER physics mover. Not movePlayerWithCollisions — that restores
+  // `position.y = feetY + EYE_HEIGHT`, which would yank a flyer down to standing height
+  // every frame. And not the generic moveWithCollisions either: that one is HORIZONTAL,
+  // and a drone needs to collide with the tops and undersides of geometry it flies over
+  // and under, which is a genuinely 3D question the horizontal mover does not answer.
+  //
+  // So the drone keeps its own 3D push-out. What it was MISSING was never the push-out —
+  // it was the SWEEP. It took the technique (substep by half-radius, resolve every step)
+  // and not the helper. See the call site.
   var DRONE_RADIUS = 0.5;
   var DRONE_HALF_H = 0.2;
 
