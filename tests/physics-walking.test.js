@@ -81,7 +81,8 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'physics.js'), 'utf8'), sandbox);
 
-const { updateFullPhysics, moveWithCollisions, PLAYER_RADIUS, EYE_HEIGHT, GROUND_Y, MAX_STEP_HEIGHT } = sandbox.window;
+const { updateFullPhysics, moveWithCollisions, movePlayerWithCollisions,
+        PLAYER_RADIUS, EYE_HEIGHT, GROUND_Y, MAX_STEP_HEIGHT } = sandbox.window;
 
 // --- harness ----------------------------------------------------------------------
 let failures = 0;
@@ -339,6 +340,112 @@ test('a DEPLOYABLE is never regrounded — a flying drone must not be snapped to
   assert(Math.abs(drone.position.y - 5) < 1e-9, 'the generic mover moved a deployable\'s y');
   assert(Math.abs(drone.feetY - (GROUND_Y + 6)) < 1e-9,
     `the generic mover regrounded a deployable: feetY=${drone.feetY}`);
+});
+
+// --- THE MIRROR GUARD: the player mover REFUSES a non-player body -------------------
+// The section above proves the generic mover refuses a player. It says NOTHING about the
+// other direction, and for a while nothing did — I built a fence on the door nobody was
+// walking through and left the one they were using wide open. THAT ASYMMETRY WAS NOT A
+// STYLE ISSUE. IT WAS A LIVE BUG, reachable in the shipped game:
+//
+//   getAllHitCandidates() offers PRACTICE TARGETS (modeFFA.js:1180) alongside players.
+//   A practice target has a `position` (modeTraining.js:117) and NO `feetY` — ever.
+//   Grapple filtered its targets with a BLACKLIST (`instanceof DeployableEntity`), and a
+//   practice target is not a DeployableEntity, so it sailed through into the player mover:
+//
+//       state.position.y = state.feetY + EYE_HEIGHT;   //  undefined + 1.6  ->  NaN
+//
+//   Brawler + Training Range + grapple a target = the target's position goes NaN and it
+//   silently vanishes. No throw, no console error, nothing in the log.
+//
+// A BLACKLIST CAN ONLY EXCLUDE THE THINGS ITS AUTHOR THOUGHT OF. I reasoned that nothing
+// existed which was neither a Player nor a DeployableEntity, and concluded my missing guard
+// was theoretical. I never grepped. The practice target had been sitting in the candidate
+// list the whole time. The lesson is not "add a guard" — it is:
+//
+//   A GUARD BUILT FROM A BUG PROTECTS AGAINST THAT BUG.
+//   A GUARD BUILT FROM A CONTRACT PROTECTS AGAINST THE ONES YOU HAVEN'T MET.
+//
+// So the rule is not "refuse practice targets". It is: EACH MOVER REFUSES THE BODY IT CANNOT
+// CORRECTLY MOVE. Both directions. That makes the whole class unwritable, including for the
+// grappleable turret nobody has added yet.
+console.log('\nphysics: the player mover REFUSES a non-player body (the mirror guard)');
+
+// A practice target, built to the exact shape modeTraining.js's createTarget() produces:
+// a bare object with a position and an `alive` getter. No feetY. No isPlayerBody. Not a class.
+function practiceTarget() {
+  const t = { active: true, position: new V3(5, GROUND_Y + 1.0, 0), radius: 0.5 };
+  Object.defineProperty(t, 'alive', { get: () => t.active });
+  return t;
+}
+
+test('THE OPERATOR\'S BUG: player mover THROWS on a practice target instead of NaN-ing it', () => {
+  const arena = { colliders: [], solids: [], group: { userData: {} } };
+  const target = practiceTarget();
+  let threw = false;
+  try { movePlayerWithCollisions(target, 1.0, 0, arena); } catch (e) { threw = true; }
+  assert(threw,
+    'the player mover silently accepted a practice target — grappling one in the Training Range ' +
+    'still writes position.y = undefined + EYE_HEIGHT = NaN and the target vanishes');
+  assert(Number.isFinite(target.position.y),
+    `the target was left at position.y = ${target.position.y} — the guard must refuse it BEFORE ` +
+    'any write, not corrupt it and then complain');
+});
+
+test('LEVITATION, from the other side: player mover THROWS on a deployable', () => {
+  // A Command Center HAS feetY, so the NaN check alone would wave it through — and then snap a
+  // building to head height. It fails the contract on the OTHER field, and must still be refused.
+  const arena = { colliders: [], solids: [], group: { userData: {} } };
+  const cc = { position: new V3(0, -1, 0), feetY: -1, verticalVelocity: 0, grounded: true, radius: 0.5 };
+  let threw = false;
+  try { movePlayerWithCollisions(cc, 3.0, 0, arena); } catch (e) { threw = true; }
+  assert(threw, 'the player mover accepted a deployable — it will levitate it to eye height');
+  assert(Math.abs(cc.position.y - (-1)) < 1e-9, `the deployable was moved to y=${cc.position.y} before the throw`);
+});
+
+test('a Player whose feetY got clobbered to undefined THROWS rather than going NaN', () => {
+  // Not hypothetical: the LAN sync path writes `entity.feetY = sp.feetY` (modeFFA.js:2432) straight
+  // off the wire. A packet without feetY puts a REAL player body — isPlayerBody and all — one line
+  // away from NaN. The contract is not "is it a Player", it is "can this body be correctly moved".
+  const arena = { colliders: [], solids: [], group: { userData: {} } };
+  const p = {
+    isPlayerBody: true, position: new V3(0, GROUND_Y + EYE_HEIGHT, 0), feetY: undefined,
+    verticalVelocity: 0, grounded: true, radius: PLAYER_RADIUS,
+  };
+  let threw = false;
+  try { movePlayerWithCollisions(p, 1.0, 0, arena); } catch (e) { threw = true; }
+  assert(threw, 'a player body with a non-numeric feetY was accepted — it becomes NaN one line later');
+});
+
+test('NO REGRESSION: the player mover still ACCEPTS a real player body', () => {
+  // The failure mode of a guard is not only "fails to fire". It is "fires on something legitimate".
+  // A guard that throws on a real player is a CRASH — strictly worse than the bug it replaces.
+  const arena = { colliders: [], solids: [], group: { userData: {} } };
+  const p = {
+    isPlayerBody: true, position: new V3(0, GROUND_Y + EYE_HEIGHT, 0), feetY: GROUND_Y,
+    verticalVelocity: 0, grounded: true, radius: PLAYER_RADIUS,
+  };
+  movePlayerWithCollisions(p, 2.0, 0, arena);
+  assert(Math.abs(p.position.x - 2.0) < 1e-6, 'the guard refused a legitimate player body — dash and grapple are now a crash');
+  assert(Math.abs(p.position.y - (GROUND_Y + EYE_HEIGHT)) < 1e-9, 'the player eye invariant was not restored');
+});
+
+test('ROT GUARD (source): FFA registers a training bot as `entity: bot.player`, not the wrapper', () => {
+  // THE CRASH I NEARLY SHIPPED. Grapple's target is whatever the hit provider registered. Today
+  // that is `bot.player` — the INNER Player, which carries isPlayerBody, so the guard waves it
+  // through. But trainingBot.js still proxies feetY/grounded/_syncMeshPosition onto the WRAPPER
+  // "when bot is used as a grapple target entity" — a leftover from when the wrapper WAS the
+  // entity. The wrapper has no isPlayerBody. If anyone re-registers the wrapper, every grapple of
+  // a training bot becomes a THROW: a crash, caused by this fence, in the Training Range.
+  //
+  // I was told by one teammate that the wrapper is the entity and by another that the inner Player
+  // is. Both were certain. Only modeFFA.js:3490 actually knows. So the fact is PINNED here, and
+  // whoever changes it gets told what it breaks, in this file, instead of finding out from a crash.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'modeFFA.js'), 'utf8');
+  assert(/entity:\s*bot\.player\b/.test(src),
+    'modeFFA no longer registers `entity: bot.player`. If a training bot is now registered as the ' +
+    'TrainingBot WRAPPER, it has no isPlayerBody and movePlayerWithCollisions() will THROW on every ' +
+    'grapple of a bot. Either give the wrapper the player contract, or keep registering bot.player.');
 });
 
 console.log(`\n${ran - failures}/${ran} passed`);

@@ -33,11 +33,23 @@ This is not only a high-speed ability problem. The engine's own walking path ope
 
 The split exists because *how `position.y` relates to `feetY` is an entity convention, not a fact about geometry*. A player's origin rides `EYE_HEIGHT` above their feet; a Command Center's does not. The generic mover therefore contains no code path that writes `position.y` at all — so it is structurally incapable of snapping a building to head height, rather than merely documented not to. If you move a non-player, you own its `y`.
 
-**`moveWithCollisions` throws if you hand it a player.** Player bodies declare themselves with `this.isPlayerBody = true` (set once, in the `Player` constructor — every player body in the game is a `Player`). The two movers otherwise differ only by a name a human has to get right, and getting it wrong fails *silently*: physics re-derives `position.y` on the next frame, so a player moved through the generic mover merely has a stale eye origin for the rest of the frame. That survives a clean `git merge` and a green `npm test`, and it did exactly that once. Hence a loud throw instead of a comment.
+**Each mover refuses the body it cannot correctly move — both directions.**
+
+| hand this | to this | and you get |
+|---|---|---|
+| a player | `moveWithCollisions` | **throws** — the generic mover won't restore the eye origin, so the player's `position.y` would be stale for the rest of the frame |
+| a non-player | `movePlayerWithCollisions` | **throws** — the player mover snaps the origin to `feetY + EYE_HEIGHT`, which levitates a Command Center and **NaNs** anything with no `feetY` at all |
+| a player with a non-numeric `feetY` | `movePlayerWithCollisions` | **throws** — it is a player, but `feetY + EYE_HEIGHT` is still `NaN`. The LAN path writes `entity.feetY = sp.feetY` straight off the wire, so a malformed packet lands here |
+
+Player bodies declare themselves with `this.isPlayerBody = true` (set once, in the `Player` constructor — every player body in the game is a `Player`, including bots: a `TrainingBot` registers its **inner** `Player` as the entity, not the wrapper). Guards key on that declared field rather than `instanceof window.Player`, which is `undefined` in Node and would silently never fire in the only environment that tests it.
+
+**The second guard exists because for a while only the first one did, and the asymmetry was a live bug.** `getAllHitCandidates()` hands out everything *hittable*, which is a much larger set than everything *movable* — it includes the Training Range's practice targets, which have a `position` and no `feetY`, ever. Grapple filtered its targets with a **blacklist** (`instanceof DeployableEntity`), a practice target is not a deployable, so it sailed through into the player mover and `undefined + EYE_HEIGHT` wrote `NaN`. Grapple one and it silently vanished — no throw, no console error. **A blacklist can only exclude the things its author thought of.** The fix was not to also exclude practice targets; it was to make the whole class unwritable from both ends, so the grappleable turret nobody has added yet is already covered.
+
+> **A guard built from a bug protects against that bug. A guard built from a contract protects against the ones you haven't met.**
 
 Both public movers delegate to a private, unexported substepped core. The core carries no guard — it is the geometry, and `movePlayerWithCollisions` legitimately calls it *with* a player, so guarding the core would make the one function using it correctly throw on every dash. The guard belongs on the public boundary, not on the shared primitive.
 
-Note that `getAllHitCandidates()` returns deployables alongside players, so any ability that pulls "a target" must decide which mover it needs — or filter deployables out of its target loop, which is what grapple does. See `tests/physics-collision.test.js` ("the y-contract") and `tests/physics-walking.test.js` (the tunnelling and guard tests) for the executable versions of these rules.
+**A guard is a last line, not a filter.** An ability must still choose its targets positively — grapple whitelists `instanceof window.Player` — because a throw inside an ability's `onTick` is *caught* by the mode tick (`modeFFA.js`) but never lets the effect expire (`ae.remaining -= dt` runs after `onTick`), so it throws every frame and trips the consecutive-error abort. **The mover's job is to make a bad call loud; the caller's job is not to make it.** See `tests/physics-collision.test.js` ("the y-contract") and `tests/physics-walking.test.js` (tunnelling, and the guard in both directions) for the executable versions of these rules.
 
 ### Physics Constants (`physics.js`)
 

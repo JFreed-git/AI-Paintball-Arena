@@ -677,7 +677,41 @@ function moveWithCollisions(state, dx, dz, arena) {
 // It calls the CORE, not the guarded edge — it is the implementation on the inside of that
 // boundary, not a caller crossing it. Routing it through the guard would make the one function
 // using the core correctly throw on every dash.
+//
+// THIS IS THE PUBLIC EDGE, AND IT REFUSES NON-PLAYERS — the mirror of the guard above, and it
+// exists because for a while it did NOT. getAllHitCandidates() offers PRACTICE TARGETS
+// (modeFFA.js:1180) next to players. A practice target has a position and no feetY, ever. Grapple
+// filtered with a BLACKLIST (`instanceof DeployableEntity`), and a target is not a deployable, so
+// it sailed through to the line below: `undefined + EYE_HEIGHT` is NaN. Grapple one in the
+// Training Range and it silently vanished — no throw, no error, nothing in the log.
+//
+// A blacklist can only exclude what its author thought of. The fix is not "also exclude practice
+// targets" — it is that EACH MOVER REFUSES THE BODY IT CANNOT CORRECTLY MOVE, in BOTH directions,
+// which makes the class unwritable rather than this one instance unreachable.
+//
+// Both halves of the contract are checked, because a body can fail either one:
+//   - not a player body  -> the eye rule does not apply to it (a target NaNs, a Command Center
+//                           levitates to head height).
+//   - no numeric feetY   -> it IS a player, but one line from NaN anyway. Not hypothetical: the
+//                           LAN path writes `entity.feetY = sp.feetY` (modeFFA.js:2432) straight
+//                           off the wire, so a malformed packet lands here.
+// The guard runs BEFORE any write: a refused body is left untouched, not corrupted and then
+// complained about.
 function movePlayerWithCollisions(state, dx, dz, arena) {
+  if (!state || state.isPlayerBody !== true) {
+    throw new Error(
+      'movePlayerWithCollisions() was handed a non-player body. Use moveWithCollisions(): the ' +
+      'player mover snaps the origin to EYE_HEIGHT above the feet, which levitates anything that ' +
+      'is not a player — and NaNs anything with no feetY at all (a Training Range practice target).'
+    );
+  }
+  if (typeof state.feetY !== 'number' || !isFinite(state.feetY)) {
+    throw new Error(
+      'movePlayerWithCollisions() was handed a player body whose feetY is ' + state.feetY + '. ' +
+      'position.y = feetY + EYE_HEIGHT would be NaN. Whoever produced this body (spawn, respawn, ' +
+      'or a LAN state packet) did not give it a floor.'
+    );
+  }
   _moveWithCollisionsCore(state, dx, dz, arena, true);
   state.position.y = state.feetY + EYE_HEIGHT;
 }
