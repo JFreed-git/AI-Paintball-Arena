@@ -23,7 +23,8 @@
 // Usage: PORT=<port> node verify-collision-callsites.js
 
 const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
-const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');   // the run reports what it did; nobody types it
+const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');
+const { waitInPage } = require('../tests/harness-server');   // the ONE sanctioned way to wait on a page condition   // the run reports what it did; nobody types it
 const PORT = process.env.PORT || 3000;
 
 let failures = 0;
@@ -55,9 +56,14 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // the class is how this bug keeps coming back. So: all of them, all at once, all overridable.
   const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
   await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: T });
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: T });
-  await page.waitForFunction(
-    "!!(window.HEROES||[]).find(h=>h.id==='slicer'&&h.abilities&&h.abilities.length)", { timeout: T });
+  // waitInPage(), NOT a bare waitForFunction. Puppeteer's DEFAULT polling is 'raf' — and on a
+  // browser whose game loop is dead, rAF NEVER FIRES, so the predicate is never RE-EVALUATED and
+  // the wait hangs to its timeout. That produced a wall of false reds tonight that looked exactly
+  // like a broken game. waitInPage always timer-polls and always carries a named backstop.
+  await waitInPage(page, 'typeof window.startTrainingRange === "function"',
+    { timeoutMs: T, label: 'startTrainingRange to be exposed' });
+  await waitInPage(page, "!!(window.HEROES||[]).find(h=>h.id==='slicer'&&h.abilities&&h.abilities.length)",
+    { timeoutMs: T, label: 'the slicer hero JSON to load with its abilities' });
 
   await installCoverageCollector(page);
 

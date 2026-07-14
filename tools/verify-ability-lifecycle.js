@@ -10,7 +10,8 @@
 // Usage: PORT=<port> node verify-051.js
 
 const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
-const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');   // the run reports what it did; nobody types it
+const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');
+const { waitInPage } = require('../tests/harness-server');   // the ONE sanctioned way to wait on a page condition   // the run reports what it did; nobody types it
 const PORT = process.env.PORT || 3000;
 
 let failures = 0;
@@ -34,9 +35,12 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   page.on('console', m => { if (m.type() === 'error' && !IGNORE.some(r => r.test(m.text()))) errs.push(m.text()); });
 
   await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: T });
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: T });
-  await page.waitForFunction(
-    "!!(window.HEROES||[]).find(h=>h.id==='mage'&&h.abilities&&h.abilities.length)", { timeout: T });
+  // waitInPage(), NOT a bare waitForFunction — puppeteer's default 'raf' polling never
+  // re-evaluates on a dead game loop, which is a false red that looks like a broken game.
+  await waitInPage(page, 'typeof window.startTrainingRange === "function"',
+    { timeoutMs: T, label: 'startTrainingRange to be exposed' });
+  await waitInPage(page, "!!(window.HEROES||[]).find(h=>h.id==='mage'&&h.abilities&&h.abilities.length)",
+    { timeoutMs: T, label: 'the mage hero JSON to load with its abilities' });
 
   await installCoverageCollector(page);
 
