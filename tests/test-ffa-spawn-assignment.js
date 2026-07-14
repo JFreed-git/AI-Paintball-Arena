@@ -30,8 +30,19 @@
  * lobby one player larger than the map.
  *
  * Run: node tests/test-ffa-spawn-assignment.js
- * Exit code is the contract. 0 = pass, non-zero = fail. No arguments — nothing here
- * takes a path, so a runner cannot silently redirect it at a different tree.
+ * No arguments — nothing here takes a path, so a runner cannot silently redirect it at a
+ * different tree.
+ *
+ * EXIT CODE IS THE CONTRACT, AND IT HAS THREE VALUES, NOT TWO:
+ *   0  every assertion passed.
+ *   1  an assertion FAILED — a real red, about the game.
+ *   2  the harness COULD NOT COMPLETE (browser/server/timeout). Still a hard failure,
+ *      never a skip — but it is NOT a claim about the game.
+ *
+ * The 1-vs-2 split is deliberate. Every assertion here is about WHERE PLAYERS LANDED,
+ * which is deterministic; load cannot move a spawn point. But load CAN stop Chrome from
+ * booting, and reporting THAT as "the spawn allocator is broken" is how a suite starts
+ * crying wolf — which is how a real red eventually gets shrugged off.
  */
 'use strict';
 
@@ -50,6 +61,7 @@ const OVERFLOW_PLAYERS = 9;   // case B: one more player than the map can seat
 const MIN_SEPARATION = 2.0;   // closer than this and players are inside one another
 
 let failures = 0;
+let infraFailure = false;
 function fail(msg) { failures++; console.log('  FAIL  ' + msg); }
 function pass(msg) { console.log('  ok    ' + msg); }
 
@@ -341,11 +353,31 @@ function closestPair(players) {
 
     console.log('\n' + (failures === 0 ? 'PASS' : 'FAIL') + ' — ' + failures + ' failure(s)');
   } catch (err) {
-    console.error('\nHARNESS ERROR (this is a hard failure, not a skip):\n  ' + err.message);
-    failures++;
+    // COULD NOT FINISH is not the same fact as GOT THE WRONG ANSWER, and collapsing them
+    // is what makes a suite cry wolf.
+    //
+    // Every assertion in this file is about WHERE PLAYERS ENDED UP — deterministic given
+    // the game state. Load cannot move a spawn point. What load CAN do is stop the browser
+    // booting or the server listening, and on this box I have watched exactly that: at load
+    // 45, Chrome could not start in 30s and the harness died before a single assertion ran.
+    //
+    // If that exits 1, it is indistinguishable from "the game stacks players" — and a runner
+    // that reports a saturated machine as a game regression teaches everyone to re-run until
+    // green, which is the precise habit that lets a REAL red get shrugged off.
+    //
+    // So infrastructure failure exits 2. It is still a HARD failure — never a skip, never a
+    // pass — but it is a DIFFERENT hard failure, and a runner can say "the box was too
+    // loaded" instead of "the spawn allocator is broken."
+    infraFailure = true;
+    console.error('\nHARNESS COULD NOT COMPLETE (exit 2 — infrastructure, NOT an assertion failure).');
+    console.error('  ' + err.message);
+    console.error('  This says nothing about the game. Check machine load, then re-run.');
   } finally {
     if (browser) await browser.close();
     if (started && started.server) started.server.kill();
   }
+  // 0 = every assertion passed. 1 = an assertion FAILED (a real red about the game).
+  // 2 = we never got to ask (browser/server/timeout). Distinct on purpose.
+  if (infraFailure) process.exit(2);
   process.exit(failures === 0 ? 0 : 1);
 })();
