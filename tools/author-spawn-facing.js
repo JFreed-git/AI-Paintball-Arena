@@ -1,3 +1,8 @@
+// RUNNER: manual
+// RUNNER-SKIP: THIS IS NOT A NET — IT IS AN AUTHORING TOOL, AND WITH --write IT MUTATES
+//              maps/*.json. It must NEVER be executed by npm test. A runner that enumerates
+//              tools/ and runs what it finds would hand a test suite write access to the
+//              game data.
 // AUTHOR THE `facing` FIELD FOR EVERY SPAWN THAT POINTS AT A WALL.
 //
 // Companion to tools/verify-spawn-facing.js (the gate). The gate says WHICH spawns are bad;

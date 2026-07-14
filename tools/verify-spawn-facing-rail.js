@@ -1,3 +1,5 @@
+// RUNNER: auto
+// Headless, self-boots on an ephemeral port, exit contract 0/1/2, both arms fired on the tip.
 // DOES THE GAME ACTUALLY *HONOUR* A SPAWN'S `facing`?
 //
 // ── WHY THIS FILE EXISTS, AND WHY THE OTHER GATE CANNOT ANSWER IT ───────────────────────

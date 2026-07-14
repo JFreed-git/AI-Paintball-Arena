@@ -1,3 +1,6 @@
+// RUNNER: auto
+// Its red HAD no remedy until 087 turned the 33 spawns. 087 has. The gate is GREEN on the tip
+// and it REDS on a badly-authored facing (proven: spawn_7 aimed at a wall -> exit 1). Wire it.
 // DOES A SPAWN POINT THE PLAYER AT THE MAP, OR AT A WALL?
 //
 // The Training Range shipped with the player spawning FACING AWAY from all nine targets — a bare
@@ -22,15 +25,26 @@
 // If the engine's geometry changes, this check changes with it. It cannot drift.
 //
 // ── `facing` IS READ WITH A DEFAULT OF 0, AND THAT IS LOAD-BEARING ──────────────────────────────
-// Task 089 adds a per-spawn `facing` field; today no map has one and modeFFA hardcodes yaw 0 at
-// four sites. worker-4 caught the trap in their own audit before it cost anyone a day:
+// Task 089 added a per-spawn `facing` field; task 087 authored 33 of them and built the rail that
+// makes modeFFA honour them. worker-4 caught the trap in their own audit before it cost anyone a day:
 //
 //   > "My audit HARDCODES THE EXACT ASSUMPTION THAT IS THE BUG. The red arm would SURVIVE the fix
 //   >  and keep screaming — and it fails in the FLATTERING direction: you land the format fix, the
 //   >  audit still says 20, and the obvious reading is 'the fix didn't work.'"
 //
-// `facing ?? 0` means: absent -> 0 -> exactly today's behaviour. So this check is RED before the
-// fix and GREEN after it, and A RED ARM THAT CANNOT GO GREEN IS NOT A CONTROL — IT IS A TRAP.
+// `facing ?? 0` means: absent -> 0 -> exactly today's behaviour. So this check was RED before the
+// fix and is GREEN after it, and A RED ARM THAT CANNOT GO GREEN IS NOT A CONTROL — IT IS A TRAP.
+//
+// AND IT STAYS A LIVE GATE, NOT A SPENT ONE: it measures clearance ALONG the authored yaw, so a
+// WRONGLY-authored `facing` is the very thing the raycast sees. Proven, not asserted — aiming
+// Quadrants/ffa/spawn_7 (19.8m clear at yaw 0, no facing) at a wall via facing=1.571 REDS it at
+// 4.8m, exit 1. A gate that merely IGNORED the field would have stayed green at 19.8m. That is
+// the discriminating control: this gate's verdict DEPENDS on the field.
+//
+// ── WHAT THIS GATE STILL CANNOT SEE ─────────────────────────────────────────────────────────────
+// It reads MAP DATA. It never boots the game. So it CANNOT tell you whether modeFFA reads `facing`
+// at all — with every facing authored and the rail reverted, THIS GATE IS GREEN AND EVERY PLAYER
+// STILL SPAWNS AT YAW 0. That question belongs to tools/verify-spawn-facing-rail.js. Run both.
 //
 // ── THE THRESHOLD IS SOURCED FROM THE PRODUCT, NOT INVENTED ─────────────────────────────────────
 // 8.5m is the clearance of the Training Range's old spawn (-32, -41.5), which worker-7 SCREENSHOTTED
