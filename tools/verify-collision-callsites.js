@@ -101,6 +101,30 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     window.__yOk = function (e) {
       return Math.abs(e.position.y - (e.feetY + (window.EYE_HEIGHT || 1.6))) < 0.01;
     };
+
+    // Start the range and WAIT FOR THE PLAYER — not for a fixed sleep, and not for
+    // `trainingRangeActive`, which goes true BEFORE the player entity exists.
+    //
+    // This used to be `startTrainingRange(); await sleep(600)`. On a loaded machine 600ms
+    // is not enough, st.player is still null, and the very first line of every check
+    // (`const p = st.player`) throws — producing a RED that has nothing to do with the
+    // code under test. That cannot fake a GREEN, but a false RED is worse here: reds are
+    // this harness's entire evidence currency, and a load-induced red is indistinguishable
+    // from "my test caught the bug" unless you read the message. So: wait on the THING,
+    // with a deadline generous enough that load cannot trip it, and if it ever does trip,
+    // say INFRASTRUCTURE in the message so no one can mistake it for an assertion firing.
+    window.__startAndWaitForPlayer = async function (heroId, timeoutMs) {
+      window.startTrainingRange({ _heroId: heroId });
+      var deadline = performance.now() + (timeoutMs || 20000);
+      while (performance.now() < deadline) {
+        var st = window.getTrainingRangeState && window.getTrainingRangeState();
+        if (st && st.player && st.player.abilityManager) return st;
+        await new Promise(function (r) { setTimeout(r, 25); });
+      }
+      throw new Error('INFRASTRUCTURE (not an assertion): training range never produced a ' +
+        'player entity for hero "' + heroId + '" within ' + (timeoutMs || 20000) + 'ms. ' +
+        'This is a load/startup failure, NOT the code under test failing.');
+    };
   });
 
   // ════════════════════════════════════════════════════════════════════
@@ -108,9 +132,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── 1. DASH into a wall at MAX_DT (speed 50 -> 2.5 units/tick) ──');
   const dash = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'slicer' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('slicer');
     const p = st.player, am = p.abilityManager;
     const wall = window.__makeWall(st.arena);
 
@@ -183,9 +205,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── 2. GRAPPLE pulling a target through a wall (long frame) ──');
   const grap = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'brawler' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('brawler');
     const p = st.player, am = p.abilityManager;
     const wall = window.__makeWall(st.arena);
     const GY = window.GROUND_Y || 0;
@@ -260,9 +280,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── 3. TELEPORT must validate its destination before writing ──');
   const tp = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'mage' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('mage');
     const p = st.player, am = p.abilityManager;
     const GY = window.GROUND_Y || 0;
     const wall = window.__makeWall(st.arena, 1.5);   // a thick, solid wall
@@ -326,9 +344,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── 4. DRONE must not tunnel (own 3D resolve, swept) ──');
   const drone = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'dronePilot' });
-    await new Promise(r => setTimeout(r, 700));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('dronePilot');
     const p = st.player;
     const am = p.abilityManager;
     const GY = window.GROUND_Y || 0;
