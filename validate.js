@@ -1247,6 +1247,100 @@ function checkTier1NetClockPurity() {
   }
 }
 
+// Every file in this repo that drives a browser or asserts against the game — DERIVED FROM DISK,
+// never a hand-typed list. A typed list is a remembered fact: the next net someone adds is silently
+// exempt from every gate below, and the gate reports clean while the hole is wide open (Standard 17 —
+// derive the check-set, don't enumerate it).
+function collectNetFiles() {
+  var out = [];
+  var rootFiles = fs.readdirSync(ROOT).filter(function (f) {
+    return /^test-.*\.js$/.test(f) || f === 'validate.js';
+  });
+  for (var i = 0; i < rootFiles.length; i++) out.push(rootFiles[i]);
+
+  [['tests', /\.js$/], ['tools', /^verify-.*\.js$/]].forEach(function (pair) {
+    var dir = path.join(ROOT, pair[0]);
+    if (!fs.existsSync(dir)) return;
+    fs.readdirSync(dir).filter(function (f) { return pair[1].test(f); })
+      .forEach(function (f) { out.push(pair[0] + '/' + f); });
+  });
+  return out;
+}
+
+// ── The bare-waitForFunction gate ──
+//
+// page.waitForFunction() POLLS ON requestAnimationFrame BY DEFAULT, and rAF DOES NOT FIRE in our
+// headless Chrome (0 callbacks in 2s, every configuration tried). A wait with no explicit `polling:`
+// therefore NEVER EVALUATES ITS PREDICATE and times out at its deadline no matter what is true. It
+// cannot pass. It is a false-RED generator — and under the exit-code contract it lands as BLOCKED
+// ("the box choked"), which is exactly the laundry chute a real bug hides in.
+//
+// This is the same shape as the unspecified timeout (Standard 31): THE ABSENCE OF A SPECIFICATION IS
+// ITSELF A SPECIFICATION, and it is one nobody reviewed. You cannot grep for a line that isn't there
+// — so the gate greps for the CALL and demands the line be there.
+//
+// PAREN-SCAN, NOT LINE-GREP. A hardened call puts `polling:` on its own line, and a line-grep would
+// RED exactly the files that did the right thing. A gate that punishes compliance gets disabled,
+// not obeyed (worker-2, on my own earlier gate — I am not making that mistake twice).
+function scanCallBlock(src, openParenIdx) {
+  var depth = 0;
+  for (var i = openParenIdx; i < src.length; i++) {
+    var c = src[i];
+    if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) return src.slice(openParenIdx, i + 1);
+    }
+  }
+  return src.slice(openParenIdx);   // unbalanced — hand back what we have; the check below still runs
+}
+
+// Blank out comments (preserving newlines, so reported line numbers stay true) — a gate that matches
+// the WORD instead of the CALL reds the very prose that documents it. My first cut of this check
+// flagged three of its own comments: a grep sees a word, not a meaning (Standard 45), and I wrote it
+// INTO the instrument built to enforce that lesson. Left as a comment because it will be tempting to
+// "simplify" this back into an indexOf.
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, function (m) { return m.replace(/[^\n]/g, ' '); })
+    .replace(/\/\/[^\n]*/g, function (m) { return m.replace(/[^\n]/g, ' '); });
+}
+
+function checkNoBareWaitForFunction() {
+  var files = collectNetFiles();
+  var CALL_RE = /waitForFunction\s*\(/g;   // the CALL, not the word
+  for (var i = 0; i < files.length; i++) {
+    var rel = files[i];
+    var abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;
+    // harness-server.js is the ONE place allowed to write the raw call — it is where the correct
+    // polling is applied, and every net reaches it through waitInPage().
+    if (rel === 'tests/harness-server.js') continue;
+    var src = stripComments(fs.readFileSync(abs, 'utf8'));
+    var m;
+    CALL_RE.lastIndex = 0;
+    while ((m = CALL_RE.exec(src)) !== null) {
+      var idx = m.index;
+      var open = src.indexOf('(', idx);
+      if (open === -1) break;
+      var call = scanCallBlock(src, open);
+      if (call.indexOf('polling') === -1) {
+        var line = src.slice(0, idx).split('\n').length;
+        addError({
+          category: 'bare-wait-for-function',
+          message: rel + ':' + line + ' calls waitForFunction with NO explicit polling:',
+          file: abs,
+          line: line,
+          expected: "an explicit polling interval, e.g. { timeout: <backstop>, polling: 100 } — or route it through harness-server's waitInPage()",
+          found: 'no polling: anywhere in the call — so it silently inherits polling:"raf"',
+          hint: 'requestAnimationFrame NEVER FIRES in our headless Chrome (measured: 0 ticks in 2s). An rAF-polled wait NEVER EVALUATES ITS PREDICATE and times out even when the condition is TRUE — validate.js\'s FFA check "failed" for hours while the page reported ffaActive === true. Use waitInPage(page, predicate, { label }).'
+        });
+      }
+      CALL_RE.lastIndex = open + call.length;
+    }
+  }
+}
+
 // ── Section E3: coverage inventory (Standard 32) ──
 // "A green with no inventory is a green you cannot audit." The exit-code scheme (RED / BLOCKED)
 // speaks only about the checks that RAN. It is structurally silent about what was NEVER TESTED —
@@ -1549,6 +1643,7 @@ async function main() {
   // Tier-1 class-purity: a tier-1 net that grows a clock API is no longer load-immune (worker-4's rule).
   errorsBefore = errors.length;
   checkTier1NetClockPurity();
+  checkNoBareWaitForFunction();
   var clockErrors = errors.length - errorsBefore;
   tier1Checks++;
   tier1Errors += clockErrors;
