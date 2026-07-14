@@ -180,7 +180,7 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
     const withFacing = rows.filter(r => r.hasFacing).length;
 
     console.log('\n  ' + rows.length + ' spawns across ' + result.names.length + ' maps' +
-                '   (declaring a `facing`: ' + withFacing + ' — 0 until task 089 lands)\n');
+                '   (declaring a `facing`: ' + withFacing + ' of ' + rows.length + ')\n');
     const byMap = {};
     for (const r of bad) (byMap[r.map + ' ' + r.mode] = byMap[r.map + ' ' + r.mode] || []).push(r);
     for (const k of Object.keys(byMap)) {
