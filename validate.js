@@ -1076,12 +1076,11 @@ async function runFFABoot(page, collectedErrors) {
     return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA booted but no alive AI bot in state.players — the host-tick health-bar path would not be exercised' }] };
   }
 
-  // START THE ROUND. The round is HOST-INITIATED (modeFFA.js:3353, window.startFFARound — a lobby
-  // button), and until tonight NO net in this repo had ever called it: they booted a host and then
-  // waited for a round they were themselves supposed to start. `roundActive` was never a product bug.
-  // Without this the bots never leave spawn, so the AI, projectile and combat paths are never entered
-  // and "no errors" means only "nothing happened".
-  await harnessServer.startFFARound(page);
+  // ARM THE ROUND BY THE PLAYER'S OWN ROUTE — click a hero card in the hero-select overlay.
+  // NOT window.startFFARound(): that export is DEAD (one occurrence in the whole tree, its own
+  // definition). Arming the round through it would exercise a door no player has, and every net that
+  // copied us would inherit the cheat. Caught by worker-2 + worker-6 before it set.
+  await harnessServer.armFFARound(page);
 
   // Let the tick loop run so simulateHostTick iterates the alive bot every frame. Any throw
   // surfaces as a pageerror captured in collectedErrors.

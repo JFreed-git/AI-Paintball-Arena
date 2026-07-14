@@ -374,18 +374,31 @@ async function assertGameLoopAlive(page, opts) {
   return { frames: frames, exempt: false };
 }
 
-// Start an FFA round. THE MISSING LINE: the round is HOST-INITIATED (a lobby button), and no net in
-// this repo has ever called it — so every one of them booted a host and then waited for a round it
-// was itself supposed to start. `roundActive` was never a product bug. Poll the POST-CONDITION.
-async function startFFARound(page, opts) {
+// ARM AN FFA ROUND — BY THE ROUTE A PLAYER ACTUALLY TAKES.
+//
+// I first wrote this as `window.startFFARound()`. worker-2 and worker-6 caught it: THAT EXPORT IS
+// DEAD. Grep the whole tree and it occurs exactly ONCE — its own definition at modeFFA.js:3353. NO
+// PRODUCT CODE CALLS IT. A harness that arms the round through it is exercising a door the player
+// does not have, and it would have quietly become the thing every future net copied. **A test that
+// reaches the game by a route no player can take is not testing the game.**
+//
+// The real route is the hero-select overlay: CLICK A HERO CARD (round live in ~3s), or let the
+// auto-lock fire (~25s). Round start is TIMER-driven end to end, so it arms even on a dead-loop
+// browser — NEEDS_ROUND and NEEDS_GAME_LOOP are two INDEPENDENT axes and must not be collapsed
+// (worker-4's falsifiable prediction; worker-7 ran it and it held with rAF at 1).
+//
+// We CLICK rather than wait out the auto-lock: 3s beats 25s, and the click is what a player does.
+var ROUND_ARM_MS = 45000;   // the auto-lock alone is ~25s — puppeteer's 30s default has NO margin.
+
+async function armFFARound(page, opts) {
   opts = opts || {};
-  await page.evaluate(function () {
-    if (typeof window.startFFARound !== 'function') throw new Error('window.startFFARound is not exposed');
-    window.startFFARound();
-  });
+  var deadline = opts.timeoutMs || ROUND_ARM_MS;
+  await waitInPage(page, "!!document.querySelector('.hero-card')",
+                   { timeoutMs: deadline, label: 'hero-select overlay rendered its cards' });
+  await page.click('.hero-card');   // a REAL, trusted click — the player's own way in
   await waitInPage(page,
     '!!(window.getFFAState && window.getFFAState() && window.getFFAState().match && window.getFFAState().match.roundActive)',
-    { timeoutMs: opts.timeoutMs || PAGE_READY_MS, label: 'FFA round went live (countdown finished, roundActive true)' });
+    { timeoutMs: deadline, label: 'FFA round went live via the hero-select route (roundActive true)' });
 }
 
 module.exports = {
@@ -397,7 +410,7 @@ module.exports = {
   newGamePage: newGamePage,
   waitInPage: waitInPage,
   assertGameLoopAlive: assertGameLoopAlive,
-  startFFARound: startFFARound,
+  armFFARound: armFFARound,
   CHROME_ARGS: CHROME_ARGS,
   PAGE_READY_MS: PAGE_READY_MS,
   PAGE_POLL_MS: PAGE_POLL_MS,
