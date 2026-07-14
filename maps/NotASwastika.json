@@ -43,6 +43,42 @@
           -42
         ],
         "team": 0
+      },
+      {
+        "id": "spawn_7",
+        "position": [
+          0,
+          0,
+          -42
+        ],
+        "team": 0
+      },
+      {
+        "id": "spawn_8",
+        "position": [
+          0,
+          0,
+          42
+        ],
+        "team": 0
+      },
+      {
+        "id": "spawn_9",
+        "position": [
+          -42,
+          0,
+          0
+        ],
+        "team": 0
+      },
+      {
+        "id": "spawn_10",
+        "position": [
+          42,
+          0,
+          0
+        ],
+        "team": 0
       }
     ]
   },
@@ -1058,5 +1094,6 @@
   ],
   "supportedModes": [
     "ffa"
-  ]
+  ],
+  "maxPlayers": 8
 }

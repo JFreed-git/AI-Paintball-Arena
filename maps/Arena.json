@@ -43,6 +43,42 @@
           46.5
         ],
         "team": 0
+      },
+      {
+        "id": "spawn_11",
+        "position": [
+          0,
+          0,
+          -47
+        ],
+        "team": 0
+      },
+      {
+        "id": "spawn_12",
+        "position": [
+          0,
+          0,
+          47
+        ],
+        "team": 0
+      },
+      {
+        "id": "spawn_13",
+        "position": [
+          -47,
+          0,
+          0
+        ],
+        "team": 0
+      },
+      {
+        "id": "spawn_14",
+        "position": [
+          47,
+          0,
+          0
+        ],
+        "team": 0
       }
     ],
     "tdm": [
@@ -77,6 +113,42 @@
         "id": "spawn_6",
         "position": [
           3.5,
+          0,
+          47.5
+        ],
+        "team": 2
+      },
+      {
+        "id": "spawn_15",
+        "position": [
+          -20,
+          0,
+          -47.5
+        ],
+        "team": 1
+      },
+      {
+        "id": "spawn_16",
+        "position": [
+          20,
+          0,
+          -47.5
+        ],
+        "team": 1
+      },
+      {
+        "id": "spawn_17",
+        "position": [
+          -20,
+          0,
+          47.5
+        ],
+        "team": 2
+      },
+      {
+        "id": "spawn_18",
+        "position": [
+          20,
           0,
           47.5
         ],
@@ -1117,5 +1189,10 @@
       "quadGroupId": "qg_7",
       "quadRole": "rot270"
     }
+  ],
+  "maxPlayers": 8,
+  "supportedModes": [
+    "ffa",
+    "tdm"
   ]
 }
