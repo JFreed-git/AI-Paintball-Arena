@@ -1362,9 +1362,14 @@ function checkNoBareWaitForFunction() {
     var rel = files[i];
     var abs = path.join(ROOT, rel);
     if (!fs.existsSync(abs)) continue;
-    // harness-server.js is the ONE place allowed to write the raw call — it is where the correct
-    // polling is applied, and every net reaches it through waitInPage().
-    if (rel === 'tests/harness-server.js') continue;
+    // NO FILE IS EXEMPT — not even this gate's own keystone.
+    //
+    // I originally skipped tests/harness-server.js here, reasoning it is "the one place allowed to
+    // write the raw call." That exemption was UNNECESSARY — its single call already passes on its own
+    // merits, because it specifies polling — and it was a BLIND SPOT: a bare wait added to the file
+    // EVERY NET ROUTES THROUGH would have been the only one in the repo this gate could not see. An
+    // exemption carved out for the keystone is precisely where the next silent false-red would live.
+    // If waitInPage ever loses its polling, this gate reds. Verified by sabotage, not by argument.
     var src = stripComments(fs.readFileSync(abs, 'utf8'));
     var m;
     CALL_RE.lastIndex = 0;
