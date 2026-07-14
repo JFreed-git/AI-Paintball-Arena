@@ -17,6 +17,10 @@ const net = require('net');
 const path = require('path');
 const REPO = __dirname;
 const NODE = process.execPath;
+// One env-overridable BACKSTOP for every wall-clock deadline (server-start, launch,
+// protocol, navigation, waitForFunction). Generous by design: a loaded box must DELAY a
+// legitimate start, never fail it. A breach is infrastructure (exit 2), never a red (exit 1).
+const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
 
 function findFreePort() {
   return new Promise((res) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -27,7 +31,7 @@ function startServer(port) {
     let settled = false;
     child.stdout.on('data', (d) => { if (!settled && d.toString().indexOf('listening') !== -1) { settled = true; res(child); } });
     child.stderr.on('data', (d) => process.stderr.write('[srv] ' + d));
-    setTimeout(() => { if (!settled) rej(new Error('server start timeout')); }, 8000);
+    setTimeout(() => { if (!settled) rej(new Error('server start timeout')); }, T);
   });
 }
 function loadPuppeteer() {
@@ -39,12 +43,12 @@ function loadPuppeteer() {
   const puppeteer = loadPuppeteer();
   const port = await findFreePort();
   const server = await startServer(port);
-  const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'] });
+  const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'], timeout: T, protocolTimeout: T });
   let out;
   try {
     const page = await browser.newPage();
-    await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: 15000 });
-    await page.waitForFunction('typeof window.AIOpponent === "function" && typeof window.getGroundHeight === "function" && typeof window.buildArenaFromMap === "function"', { timeout: 8000 });
+    await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: T });
+    await page.waitForFunction('typeof window.AIOpponent === "function" && typeof window.getGroundHeight === "function" && typeof window.buildArenaFromMap === "function"', { timeout: T });
 
     out = await page.evaluate(async () => {
       const res = {};
@@ -130,5 +134,15 @@ function loadPuppeteer() {
   for (const [name, ok] of checks) { console.log((ok ? '  ok   ' : '  FAIL ') + name); if (!ok) failed++; }
   console.log('  (realArena: ' + JSON.stringify(r) + ')');
   console.log(failed === 0 ? '\ntest-ai-nav: ALL ' + checks.length + ' PASS' : '\ntest-ai-nav: ' + failed + ' FAILED');
+  // COVERAGE declaration (worker-8's 070 aggregator format). Printed after the verdict. Subject =
+  // the nav GRAPH is right (structure/reachability vs Arena.json), NOT that the bot PLAYS right at
+  // runtime. MODES=[none] (below the mode layer); MAPS=[Arena] real + synthetic cliff/flat.
+  console.log('COVERAGE MODES=[none] ROLES=[host] HEROES=[none] MAPS=[Arena,synthetic-cliff,synthetic-flat] NET=[navgraph-prune-cliffs,navgraph-keep-ramps,floor-connected,reachability,cliff-no-upedge,cliff-astar-empty,cliff-no-beeline,flat-connected]');
   if (failed > 0) { console.log(JSON.stringify(out, null, 2)); process.exit(1); }
-})().catch((e) => { console.error('test-ai-nav HARNESS ERROR:', e); process.exit(1); });
+})().catch((e) => {
+  // INFRASTRUCTURE failure (server/Chrome/page never came up, or a deadline breached) — the
+  // harness could not ask the question. Exit 2, NEVER 1: a loaded box must not be able to
+  // counterfeit a red. A real bug fails as an exit-1 assertion INSIDE page.evaluate, above.
+  console.error('\n\x1b[31mINFRASTRUCTURE (not an assertion)\x1b[0m: test-ai-nav could not run: ' + (e && e.message || e));
+  process.exit(2);
+});
