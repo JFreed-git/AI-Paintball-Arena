@@ -51,6 +51,12 @@ const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
 // the negative control, and the day someone re-breaks the spawn this is what it will look like.
 const WALL_SPAWN = { x: -32, z: -41.5 };
 
+// A BUDGET, not a schedule: how long we keep ASKING before giving up. Nothing is measured when
+// it expires — a poll that times out yields BLOCKED (exit 2), never a verdict. That is the whole
+// difference between this and the sleep it replaced: a sleep produces a NUMBER when it is too
+// short; a poll produces an ADMISSION.
+const SETTLE_MS = Number(process.env.SETTLE_MS || 15000);
+
 let failures = 0;
 const covered = [];
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -61,11 +67,30 @@ function check(name, ok, detail) {
 
 // Runs IN THE PAGE. Optionally teleports the player first, then reports, for every practice
 // target, whether it is in the camera frustum and whether the line to it is unobstructed.
-async function measure(page, teleport) {
-  return await page.evaluate(async (tp) => {
-    const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function measure(page, teleport, budgetMs) {
+  return await page.evaluate(async (tp, budget) => {
     const st = window.getTrainingRangeState && window.getTrainingRangeState();
     if (!st || !st.player) return { error: 'no player' };
+
+    // POLL A POSTCONDITION, NEVER SLEEP A BUDGET.
+    //
+    // This used to be `await sleep(250)` — "let the tick carry it into the camera". @worker-4
+    // measured the same subsystem taking ~535ms on a COLD CACHE, on this laptop, at 7am. So the
+    // sleep was already smaller than an observed delay, and on a slow box this net would have
+    // measured the camera BEFORE it moved and printed a confident, wrong number — a false RED with
+    // no symptom, in the file written to catch exactly that.
+    //
+    // A sleep answers "has enough time passed?", which is never the question. The question is
+    // "HAS THE CAMERA ACTUALLY MOVED?" — so ask THAT, every 16ms, until it is true or we run out
+    // of budget. Timing out here is BLOCKED (exit 2), not RED: the net never got to measure.
+    async function until(predicate, label) {
+      const deadline = performance.now() + budget;
+      while (performance.now() < deadline) {
+        if (predicate()) return true;
+        await new Promise(r => requestAnimationFrame(() => r()));
+      }
+      return label;   // truthy string == the thing that never became true
+    }
 
     if (tp) {
       // Move the PLAYER, not the camera: the local player is cameraAttached, so the tick drives
@@ -73,7 +98,23 @@ async function measure(page, teleport) {
       // and the "control" would silently measure the un-teleported view.
       st.player.position.x = tp.x;
       st.player.position.z = tp.z;
-      await sleep(250);   // let the real tick carry it into the camera
+      const near = () => Math.abs(window.camera.position.x - tp.x) < 0.05 &&
+                         Math.abs(window.camera.position.z - tp.z) < 0.05;
+      const failed = await until(near, 'the camera never followed the teleported player — the tick ' +
+                                       'did not carry the entity position into the camera');
+      if (failed !== true) return { error: failed };
+    } else {
+      // ARM A's settle, which was `sleep(1200)` — same disease, same cure. What we are actually
+      // waiting for is: the game has TICKED at least once with this player, and the camera has
+      // been driven to the player's spawn. Both are observable. Neither is a number of ms.
+      const ts0 = window.getFFAState().lastTs;
+      const ticked = () => window.getFFAState().lastTs !== ts0;
+      const synced = () => Math.abs(window.camera.position.x - st.player.position.x) < 0.05 &&
+                           Math.abs(window.camera.position.z - st.player.position.z) < 0.05;
+      const failed = await until(() => ticked() && synced(),
+        'the game never ticked with the camera synced to the player — a frozen loop, or the ' +
+        'camera is not attached. Either way no verdict about what the PLAYER sees is possible');
+      if (failed !== true) return { error: failed };
     }
 
     const cam = window.camera;
@@ -105,7 +146,7 @@ async function measure(page, teleport) {
       unoccluded: rows.filter(r => r.unoccluded).length,
       inFrustum: rows.filter(r => r.inFrustum).length
     };
-  }, teleport || null);
+  }, teleport || null, budgetMs || SETTLE_MS);
 }
 
 (async () => {
@@ -141,10 +182,9 @@ async function measure(page, teleport) {
     await waitInPage(page,
       'window.getFFAState().trainingEntities !== null && window.getFFAState().trainingEntities !== undefined',
       { timeoutMs: T, label: 'the training range to BUILD its target list (null until the map fetch resolves)' });
-    await new Promise(r => setTimeout(r, 1200));   // let the spawn settle before we read the camera
 
     // ── ARM A: the shipped spawn. DO NOT TOUCH THE CAMERA. This is what the operator sees.
-    const a = await measure(page, null);
+    const a = await measure(page, null, SETTLE_MS);
     if (a.error) throw new Error('arm A: ' + a.error);
     console.log('\n  ARM A — the shipped spawn (' + a.camXZ.join(', ') + '), camera untouched:');
     console.log('    targets ' + a.total + '   in frustum ' + a.inFrustum +
@@ -159,7 +199,7 @@ async function measure(page, teleport) {
 
     // ── ARM B: THE NEGATIVE CONTROL. Put the player back on the historical wall spawn.
     // If this does not go to ZERO, the instrument cannot see the bug and Arm A proves nothing.
-    const b = await measure(page, WALL_SPAWN);
+    const b = await measure(page, WALL_SPAWN, SETTLE_MS);
     if (b.error) throw new Error('arm B: ' + b.error);
     console.log('\n  ARM B — negative control: teleported to the WALL spawn (' + b.camXZ.join(', ') + '):');
     console.log('    targets ' + b.total + '   in frustum ' + b.inFrustum +
