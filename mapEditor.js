@@ -2416,6 +2416,28 @@
   }
 
   function rotateSelected() {
+    // A spawn is now a rotatable thing, so the rotate key has to turn it. Before
+    // 089 spawns had no facing and R ignoring them was consistent; the moment they
+    // gained one, R going silently dead on the only new turnable object became a
+    // gap this change opened. (worker-6's 090 D3 flagged R as an undiscoverable
+    // shortcut — this at least makes it do the obvious thing when it IS found.)
+    //
+    // 45 degrees, not the 90 used for boxes: a facing needs finer steps than a
+    // wall does, and it matches the Shift-snap on the drag handle, so the editor's
+    // two turn affordances agree with each other.
+    if (selectedSpawnEntry) {
+      pushUndo();
+      var spR = selectedSpawnEntry.data;
+      var cur = (typeof spR.facing === 'number' && isFinite(spR.facing)) ? spR.facing : 0;
+      var next = (cur + 45) % 360;
+      if (next < 0) next += 360;
+      spR.facing = next;
+      syncAllLinkedSpawns(spR);
+      refreshSpawnFacingVisuals();
+      refreshSelectionVisuals();
+      showSpawnPropsPanel(spR);
+      return;
+    }
     if (selectedObjects.length === 0) return;
     pushUndo();
     for (var i = 0; i < selectedObjects.length; i++) {
