@@ -17,7 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const net = require('net');
 
 // ── Section A: Constants ──
@@ -1194,6 +1194,101 @@ function extractCodeSnippet(filePath, lineNum) {
   return null;
 }
 
+// ── Section E2: committed external test suites (the nets the crew built) ──
+// Every worker committed a must-fail-first harness; until now none were run by `npm test` — they
+// were dead files on disk (task 070). We run them by EXPLICIT PATH (never a glob — a glob quietly
+// matches less when a file moves, which is exactly how they got orphaned) and TRUST THE EXIT CODE
+// ONLY: 0 = pass, non-zero = fail. We do NOT parse their stdout for pass/fail (a human summary line
+// is echoed for the reader but is never the contract; parsing it would be a proxy-for-the-truth).
+// A missing/unrunnable suite is a HARD FAILURE, never a silent skip — the same MODULE_NOT_FOUND rule
+// turned on the runner itself. Suites are spawned as CHILD PROCESSES, never require()d: they call
+// process.exit() on failure, which under require() would kill validate.js and read as the validator
+// crashing rather than a test failing.
+const NODE_BIN = process.execPath;
+
+// The tier-1 nets: pure Node (fs/path/vm), no server/port/browser, deterministic exit code. These
+// are LOAD-IMMUNE by construction — there is no race for a busy machine to win, so their red/green
+// is meaningful even on today's oversubscribed box (a loaded box strengthens a tier-1 green rather
+// than undermining it). Explicit list; the last entry is unstaged and hard-fails until it lands.
+const TIER1_NET_SUITES = [
+  'tests/physics-collision.test.js',   // worker-3/066 — staged
+  'tests/physics-invariants.test.js',  // worker-3/053 — staged
+  'tests/physics-pointclear.test.js',  // worker-3/066 — staged
+  'test-input.js'                      // worker-4/058 — UNSTAGED; hard-fails as MISSING until it stages (req-2)
+];
+
+// A tier-1 net that grows a wall-clock API has silently changed class into tier-2's
+// contaminated-by-load epistemics and must be REJECTED (worker-4's rule). A rule nobody can violate
+// beats a rule everybody must remember — same shape as the :3000 ban. Cheap to enforce: grep the
+// tier-1 net files for clock APIs and fail.
+var CLOCK_API_RE = /\b(setTimeout|setInterval|Date\.now|performance\.now|process\.hrtime|new Promise|async\s|await\s)/;
+
+function tailLines(s, n) {
+  return String(s == null ? '' : s).replace(/\s+$/, '').split('\n').slice(-n).join('\n');
+}
+function lastNonEmptyLine(s) {
+  var lines = String(s == null ? '' : s).replace(/\s+$/, '').split('\n');
+  for (var i = lines.length - 1; i >= 0; i--) { if (lines[i].trim()) return lines[i].trim(); }
+  return '';
+}
+
+function runCommittedSuite(relPath, category, context) {
+  var abs = path.join(ROOT, relPath);
+  if (!fs.existsSync(abs)) {
+    addError({
+      category: category,
+      message: 'Committed test suite missing: ' + relPath,
+      expected: relPath + ' present and runnable from the repo root',
+      found: 'file not found',
+      context: context,
+      hint: 'Wired by explicit path — a missing file means the contract it guards is unchecked. Restore the file or remove the wiring; never let it silently skip.'
+    });
+    return { ok: false, summary: 'MISSING' };
+  }
+  var res = spawnSync(NODE_BIN, [abs], { cwd: ROOT, encoding: 'utf8', timeout: 180000 });
+  var out = (res.stdout || '') + (res.stderr || '');
+  if (res.error) {
+    addError({ category: category, message: relPath + ' could not be spawned: ' + res.error.message, context: context, code: tailLines(out, 10) });
+    return { ok: false, summary: 'SPAWN ERROR' };
+  }
+  if (res.signal) {
+    addError({ category: category, message: relPath + ' killed by signal ' + res.signal + ' (timeout or crash, not a clean exit)', context: context, code: tailLines(out, 12) });
+    return { ok: false, summary: 'KILLED (' + res.signal + ')' };
+  }
+  if (res.status !== 0) {
+    addError({
+      category: category,
+      message: relPath + ' FAILED (exit ' + res.status + ')',
+      context: context,
+      code: tailLines(out, 14),
+      hint: 'The suite reported a real failure — its own output is above. Fix the engine it pins, not the test.'
+    });
+    return { ok: false, summary: 'exit ' + res.status };
+  }
+  return { ok: true, summary: lastNonEmptyLine(res.stdout) };
+}
+
+// Enforce the tier-1/tier-2 class boundary mechanically: reject a tier-1 net that carries a
+// wall-clock API (it is no longer load-immune and its red/green would be contaminated by the box).
+function checkTier1NetClockPurity() {
+  for (var i = 0; i < TIER1_NET_SUITES.length; i++) {
+    var rel = TIER1_NET_SUITES[i];
+    var abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;   // missing-file is the runner's job to red; not this check's.
+    var src = fs.readFileSync(abs, 'utf8');
+    var m = src.match(CLOCK_API_RE);
+    if (m) {
+      addError({
+        category: 'tier1-clock-purity',
+        message: rel + ' is a tier-1 net but uses a wall-clock API (' + m[1].trim() + ')',
+        expected: 'tier-1 nets are pure Node with no clock APIs — deterministic and load-immune',
+        found: 'contains ' + m[1].trim(),
+        hint: 'A tier-1 net that grows a timer has changed class into tier-2 (contaminated by machine load). Move it to the tier-2 array or remove the timing dependency.'
+      });
+    }
+  }
+}
+
 // ── Section F: main() ──
 
 async function main() {
@@ -1250,6 +1345,24 @@ async function main() {
   tier1Checks++;
   tier1Errors += registryErrors;
   console.log('  Effect registry: hero ability/modifier/passive ids resolve' + (registryErrors ? ', ' + registryErrors + ' error(s)' : ' OK'));
+
+  // Tier-1 class-purity: a tier-1 net that grows a clock API is no longer load-immune (worker-4's rule).
+  errorsBefore = errors.length;
+  checkTier1NetClockPurity();
+  var clockErrors = errors.length - errorsBefore;
+  tier1Checks++;
+  tier1Errors += clockErrors;
+  console.log('  Tier-1 net purity: no wall-clock APIs in pure-Node nets' + (clockErrors ? ', ' + clockErrors + ' error(s)' : ' OK'));
+
+  // Run the committed tier-1 nets (worker-3 physics contract + worker-4 input). Pure Node, sub-second,
+  // load-immune — they run in tier-1 even under --tier1. Explicit paths, trust exit codes.
+  errorsBefore = errors.length;
+  for (var t1 = 0; t1 < TIER1_NET_SUITES.length; t1++) {
+    tier1Checks++;
+    var t1res = runCommittedSuite(TIER1_NET_SUITES[t1], 'tier1-net', 'committed tier-1 net (pure Node, load-immune)');
+    console.log('  Net ' + TIER1_NET_SUITES[t1] + ': ' + (t1res.ok ? (t1res.summary || 'OK') : t1res.summary));
+  }
+  tier1Errors += (errors.length - errorsBefore);
 
   console.log('');
 
