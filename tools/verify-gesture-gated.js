@@ -63,6 +63,32 @@ const H = require('../tests/harness-server');
 // INCLUDE only if DECLARED, UNDECLARED -> print it loudly and do not run it.)
 const HEADFUL_ENABLED = process.env.GESTURE_HEADFUL === '1';
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// 🔴 channel:'chrome' PUTS AN ICON ON THE OPERATOR'S DOCK — EVEN UNDER --headless=new.
+//
+// It launches the operator's real /Applications/Google Chrome.app rather than puppeteer's bundled
+// Chromium, and on macOS an .app-bundle launch gets a Dock icon regardless of the headless flag.
+// HEADLESS IS NOT INVISIBLE. Eleven nets, eight agents, repeated runs — it spammed their Dock.
+//
+// The leader is fixing tests/harness-server.js:253 as "the shared launcher every net calls".
+// THIS FILE IS NOT ONE OF ITS CALLERS. It calls puppeteer.launch() DIRECTLY, so fixing the shared
+// launcher does NOT fix this net — a helper is not a fix until the thing actually calls it, and this
+// is the mirror image: a fix to a helper nobody here calls.
+//
+// So this net defaults to the BUNDLED browser (no Dock icon) and makes real Chrome opt-in, matching
+// the USE_CHROME pattern probe-game-loop.js already uses.
+//
+// WHY THIS IS SAFE HERE AND NOT ELSEWHERE: channel:'chrome' is load-bearing for nets that need the
+// GAME LOOP — worker-1 measured that the bundled browser's compositor never runs, so rAF never fires
+// and the game cannot tick. THIS NET NEVER TICKS THE GAME. It reads AudioContext state and
+// navigator.userActivation on a loaded page; it needs no WebGL, no rAF, no frame clock. The one
+// dependency that makes the flag load-bearing everywhere else does not exist here.
+//
+// ⚠️ UNVERIFIED BY EXECUTION: the leader has ordered ALL test runs stopped. I have NOT run this
+// since the change and I am not going to — that is the whole point of the order. It is an
+// edit-only hazard removal. Someone must run it once the suite is re-enabled.
+const USE_REAL_CHROME = process.env.USE_CHROME === '1';
+
 // The three environments. CI runs the first one; the operator runs something like the second.
 // The third is the task's own proposed remedy ("run the nets headful") — measured, not assumed.
 const ARMS = [
@@ -102,13 +128,12 @@ async function runArm(arm, port) {
   // browser and call it the operator's. If real Chrome is missing we are BLOCKED, not degraded.
   let browser;
   try {
-    browser = await puppeteer.launch({
+    browser = await puppeteer.launch(Object.assign({
       headless: arm.headless,
-      channel: 'chrome',
       args: H.CHROME_ARGS.concat(arm.extraArgs),
       timeout: H.PAGE_READY_MS,
       protocolTimeout: H.PAGE_READY_MS,
-    });
+    }, USE_REAL_CHROME ? { channel: 'chrome' } : {}));   // bundled by default — no Dock icon
   } catch (e) {
     return { blocked: 'real Chrome unavailable (' + String((e && e.message) || e).split('\n')[0] + ')' };
   }
