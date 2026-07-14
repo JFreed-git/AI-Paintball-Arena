@@ -121,9 +121,26 @@ async function measure(page, teleport) {
     await waitInPage(page,
       '!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)',
       { timeoutMs: T, label: 'the training range to build a player' });
+    // WAIT FOR *BUILT*, NOT FOR *NON-EMPTY* — and the difference is the whole bug this net guards.
+    //
+    // `state.trainingEntities` starts as NULL (modeFFA:794) and is assigned at modeFFA:3487, which
+    // lives inside `fetchMapData(mapName).then(...)` (modeFFA:3391). So it is null until an async
+    // map fetch resolves, and a synchronous read is null 100% of the time, by construction.
+    // (@worker-4 and @worker-2 measured this independently; it already cost one net its life.)
+    //
+    // The trap I had written here was:  ((...trainingEntities) || []).length > 0
+    // That `|| []` LAUNDERS "the map has not loaded yet" INTO "the map loaded and is empty" — the
+    // exact `|| true` failure the crew has been finding all night, in the file I wrote to catch it.
+    // Its cost is precise and awful: on the ORIGINAL bug (`trainingTargets: []`), the predicate can
+    // never be satisfied, so this net TIMES OUT and reports exit 2 (COULD NOT FINISH) — never
+    // reaching the check below that exists to call that bug RED. The net would have gone BLOCKED on
+    // the one defect it was written for, and BLOCKED is not RED.
+    //
+    //   null  -> not built yet          -> keep waiting; on timeout, exit 2 (BLOCKED). Honest.
+    //   []    -> built, and it is EMPTY -> proceed, and let the assertion below call it RED.
     await waitInPage(page,
-      '((window.getFFAState().trainingEntities) || []).length > 0',
-      { timeoutMs: T, label: 'the training range to build its targets' });
+      'window.getFFAState().trainingEntities !== null && window.getFFAState().trainingEntities !== undefined',
+      { timeoutMs: T, label: 'the training range to BUILD its target list (null until the map fetch resolves)' });
     await new Promise(r => setTimeout(r, 1200));   // let the spawn settle before we read the camera
 
     // ── ARM A: the shipped spawn. DO NOT TOUCH THE CAMERA. This is what the operator sees.
@@ -148,11 +165,22 @@ async function measure(page, teleport) {
     console.log('    targets ' + b.total + '   in frustum ' + b.inFrustum +
                 '   unoccluded ' + b.unoccluded + '   \x1b[1mSEEN ' + b.seen + '/' + b.total + '\x1b[0m');
 
-    check('NEGATIVE CONTROL: the wall spawn sees nothing', b.seen === 0,
-          b.seen === 0
-            ? 'the gate goes RED on the bug it exists to catch — Arm A is therefore evidence'
-            : 'THE GATE IS BLIND. It reports ' + b.seen + ' targets visible FROM THE WALL. ' +
-              'Arm A\'s green is worthless and this net must not be trusted');
+    // THE CONTROL IS ITSELF VACUOUS ON AN EMPTY RANGE. `SEEN == 0 from the wall` is trivially true
+    // when there are NO TARGETS AT ALL — it would report a confident PASS while detecting nothing,
+    // which is the precise failure this net was written to make impossible. A control that greens
+    // when there is nothing to detect is not a control; it is a decoration. So it may only be ASKED
+    // when there is something to miss.
+    if (a.total === 0) {
+      console.log('\n  \x1b[33mNOT ASKED\x1b[0m NEGATIVE CONTROL — there are ZERO targets, so "sees ' +
+                  'nothing from the wall" is trivially true and proves nothing about this gate. ' +
+                  'The empty range is the finding; arm A already reported it.');
+    } else {
+      check('NEGATIVE CONTROL: the wall spawn sees nothing', b.seen === 0,
+            b.seen === 0
+              ? 'the gate goes RED on the bug it exists to catch — Arm A is therefore evidence'
+              : 'THE GATE IS BLIND. It reports ' + b.seen + ' targets visible FROM THE WALL. ' +
+                'Arm A\'s green is worthless and this net must not be trusted');
+    }
 
     // And the sharpest one: prove the occlusion-only check CANNOT tell these two apart. This is a
     // live, self-demonstrating refutation of the "line of sight: 9/9 CLEAR ✅" that certified the
@@ -163,7 +191,10 @@ async function measure(page, teleport) {
     // vacuous — so SAY THAT, and do not dress a degenerate comparison up as a second finding.
     // (Arm A has already failed loudly in that case; one bug should report as one failure.)
     const twoViews = a.camXZ[0] !== b.camXZ[0] || a.camXZ[1] !== b.camXZ[1];
-    if (!twoViews) {
+    if (a.total === 0) {
+      console.log('\n  \x1b[33mNOT ASKED\x1b[0m occlusion-vs-frustum discriminating power — ZERO targets. ' +
+                  'Both halves read 0 on an empty room, which compares nothing to nothing.');
+    } else if (!twoViews) {
       console.log('\n  \x1b[33mNOT ASKED\x1b[0m occlusion-vs-frustum discriminating power — the map\'s ' +
                   'spawn IS the wall spawn, so both arms measured the same point. Nothing to compare. ' +
                   '(That coincidence is itself the bug, and arm A already reported it.)');
