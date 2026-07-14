@@ -31,15 +31,39 @@
 (function () {
   'use strict';
 
-  // Mirrors physics.js. Kept as literals because this module must load in Node
-  // where physics.js (a browser IIFE) cannot. tier-2 asserts they still match.
-  var GROUND_Y = -1;
-  var EYE_HEIGHT = 2.0;
-  var MAX_STEP_HEIGHT = 0.3;
-  var PLAYER_RADIUS = 0.3;   // physics.js resolveCollisions* default radius
+  // Mirrors physics.js / the real entities. Kept as literals because this module
+  // must load in Node, where physics.js (a browser IIFE) cannot.
+  //
+  // These are NOT free parameters — they are a copy of the engine's, and if they
+  // drift this validator silently starts certifying broken maps. validate.js
+  // tier-2 asserts each one against the LIVE engine value (checkConstantParity).
+  var GROUND_Y = -1;         // physics.js:40
+  var EYE_HEIGHT = 2.0;      // physics.js:43
+  var MAX_STEP_HEIGHT = 0.3; // physics.js:44
+
+  // The player's collision radius. The authority is the ENTITY, not physics.js:
+  // player.js:68 (`this.radius = opts.radius || 0.5`), aiOpponent.js:59,
+  // trainingBot.js:52, modeFFA.js:21 — every real entity is 0.5.
+  //
+  // The `|| 0.3` fallback in physics.js:204 NEVER FIRES (state is always a Player,
+  // and every Player sets a radius). An earlier version of this file copied that
+  // 0.3, which made the validator model the map editor's debug fly-camera
+  // (resolveCollisions2D, the only 0.3 caller in the repo) instead of the player —
+  // leaving a 0.2m ring around every collider where a spawn PASSED tier-1 while the
+  // engine considered the player embedded and teleported them on the first tick.
+  // A validator that certifies the bug it exists to catch is worse than none.
+  var PLAYER_RADIUS = 0.5;
 
   var KNOWN_TYPES = ['box', 'cylinder', 'halfCylinder', 'sphere', 'ramp', 'wedge', 'lshape', 'arch'];
   var KNOWN_MODES = ['ffa', 'tdm', 'ctf'];
+
+  // Two spawns closer than this are effectively the same point — players
+  // materialise inside one another. This is the "players spawned in the same
+  // spawn" failure the operator hit in live play.
+  var MIN_SPAWN_SEPARATION = 2.0;
+  // Below this, spawns are legal but make for a poor match (everyone lands in one
+  // corner). A warning, not an error — it is a design call, not a defect.
+  var GOOD_SPAWN_SEPARATION = 8.0;
 
   var _letterToTeam = { A: 1, B: 2, C: 3, D: 4 };
 
@@ -57,6 +81,25 @@
     return Array.isArray(a) && a.length >= 3 && isFiniteNum(a[0]) && isFiniteNum(a[1]) && isFiniteNum(a[2]);
   }
 
+  // Normalise ONE spawn. Copies the entry and overrides only `team` — it must
+  // PRESERVE every other key.
+  //
+  // Spawns are not just {id, position, team}: the editor also writes mirrorPairId,
+  // mirrorAxis, quadGroupId and quadRole (mapEditor.js:1103-1109). An earlier
+  // version of this function rebuilt the object from those three fields and
+  // silently dropped the rest — and because the editor normalises on LOAD and
+  // writes on SAVE, simply opening Tower.json and saving it permanently destroyed
+  // its mirror links. Undo/redo re-normalises too, so one Ctrl+Z did it in a clean
+  // session. Copy first, override second.
+  function _normSpawn(sp) {
+    var out = {};
+    for (var k in sp) {
+      if (Object.prototype.hasOwnProperty.call(sp, k)) out[k] = sp[k];
+    }
+    out.team = _convertTeamToNumber(sp.team);
+    return out;
+  }
+
   // ── normalizeSpawns — canonical per-mode spawn shape ──
   // Single source of truth. mapFormat.js delegates its window.normalizeSpawns
   // here so the browser and the validator can never disagree about what a
@@ -69,7 +112,7 @@
       var converted = [];
       for (var i = 0; i < spawns.length; i++) {
         var sp = spawns[i];
-        converted.push({ id: sp.id, position: sp.position, team: _convertTeamToNumber(sp.team) });
+        converted.push(_normSpawn(sp));
       }
       return { ffa: converted };
     }
@@ -112,7 +155,7 @@
       for (var s = 0; s < list.length; s++) {
         var e = list[s];
         if (!e) continue;
-        normed.push({ id: e.id, position: e.position, team: _convertTeamToNumber(e.team) });
+        normed.push(_normSpawn(e));   // copies mirrorPairId / quadGroupId / etc.
       }
       if (normed.length) out[mode] = normed;
     }
@@ -294,24 +337,42 @@
   }
 
   /**
-   * True when a player spawning at (x, z, feetY) is embedded in `collider`.
-   * Mirrors physics.js resolveCollisions2D's own band logic exactly, so the
-   * validator agrees with the engine rather than guessing:
-   *   - standable surfaces (top at/below feet+0.1) do NOT block — you stand on them
-   *   - the collider must overlap the body band [feet+0.2, feet+EYE_HEIGHT+0.2]
-   *   - the XZ footprint is expanded by the player radius
+   * True when a player spawning at (x, z, feetY) is embedded in `collider` —
+   * i.e. resolveCollisions3D would push them out on the very first tick.
+   *
+   * This mirrors physics.js resolveCollisions3D (the function that actually moves
+   * players) predicate-for-predicate. It deliberately does NOT mirror
+   * resolveCollisions2D, which is the map editor's debug fly-camera and is the
+   * wrong subject — porting that one is what produced the 0.3-radius bug above.
+   *
+   * A freshly-spawned Player has grounded === true (player.js:65), so the engine's
+   * ySkipTol is MAX_STEP_HEIGHT, not the airborne 0.1. That matters: with 0.1, a
+   * legitimate spawn beside a low ramp step is a false positive — and Arena.json
+   * has 20 ramps.
+   *
+   * validate.js tier-2 asserts this predicate against a REAL resolveCollisions3D
+   * pass for every spawn in every map (checkPredicateParity), so it is checked
+   * against the engine rather than against its own assumptions.
    */
   function spawnInsideCollider(x, z, feetY, collider) {
-    // Vertical band — identical to resolveCollisions2D
-    if (feetY + 0.1 >= collider.max.y) return false;               // standable
-    if (collider.max.y < feetY + 0.2) return false;
-    if (collider.min.y > feetY + EYE_HEIGHT + 0.2) return false;
+    var headY = feetY + EYE_HEIGHT;
+    var ySkipTol = MAX_STEP_HEIGHT;   // a spawning player is grounded
+
+    // Standing on top of it — the engine skips these and lets ground detection
+    // handle them, so they are not "inside geometry".
+    if (feetY + ySkipTol >= collider.max.y) return false;
+
+    // Vertical overlap (physics.js:314 / :221 — strict, on headY/feetY).
+    if (headY <= collider.min.y || feetY >= collider.max.y) return false;
 
     if (collider.isCylinder) {
       var dx = x - collider.centerX;
       var dz = z - collider.centerZ;
       return Math.sqrt(dx * dx + dz * dz) < collider.radius + PLAYER_RADIUS;
     }
+
+    // AABB expanded by the player radius (physics.js:306-313). Strict inequalities
+    // exactly as the engine writes them: `if (x <= bMinX || x >= bMaxX) continue`.
     return (
       x > collider.min.x - PLAYER_RADIUS && x < collider.max.x + PLAYER_RADIUS &&
       z > collider.min.z - PLAYER_RADIUS && z < collider.max.z + PLAYER_RADIUS
@@ -375,7 +436,7 @@
       objects = [];
     }
 
-    var seenIds = {};
+    var seenIds = Object.create(null);   // NOT {} — an id of "constructor"/"toString" is truthy via Object.prototype
     var colliders = perimeterColliders(arena);
     var colliderOwner = [];   // parallel array: which object each collider came from
     for (var w0 = 0; w0 < colliders.length; w0++) colliderOwner.push('<perimeter wall>');
@@ -490,7 +551,7 @@
       var list = byMode[mode];
       if (!Array.isArray(list) || list.length === 0) continue;   // already reported
 
-      var seenSpawnIds = {};
+      var seenSpawnIds = Object.create(null);   // NOT {} — see seenIds above
       for (var si = 0; si < list.length; si++) {
         var sp = list[si];
         var sLabel = (sp && sp.id) ? sp.id : (mode + '[' + si + ']');
@@ -536,15 +597,43 @@
         }
       }
 
+      // Spawn-vs-spawn proximity. Two players assigned to spawns this close
+      // materialise inside each other.
+      for (var ai = 0; ai < list.length; ai++) {
+        for (var bi = ai + 1; bi < list.length; bi++) {
+          var a = list[ai], b = list[bi];
+          if (!a || !b || !isVec3(a.position) || !isVec3(b.position)) continue;
+          var ddx = a.position[0] - b.position[0];
+          var ddz = a.position[2] - b.position[2];
+          var sdist = Math.sqrt(ddx * ddx + ddz * ddz);
+          var aL = a.id || (mode + '[' + ai + ']');
+          var bL = b.id || (mode + '[' + bi + ']');
+          if (sdist < MIN_SPAWN_SEPARATION) {
+            err('spawn.stacked', 'Spawns ' + aL + ' and ' + bL + ' (' + mode + ') are ' +
+              sdist.toFixed(2) + ' apart — players would spawn inside one another',
+              { mode: mode, spawnId: aL });
+          } else if (sdist < GOOD_SPAWN_SEPARATION) {
+            warn('spawn.crowded', 'Spawns ' + aL + ' and ' + bL + ' (' + mode + ') are only ' +
+              sdist.toFixed(1) + ' apart', { mode: mode, spawnId: aL });
+          }
+        }
+      }
+
       // Seating capacity.
       if (declaredMax != null && list.length < declaredMax) {
         err('spawns.below_declared_max', 'Mode ' + mode + ' has ' + list.length + ' spawn(s) but the map ' +
           'declares maxPlayers=' + declaredMax + ' — players would share spawn points',
           { mode: mode });
       }
-      if (opts.targetPlayers && list.length < opts.targetPlayers) {
-        warn('spawns.below_target', 'Mode ' + mode + ' has only ' + list.length + ' spawn(s); ' +
-          opts.targetPlayers + ' players would be assigned round-robin and share spawns',
+      // Only nag about the project's target player count when the map has NOT
+      // honestly declared a smaller cap. A 20x20 duel map that says maxPlayers:4
+      // and provides 4 spawns is correct, not deficient — warning at correct data
+      // only trains people to ignore warnings.
+      var declaresHonestly = (declaredMax != null && list.length >= declaredMax);
+      if (opts.targetPlayers && !declaresHonestly && list.length < opts.targetPlayers) {
+        warn('spawns.below_target', 'Mode ' + mode + ' has only ' + list.length + ' spawn(s) and no ' +
+          'declared maxPlayers; ' + opts.targetPlayers + ' players would be assigned round-robin and ' +
+          'share spawns. Either add spawns or declare an honest maxPlayers.',
           { mode: mode });
       }
     }
@@ -560,6 +649,8 @@
     spawnInsideCollider: spawnInsideCollider,
     KNOWN_TYPES: KNOWN_TYPES,
     KNOWN_MODES: KNOWN_MODES,
+    MIN_SPAWN_SEPARATION: MIN_SPAWN_SEPARATION,
+    GOOD_SPAWN_SEPARATION: GOOD_SPAWN_SEPARATION,
     GROUND_Y: GROUND_Y,
     EYE_HEIGHT: EYE_HEIGHT,
     MAX_STEP_HEIGHT: MAX_STEP_HEIGHT,

@@ -316,6 +316,141 @@ function isSubsequence(subset, superset) {
   return j === subset.length;
 }
 
+// ── mapSchema self-tests ──────────────────────────────────────────────────────
+// Every error branch in mapSchema is dead code as far as the shipped maps are
+// concerned — all 6 of them are clean, so a validator that silently stopped
+// detecting anything would still go green. These fixtures exercise each error
+// code against a deliberately broken map, so the DETECTOR itself is tested, not
+// just the data. Pure Node, no browser.
+function checkMapSchemaSelfTests() {
+  var cases = 0;
+
+  // A minimal valid map: one box well away from the single spawn.
+  function baseMap() {
+    return {
+      name: 'fixture',
+      arena: { width: 40, length: 40 },
+      objects: [{ id: 'o1', type: 'box', position: [10, 0, 10], size: [2, 3, 2] }],
+      spawns: { ffa: [{ id: 's1', position: [-10, 0, -10], team: 0 }] }
+    };
+  }
+
+  function expectCode(label, mutate, code) {
+    cases++;
+    var m = baseMap();
+    mutate(m);
+    var report = MapSchema.validateMap(m);
+    var hit = report.errors.some(function (e) { return e.code === code; });
+    if (!hit) {
+      addError({
+        category: 'map-schema-selftest',
+        message: 'mapSchema failed to detect: ' + label,
+        expected: 'an error with code "' + code + '"',
+        found: report.errors.length ? report.errors.map(function (e) { return e.code; }).join(', ') : '(no errors at all)',
+        hint: 'The detector for this failure mode is broken — maps with this defect would now pass tier-1.'
+      });
+    }
+  }
+
+  // Sanity: the clean fixture must produce NO errors, or every case below is vacuous.
+  cases++;
+  var clean = MapSchema.validateMap(baseMap());
+  if (clean.errors.length) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'the clean fixture map does not validate — every other self-test is meaningless',
+      found: clean.errors.map(function (e) { return e.code + ': ' + e.message; }).join('; ')
+    });
+  }
+
+  expectCode('an empty spawn-mode array (the Arena ctf:[] bug)',
+    function (m) { m.spawns.ctf = []; }, 'spawns.mode.empty');
+
+  expectCode('a spawn inside solid geometry',
+    function (m) { m.spawns.ffa[0].position = [10, 0, 10]; }, 'spawn.inside_geometry');
+
+  expectCode('a spawn outside the arena bounds',
+    function (m) { m.spawns.ffa[0].position = [999, 0, 999]; }, 'spawn.out_of_bounds');
+
+  expectCode('a spawn below the floor',
+    function (m) { m.spawns.ffa[0].position = [-10, -5, -10]; }, 'spawn.below_ground');
+
+  expectCode('two spawns stacked on each other (the operator\'s bug)',
+    function (m) { m.spawns.ffa.push({ id: 's2', position: [-10, 0, -10], team: 0 }); }, 'spawn.stacked');
+
+  expectCode('supportedModes declaring a mode with no spawns',
+    function (m) { m.supportedModes = ['ffa', 'ctf']; }, 'supportedModes.unbacked');
+
+  expectCode('fewer spawns than the declared maxPlayers',
+    function (m) { m.maxPlayers = 8; }, 'spawns.below_declared_max');
+
+  expectCode('an unknown object type',
+    function (m) { m.objects[0].type = 'dodecahedron'; }, 'object.type.unknown');
+
+  expectCode('a malformed object position',
+    function (m) { m.objects[0].position = [1, 2]; }, 'object.position');
+
+  expectCode('a malformed object size',
+    function (m) { m.objects[0].size = ['big', 2, 2]; }, 'object.size');
+
+  expectCode('a duplicate object id',
+    function (m) { m.objects.push({ id: 'o1', type: 'box', position: [-5, 0, 5], size: [1, 1, 1] }); },
+    'object.id.duplicate');
+
+  expectCode('a missing arena block',
+    function (m) { delete m.arena; }, 'arena.missing');
+
+  // An object id that collides with Object.prototype must NOT report a phantom
+  // duplicate (the seen-set has to be prototype-free).
+  cases++;
+  var protoMap = baseMap();
+  protoMap.objects[0].id = 'constructor';
+  var protoReport = MapSchema.validateMap(protoMap);
+  if (protoReport.errors.some(function (e) { return e.code === 'object.id.duplicate'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'phantom duplicate-id error for an object id of "constructor"',
+      expected: 'no error — it is the only object with that id',
+      found: 'object.id.duplicate',
+      hint: 'The seen-id set is a bare {}; use Object.create(null) so Object.prototype keys are not truthy.'
+    });
+  }
+
+  // normalizeSpawns must PRESERVE unknown keys. The editor normalises on load and
+  // writes on save, so dropping mirrorPairId here permanently destroys a map's
+  // mirror links the first time someone opens and saves it.
+  cases++;
+  var rich = {
+    ffa: [{
+      id: 'spawn_1', position: [1, 0, 2], team: 'A',
+      mirrorPairId: 'smp_1', mirrorAxis: 'z', quadGroupId: 'qg_1', quadRole: 'rot90'
+    }]
+  };
+  var normed = MapSchema.normalizeSpawns(rich).ffa[0];
+  var lost = ['mirrorPairId', 'mirrorAxis', 'quadGroupId', 'quadRole'].filter(function (k) {
+    return normed[k] !== rich.ffa[0][k];
+  });
+  if (lost.length) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'normalizeSpawns DROPS spawn keys: ' + lost.join(', ') + ' — silent, permanent map data loss',
+      expected: 'every key preserved; only team coerced to a number',
+      found: 'lost ' + lost.join(', '),
+      hint: 'Copy the spawn object and override team; do not rebuild it from {id, position, team}.'
+    });
+  }
+  if (normed.team !== 1) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'normalizeSpawns did not coerce the legacy letter team "A" to 1',
+      expected: 'team === 1',
+      found: 'team === ' + JSON.stringify(normed.team)
+    });
+  }
+
+  return cases;
+}
+
 function checkScriptOrder() {
   var buildScripts = parseScriptsFromBuildJS();
   if (buildScripts.length === 0) return;
@@ -774,6 +909,13 @@ async function main() {
   console.log('  JSON configs: ' + jsonCount + ' files checked' + (jsonErrors ? ', ' + jsonErrors + ' error(s)' : ' OK'));
 
   errorsBefore = errors.length;
+  var schemaChecks = checkMapSchemaSelfTests();
+  var schemaErrors = errors.length - errorsBefore;
+  tier1Checks += schemaChecks;
+  tier1Errors += schemaErrors;
+  console.log('  mapSchema self-tests: ' + schemaChecks + ' cases' + (schemaErrors ? ', ' + schemaErrors + ' error(s)' : ' OK'));
+
+  errorsBefore = errors.length;
   checkScriptOrder();
   var orderErrors = errors.length - errorsBefore;
   tier1Checks += 3; // build.js exists, index.html order, dev.html order
@@ -892,13 +1034,223 @@ async function main() {
       }
     }
 
-    // ── Collider parity: mapSchema.js (pure) vs mapFormat.js (THREE) ──
-    // mapSchema re-implements the collider geometry as pure arithmetic so tier-1
-    // can check spawns without a browser. If that port ever drifts from the real
-    // computeColliderForMesh(), the tier-1 spawn-inside-geometry check silently
-    // starts LYING — passing maps whose spawns are actually buried in a wall.
-    // This is the guard: run both against every shipped map, in a real browser
-    // with real THREE, and fail if any collider disagrees.
+    // ── mapSchema vs the ENGINE ──────────────────────────────────────────────
+    // mapSchema re-implements the engine's collider geometry AND its collision
+    // predicate as pure arithmetic, so tier-1 can gate maps without a browser.
+    // If that port drifts, tier-1 silently starts LYING — certifying maps whose
+    // spawns are actually inside geometry, which is the one thing it exists to
+    // prevent. So we check it against the real engine, three ways.
+    //
+    // The first version of this file compared mapSchema only against ITSELF (its
+    // own constants), which is exactly how a wrong PLAYER_RADIUS shipped green.
+    // These assertions compare it against what actually moves players.
+
+    // (1) CONSTANT PARITY — the literals in mapSchema must equal the live engine's.
+    var constParity = await page.evaluate(function () {
+      // The authority for the radius is a real entity, not the physics fallback.
+      var probe = new window.Player({ position: new window.THREE.Vector3(0, 0, 0) });
+      return {
+        engine: {
+          GROUND_Y: window.GROUND_Y,
+          EYE_HEIGHT: window.EYE_HEIGHT,
+          MAX_STEP_HEIGHT: window.MAX_STEP_HEIGHT,
+          PLAYER_RADIUS: probe.radius
+        },
+        schema: {
+          GROUND_Y: window.MapSchema.GROUND_Y,
+          EYE_HEIGHT: window.MapSchema.EYE_HEIGHT,
+          MAX_STEP_HEIGHT: window.MapSchema.MAX_STEP_HEIGHT,
+          PLAYER_RADIUS: window.MapSchema.PLAYER_RADIUS
+        }
+      };
+    });
+    var constMismatches = [];
+    Object.keys(constParity.engine).forEach(function (k) {
+      if (constParity.engine[k] !== constParity.schema[k]) {
+        constMismatches.push(k + ': engine=' + constParity.engine[k] + ' mapSchema=' + constParity.schema[k]);
+      }
+    });
+    if (constMismatches.length) {
+      tier2Errors++;
+      addError({
+        category: 'schema-constant-parity',
+        message: 'mapSchema constants have drifted from the engine: ' + constMismatches.join('; '),
+        expected: 'mapSchema.<CONST> === the live engine value',
+        found: constMismatches.join('; '),
+        hint: 'A wrong PLAYER_RADIUS makes the validator certify spawns the engine considers embedded. Authority for the radius is player.js (Player.radius), not the physics.js fallback.'
+      });
+      console.log('  Constant parity: ' + constMismatches.length + ' drifted');
+    } else {
+      console.log('  Constant parity: mapSchema == engine OK');
+    }
+
+    // (2) PREDICATE PARITY — the decision that actually matters.
+    // For every spawn in every map: put a real Player at the spawn and run ONE
+    // real resolveCollisions3D pass. The engine moves the player iff it considers
+    // them embedded. Assert mapSchema's spawnInsideCollider agrees. This compares
+    // the validator to the ENGINE rather than to its own assumptions, and it is
+    // what catches a wrong radius or a wrong step tolerance.
+    var predParity = await page.evaluate(function (mapNames) {
+      var EPS = 1e-6;
+      var disagreements = [];
+      var checked = 0;
+
+      return Promise.all(mapNames.map(function (n) {
+        return window.fetchMapData(n).then(function (m) { return { name: n, data: m }; });
+      })).then(function (maps) {
+        maps.forEach(function (entry) {
+          var mapData = entry.data;
+          var arena = window.buildArenaFromMap(mapData, 'ffa');
+          var byMode = window.MapSchema.normalizeSpawns(mapData.spawns);
+
+          // Same collider set the validator reasons about.
+          var schemaColliders = window.MapSchema.perimeterColliders(mapData.arena);
+          (mapData.objects || []).forEach(function (o) {
+            window.MapSchema.collidersForObject(o).forEach(function (c) { schemaColliders.push(c); });
+          });
+
+          Object.keys(byMode).forEach(function (mode) {
+            byMode[mode].forEach(function (sp) {
+              var x = sp.position[0], yOff = sp.position[1] || 0, z = sp.position[2];
+              var feetY = window.MapSchema.GROUND_Y + yOff;
+
+              // What mapSchema says.
+              var schemaSaysInside = false;
+              for (var i = 0; i < schemaColliders.length; i++) {
+                if (window.MapSchema.spawnInsideCollider(x, z, feetY, schemaColliders[i])) {
+                  schemaSaysInside = true;
+                  break;
+                }
+              }
+
+              // What the ENGINE does: a real Player, one real resolveCollisions3D pass.
+              var p = new window.Player({ position: new window.THREE.Vector3(x, feetY + window.EYE_HEIGHT, z) });
+              p.feetY = feetY;
+              p.grounded = true;
+              var x0 = p.position.x, z0 = p.position.z, f0 = p.feetY;
+              window.resolveCollisions3D(p, arena.colliders);
+              var engineMoved = Math.abs(p.position.x - x0) > EPS ||
+                                Math.abs(p.position.z - z0) > EPS ||
+                                Math.abs(p.feetY - f0) > EPS;
+
+              checked++;
+              if (engineMoved !== schemaSaysInside) {
+                disagreements.push(entry.name + ' ' + mode + '/' + (sp.id || '?') +
+                  ' at [' + x + ', ' + z + ']: mapSchema says ' +
+                  (schemaSaysInside ? 'INSIDE' : 'clear') + ' but the engine ' +
+                  (engineMoved ? 'PUSHED THE PLAYER OUT' : 'left them alone'));
+              }
+            });
+          });
+
+          // The authored spawns all sit far from geometry, so comparing ONLY those
+          // proves nothing about the boundary — a wrong PLAYER_RADIUS hides in the
+          // thin ring right around each collider, and every real spawn is well
+          // clear of it. So probe the boundary itself: walk outward from each
+          // object's collider faces through exactly the band where a radius or
+          // step-tolerance error would show up, and require agreement at every step.
+          var probed = 0;
+          (mapData.objects || []).slice(0, 40).forEach(function (obj) {
+            var cs = window.MapSchema.collidersForObject(obj);
+            cs.forEach(function (c) {
+              var pts = [];
+              var OFFS = [0.2, 0.35, 0.45, 0.55, 0.65, 0.8, 1.0];   // straddles both 0.3 and 0.5
+              if (c.isCylinder) {
+                OFFS.forEach(function (d) {
+                  pts.push([c.centerX + c.radius + d, c.centerZ]);
+                  pts.push([c.centerX, c.centerZ + c.radius + d]);
+                });
+              } else {
+                var midX = (c.min.x + c.max.x) / 2, midZ = (c.min.z + c.max.z) / 2;
+                OFFS.forEach(function (d) {
+                  pts.push([c.max.x + d, midZ]);
+                  pts.push([c.min.x - d, midZ]);
+                  pts.push([midX, c.max.z + d]);
+                  pts.push([midX, c.min.z - d]);
+                });
+              }
+
+              pts.forEach(function (pt) {
+                var px = pt[0], pz = pt[1];
+                var feetY = window.MapSchema.GROUND_Y;
+
+                // Skip knife-edge probes. A point sitting EXACTLY on a collider
+                // boundary is not a meaningful test case: both answers are
+                // defensible, and the engine's push-out there is ~1e-15, which is
+                // "inside" by its own test but indistinguishable from not moving.
+                // (These arise for real: an object rotated 180 deg has a face at
+                // -5.000000000000003, because sin(180 deg) is 1.22e-16, not 0.)
+                var R = window.MapSchema.PLAYER_RADIUS;
+                var knifeEdge = false;
+                for (var m0 = 0; m0 < schemaColliders.length; m0++) {
+                  var cc = schemaColliders[m0];
+                  if (feetY + window.MapSchema.MAX_STEP_HEIGHT >= cc.max.y) continue;
+                  if (feetY + window.MapSchema.EYE_HEIGHT <= cc.min.y || feetY >= cc.max.y) continue;
+                  var margin;
+                  if (cc.isCylinder) {
+                    var mdx = px - cc.centerX, mdz = pz - cc.centerZ;
+                    margin = Math.sqrt(mdx * mdx + mdz * mdz) - (cc.radius + R);
+                  } else {
+                    var ox = Math.max(cc.min.x - R - px, px - (cc.max.x + R));
+                    var oz = Math.max(cc.min.z - R - pz, pz - (cc.max.z + R));
+                    margin = Math.max(ox, oz);
+                  }
+                  if (Math.abs(margin) < 1e-3) { knifeEdge = true; break; }
+                }
+                if (knifeEdge) return;
+
+                var sIn = false;
+                for (var i = 0; i < schemaColliders.length; i++) {
+                  if (window.MapSchema.spawnInsideCollider(px, pz, feetY, schemaColliders[i])) { sIn = true; break; }
+                }
+
+                var pp = new window.Player({ position: new window.THREE.Vector3(px, feetY + window.EYE_HEIGHT, pz) });
+                pp.feetY = feetY;
+                pp.grounded = true;
+                var ax = pp.position.x, az = pp.position.z, af = pp.feetY;
+                window.resolveCollisions3D(pp, arena.colliders);
+                var moved = Math.abs(pp.position.x - ax) > EPS ||
+                            Math.abs(pp.position.z - az) > EPS ||
+                            Math.abs(pp.feetY - af) > EPS;
+
+                probed++;
+                checked++;
+                if (moved !== sIn) {
+                  disagreements.push(entry.name + ' probe near ' + obj.id + ' at [' +
+                    px.toFixed(2) + ', ' + pz.toFixed(2) + ']: mapSchema says ' +
+                    (sIn ? 'INSIDE' : 'clear') + ' but the engine ' +
+                    (moved ? 'PUSHED THE PLAYER OUT' : 'left them alone'));
+                }
+              });
+            });
+          });
+
+          if (arena.group && arena.group.parent) arena.group.parent.remove(arena.group);
+        });
+        return { disagreements: disagreements.slice(0, 10), total: disagreements.length, checked: checked };
+      });
+    }, mapNamesForParity);
+
+    if (predParity.total > 0) {
+      tier2Errors++;
+      addError({
+        category: 'schema-predicate-parity',
+        message: 'mapSchema.spawnInsideCollider disagrees with the engine on ' + predParity.total +
+          ' spawn(s) — tier-1 is certifying spawns the engine would push the player out of',
+        expected: 'spawnInsideCollider(spawn) === (resolveCollisions3D moves a Player placed there)',
+        found: predParity.disagreements.join('; '),
+        hint: 'The validator must mirror resolveCollisions3D (players), NOT resolveCollisions2D (the map editor fly-camera).'
+      });
+      console.log('  Predicate parity: ' + predParity.total + ' disagreement(s) across ' + predParity.checked + ' spawns');
+    } else {
+      console.log('  Predicate parity: ' + predParity.checked + ' spawns, mapSchema == engine OK');
+    }
+
+    // (3) COLLIDER GEOMETRY PARITY — mapSchema's pure port vs the real THREE build.
+    // NOTE: the arena is built ONCE PER MAP here. An earlier version built it once
+    // per OBJECT (~160 full arena builds, each with a raycast waypoint grid) and
+    // never removed the group from the scene — unbounded scene growth in headless
+    // Chrome, risking a timeout that presents as a spurious tier-2 RED.
     var parity = await page.evaluate(function (mapNames) {
       var EPS = 0.001;
       var mismatches = [];
@@ -909,19 +1261,16 @@ async function main() {
       })).then(function (maps) {
         maps.forEach(function (entry) {
           var mapData = entry.data;
-          var objs = (mapData && mapData.objects) || [];
+          var arena = window.buildArenaFromMap(mapData, 'ffa');   // ONCE per map
 
-          objs.forEach(function (obj) {
-            // Truth: build the real mesh exactly as buildArenaFromMap does, then
-            // ask mapFormat for its colliders.
-            var scratch = window.buildArenaFromMap(mapData, 'ffa');
-            var realMesh = null;
-            for (var s = 0; s < scratch.solids.length; s++) {
-              if (scratch.solids[s].userData && scratch.solids[s].userData.mapObj === obj) {
-                realMesh = scratch.solids[s];
-                break;
-              }
-            }
+          // Index the built meshes by the map object they came from.
+          var meshFor = new Map();
+          arena.solids.forEach(function (mesh) {
+            if (mesh.userData && mesh.userData.mapObj) meshFor.set(mesh.userData.mapObj, mesh);
+          });
+
+          (mapData.objects || []).forEach(function (obj) {
+            var realMesh = meshFor.get(obj);
             if (!realMesh) return;
             var real = window.computeColliderForMesh(realMesh);
             var pure = window.MapSchema.collidersForObject(obj);
@@ -957,6 +1306,8 @@ async function main() {
               }
             }
           });
+
+          if (arena.group && arena.group.parent) arena.group.parent.remove(arena.group);
         });
         return { mismatches: mismatches.slice(0, 10), total: mismatches.length, compared: compared };
       });
@@ -976,6 +1327,7 @@ async function main() {
     } else {
       console.log('  Collider parity: ' + parity.compared + ' objects, mapSchema == mapFormat OK');
     }
+
 
   } catch (e) {
     tier2Errors++;
