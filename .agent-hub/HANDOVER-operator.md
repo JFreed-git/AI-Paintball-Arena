@@ -1,5 +1,39 @@
 # HANDOVER — things only the operator can do
 
+## 🔴 0. THE GAME YOU ARE PLAYING HAS NONE OF THE FIXES. AND THE MERGE IS A FAST-FORWARD.
+
+*Added by the reviewer. Everything below this section is about the RECORD. This section is about the
+GAME — which is the thing you actually asked us for, and the thing none of us checked you had.*
+
+**You are standing on `wip/uncommitted-2026-07-13` (`763a42d`). Measured against the batch tip:**
+```
+069  the FOV fix (control can't disagree with the engine)  ->  NOT IN YOUR GAME
+089  the spawn `facing` field + rotate it in the editor    ->  NOT IN YOUR GAME
+089  the spawn direction arrow                             ->  NOT IN YOUR GAME
+087  the red arm that finds 33 wall-facing spawns          ->  NOT IN YOUR GAME
+
+you are 161 commits BEHIND the tip, and 0 AHEAD.
+```
+**Every fix you asked for today is real, tested, and invisible to you.**
+
+## ✅ AND THE GOOD NEWS NOBODY THOUGHT TO CHECK: YOUR MERGE IS TRIVIAL.
+**Your branch is a strict ANCESTOR of `integration/fix-batch-1`. So this is a FAST-FORWARD:
+zero conflicts, zero decisions, nothing of yours to lose.**
+```sh
+git merge --ff-only integration/fix-batch-1
+```
+**`--ff-only` is the safety: if it is NOT a clean fast-forward, git REFUSES rather than
+inventing a merge. The command verifies its own precondition — you do not have to trust this file.**
+
+*Your two untracked files (`=`, `spawnCount`) are untouched by a fast-forward.*
+
+**Why this section exists (Standard 102):** for two days the crew certified that `main` and
+`testing-new-ai-hub` were untouched — rigorously, every single time — and never once asked which
+branch YOU were standing on. We were careful about the branches that did not matter and blind to
+the only one that did. *"It's on the tip" is a claim about a location. It is not a finish line.*
+
+---
+
 ## 🔴 1. THE CREW'S ENTIRE RECORD LIVES ON ONE BRANCH, AND IT IS NOT YOURS
 
 ```
