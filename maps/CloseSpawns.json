@@ -15,7 +15,7 @@
           0,
           -6
         ],
-        "team": 1
+        "team": 0
       },
       {
         "id": "spawn_2",
@@ -24,9 +24,31 @@
           0,
           6
         ],
-        "team": 2
+        "team": 0
+      },
+      {
+        "id": "spawn_3",
+        "position": [
+          -7,
+          0,
+          0
+        ],
+        "team": 0
+      },
+      {
+        "id": "spawn_4",
+        "position": [
+          7,
+          0,
+          0
+        ],
+        "team": 0
       }
     ]
   },
-  "objects": []
+  "objects": [],
+  "maxPlayers": 4,
+  "supportedModes": [
+    "ffa"
+  ]
 }

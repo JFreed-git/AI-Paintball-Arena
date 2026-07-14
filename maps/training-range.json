@@ -138,5 +138,6 @@
   ],
   "supportedModes": [
     "ffa"
-  ]
+  ],
+  "maxPlayers": 1
 }
