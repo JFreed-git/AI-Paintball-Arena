@@ -464,6 +464,40 @@ function checkMapSchemaSelfTests() {
     });
   }
 
+  // A team-mode map that authors spawns for one team and none for the other. modeFFA
+  // falls back to the FULL spawn set, so the unbacked team lands on the enemy's line.
+  cases++;
+  var oneSided = baseMap();
+  oneSided.spawns.tdm = [
+    { id: 't1', position: [-15, 0, -15], team: 1 },
+    { id: 't2', position: [-15, 0, 15], team: 1 }
+  ];
+  if (!MapSchema.validateMap(oneSided).errors.some(function (e) { return e.code === 'spawns.team.unbacked'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'a TDM map with spawns for team 1 and NONE for team 2 was not flagged',
+      expected: 'spawns.team.unbacked',
+      found: '(no error — the map is certified, and team 2 spawns on team 1\'s line)',
+      hint: 'modeFFA.spawnCandidates falls back to the full spawn set when a team has no spawns of its own.'
+    });
+  }
+
+  // ...and the all-team-0 case must NOT fire: every spawn open to anyone strands nobody.
+  cases++;
+  var neutral = baseMap();
+  neutral.spawns.tdm = [
+    { id: 'n1', position: [-15, 0, -15], team: 0 },
+    { id: 'n2', position: [-15, 0, 15], team: 0 }
+  ];
+  if (MapSchema.validateMap(neutral).errors.some(function (e) { return e.code === 'spawns.team.unbacked'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'an all-team-0 TDM map was wrongly flagged as having an unbacked team',
+      expected: 'no error — team 0 spawns are open to every team, so nobody is stranded',
+      found: 'spawns.team.unbacked'
+    });
+  }
+
   // An object id that collides with Object.prototype must NOT report a phantom
   // duplicate (the seen-set has to be prototype-free).
   cases++;
