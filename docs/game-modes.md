@@ -156,5 +156,5 @@ window.startFFAScoreboardPolling() / window.stopFFAScoreboardPolling()
 | `roundFlow.js` | Round banners and countdown sequence |
 | `menuNavigation.js` | Menu navigation, game setup UI, lobby UI |
 | `heroSelectUI.js` | Timed/untimed hero selection overlay |
-| `aiOpponent.js` | 7-state AI with A* pathfinding (used as bots in FFA and training) |
+| `aiOpponent.js` | 7-state AI with A* pathfinding (used as bots in FFA and training). Nav-graph edges are traversability-gated and directed: `_walkReaches` marches `getGroundHeight` along each height-spanning edge so a walking bot only gets an edge it can actually travel (ramps yes, sheer cliffs no — and cliffs one-way downward). When a target is unreachable on foot (elevated, no ramp), the bot repositions to a firing vantage instead of running in circles beneath it. |
 | `trainingBot.js` | Configurable patrol bots for training range (hero, speed, patrol path) |

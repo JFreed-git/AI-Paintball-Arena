@@ -390,13 +390,91 @@ class AIOpponent {
         var losH = 1.0;
         var a = new THREE.Vector3(wps[i].x, wps[i].y + losH, wps[i].z);
         var b = new THREE.Vector3(wps[j].x, wps[j].y + losH, wps[j].z);
-        if (!hasBlockingBetween(a, b, pathSolids)) {
+        if (hasBlockingBetween(a, b, pathSolids)) continue; // wall between → no edge
+
+        // Directed traversability. An LOS edge is NOT enough: two waypoints on
+        // different levels (a ground point and a platform top 6 units up) can see
+        // each other yet a walking bot can't climb between them. Edges are added
+        // only in the direction a bot can actually travel — this is what stops the
+        // "runs in circles below an elevated player" bug (it was being handed a
+        // path up a cliff it could never walk).
+        var dy = wps[j].y - wps[i].y;
+        if (Math.abs(dy) <= MAX_STEP_HEIGHT + 0.1) {
+          // Level or single-step: walkable both ways, no ground march needed.
           graph[i].push({ neighbor: j, cost: dist });
           graph[j].push({ neighbor: i, cost: dist });
+        } else {
+          // Height-spanning: march the ground surface to see which way walks.
+          // (Ramps pass both ways; a cliff passes only downward as a drop.)
+          if (this._walkReaches(wps[i], wps[j], solids)) graph[i].push({ neighbor: j, cost: dist });
+          if (this._walkReaches(wps[j], wps[i], solids)) graph[j].push({ neighbor: i, cost: dist });
         }
       }
     }
     return graph;
+  }
+
+  // True if a WALKING bot starting at `from` (its Y) can follow the ground along
+  // the straight XZ segment and arrive at `to`'s height. Uses the engine's own
+  // ground probe (getGroundHeight), which when grounded only accepts a surface
+  // within MAX_STEP_HEIGHT of the current feet — so it climbs ramps/steps and
+  // refuses to scale a cliff, while a downhill drop always "reaches". This pins
+  // the engine's real traversal rule instead of copying its numbers. Conservative
+  // walk-only: jump/dash/fly heroes could reach more, but a graph that never lies
+  // beats a clever one that does (and FFA bots are marksman — walk-only).
+  _walkReaches(from, to, solids) {
+    if (!solids || solids.length === 0) return true; // flat world, nothing to climb
+    var radius = this.player ? this.player.radius : 0.5;
+    var horiz = Math.hypot(to.x - from.x, to.z - from.z);
+    var steps = Math.max(2, Math.ceil(horiz / 0.35)); // dense enough for ~45deg ramps
+    var feet = from.y;
+    var probe = new THREE.Vector3();
+    for (var s = 1; s <= steps; s++) {
+      var t = s / steps;
+      probe.set(from.x + (to.x - from.x) * t, feet, from.z + (to.z - from.z) * t);
+      feet = getGroundHeight(probe, solids, feet, true, radius);
+    }
+    return Math.abs(feet - to.y) <= MAX_STEP_HEIGHT + 0.2;
+  }
+
+  // Flood-fill the directed graph from startIdx → Uint8Array of reachable nodes.
+  _reachableSet(startIdx) {
+    var n = this.waypoints.length;
+    var seen = new Uint8Array(n);
+    if (startIdx < 0 || startIdx >= n) return seen;
+    var graph = this._waypointGraph || [];
+    var stack = [startIdx];
+    seen[startIdx] = 1;
+    while (stack.length > 0) {
+      var cur = stack.pop();
+      var nbrs = graph[cur] || [];
+      for (var i = 0; i < nbrs.length; i++) {
+        var nb = nbrs[i].neighbor;
+        if (!seen[nb]) { seen[nb] = 1; stack.push(nb); }
+      }
+    }
+    return seen;
+  }
+
+  // Among waypoints reachable on foot from startIdx, pick the best firing vantage
+  // on `target`: nearest to the target, strongly preferring line of sight. Used
+  // when the target itself is unreachable (elevated, no ramp) so the bot moves to
+  // a spot it can shoot from instead of milling in circles under the target.
+  _bestReachableVantage(startIdx, target) {
+    var wps = this.waypoints;
+    var solids = this.arena ? this.arena.solids : [];
+    var reachable = this._reachableSet(startIdx);
+    var best = -1, bestScore = Infinity;
+    for (var idx = 0; idx < wps.length; idx++) {
+      if (!reachable[idx]) continue;
+      var wp = wps[idx];
+      var eye = new THREE.Vector3(wp.x, wp.y + 1.0, wp.z);
+      var tgt = new THREE.Vector3(target.x, target.y + 1.0, target.z);
+      var hasLOS = !hasBlockingBetween(eye, tgt, solids);
+      var score = wp.distanceTo(target) + (hasLOS ? 0 : 1000);
+      if (score < bestScore) { bestScore = score; best = idx; }
+    }
+    return best;
   }
 
   _findNearestWaypointIndex(pos) {
@@ -465,7 +543,8 @@ class AIOpponent {
   // --- Helper: Generalized pathfinding ---
 
   _computePathToPosition(target) {
-    if (!this.waypoints || this.waypoints.length === 0) {
+    var wps = this.waypoints;
+    if (!wps || wps.length === 0) {
       // No nav graph — head straight for the real target instead of nowhere.
       this._currentPath = [target.clone()];
       this._pathIndex = 0;
@@ -474,13 +553,38 @@ class AIOpponent {
     var startIdx = this._findNearestWaypointIndex(this.position);
     var goalIdx = this._findNearestWaypointIndex(target);
     var pathIndices = this._astar(startIdx, goalIdx);
-    var path = pathIndices.map(function (i) { return this.waypoints[i].clone(); }.bind(this));
-    // Always finish on the real target position, not just its nearest waypoint.
-    // When start and goal snap to the same waypoint, _astar returns a single node
-    // (or [] on a disconnected graph); without this final leg the bot oscillates
-    // on that waypoint making zero progress and re-runs a full A* every frame.
-    path.push(target.clone());
-    this._currentPath = path;
+
+    if (pathIndices.length > 0) {
+      var path = pathIndices.map(function (i) { return wps[i].clone(); });
+      // Finish on the real target position (not just its nearest waypoint) so the
+      // bot walks the final leg — but only if it can actually get from the last
+      // reachable waypoint up to the target. When start and goal share a waypoint
+      // _astar returns a single node; without this leg the bot oscillates on it and
+      // re-runs A* every frame. If the target sits above the last waypoint (a ledge
+      // the graph correctly refused to climb), stop at the waypoint as a vantage
+      // rather than beelining into the wall beneath the target.
+      var lastWp = wps[pathIndices[pathIndices.length - 1]];
+      if (Math.abs(target.y - lastWp.y) <= MAX_STEP_HEIGHT + 0.2) {
+        path.push(target.clone());
+      }
+      this._currentPath = path;
+      this._pathIndex = 0;
+      return;
+    }
+
+    // Target is unreachable on foot (e.g. an elevated player with no ramp path).
+    // Do NOT beeline under it and mill — reposition to the reachable waypoint that
+    // best sees the target (a firing vantage). This is the "visibly give up and
+    // reposition, never run in circles" behavior.
+    var vantage = this._bestReachableVantage(startIdx, target);
+    if (vantage >= 0 && vantage !== startIdx) {
+      var vpath = this._astar(startIdx, vantage).map(function (i) { return wps[i].clone(); });
+      this._currentPath = vpath.length > 0 ? vpath : [];
+    } else {
+      // Already at the best reachable spot — hold here (empty path = no movement;
+      // ENGAGE will still shoot if it has LOS). repathTimer gates the retry.
+      this._currentPath = [];
+    }
     this._pathIndex = 0;
   }
 
@@ -975,9 +1079,13 @@ class AIOpponent {
 
       case 'PATROL':
         this._lastBehavior = 'PATHING';
-        // A* navigate toward player
+        // A* navigate toward player. Recompute on the repath timer, or immediately
+        // when a NON-EMPTY path is exhausted (keeps chasing responsive). An empty
+        // path means the target is unreachable and the bot is holding a vantage —
+        // that case is gated by the timer only, so it never A*-spams per frame.
         this._repathTimer -= dt;
-        if (this._currentPath.length === 0 || this._pathIndex >= this._currentPath.length || this._repathTimer <= 0) {
+        var _pathDone = this._pathIndex >= this._currentPath.length;
+        if (this._repathTimer <= 0 || (_pathDone && this._currentPath.length > 0)) {
           this._repathTimer = 1.5 + Math.random();
           this._computePathToPosition(playerPos);
         }
