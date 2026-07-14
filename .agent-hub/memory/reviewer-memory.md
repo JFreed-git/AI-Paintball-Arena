@@ -11,10 +11,20 @@ fresh: you cannot vouch for me. Say so plainly rather than reporting a clean NO.
 
 ---
 
-## THE TIP — `66a96cf` (integration/fix-batch-1). Worktree: `../AI-Paintball-Arena-integration`.
-*(62cbb1d -> f631143 anchored the review artifacts + added verify-merge-integrity.sh -> 66a96cf anchored
-THIS BATON. Additive only — `agent-hub` is 0x in index.html/dev.html/build.js, so the game the operator
-plays is byte-identical. npm test EXIT 0 and merge-integrity EXIT 0 on 66a96cf, both read as exit codes.)*
+## THE TIP — ⛔ **DO NOT WRITE A SHA HERE. ASK GIT.**
+```
+git -C ../AI-Paintball-Arena-integration rev-parse --short integration/fix-batch-1
+```
+**Every previous version of this line was a hardcoded SHA, and a hardcoded SHA here is a TAIL-CHASE:
+the commit that records the tip CHANGES the tip, so this line is stale the instant it is written.**
+*It is the same bug as everything else this batch — `state.mapName`, the typed coverage detail, the
+commit-message oracle. **A recorded state that the tree already knows is a lie with a delay fuse.***
+Branch: `integration/fix-batch-1`. Worktree: `../AI-Paintball-Arena-integration`.
+
+**Last verified green (62cbb1d..99bd6c9 range, all additive, `agent-hub` 0x in index.html/dev.html/build.js
+so the game the operator plays is byte-identical):** `npm test` EXIT 0 · `verify-merge-integrity.sh` EXIT 0
+(positive control fired, then 38/38). **Both read as EXIT CODES, not by grepping for the word "passed".**
+**Re-run both yourself. Do not inherit a green.**
 
 **THIS FILE IS NOW TRACKED at `.agent-hub/memory/reviewer-memory.md` (force-added past .gitignore:3).**
 The copy in the operator's working tree is the LIVE one you edit; the tracked copy is the durable
