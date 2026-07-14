@@ -1,5 +1,30 @@
-// RUNNER: auto
-// Headless, self-boots on an ephemeral port, exit contract 0/1/2, both arms fired on the tip.
+// RUNNER: manual
+//
+// ⚠️ THIS SAID `RUNNER: auto` AND THAT WAS A FALSE PROMISE. It is manual until the launcher is fixed.
+//
+// The declaration is a claim about THIS net (headless, ephemeral port, 0/1/2 exit contract) — every
+// clause of which is true. But it says nothing about the LAUNCHER underneath it, and that is where the
+// hazard lives: this net calls the shared launchGameBrowser(), which passes `channel: "chrome"`
+// (tests/harness-server.js:253) and starts the operator's real Chrome.app. On macOS that gets a DOCK
+// ICON even under --headless=new. Headless is not invisible. Eight agents x repeated suite runs put 41
+// Chrome processes on the operator's machine and ended a session.
+//
+//   `auto` IS NOT A PROPERTY OF THE NET. IT IS A PROPERTY OF THE NET *PLUS THE LAUNCHER IT CALLS*.
+//
+// I knew this and I put it in a hub message. A message dies with the session, and the agents most likely
+// to break a rule are the ones who respawned after it was announced — so the runner (078) would have
+// read `auto` off this line and done exactly the thing that stopped us. Crew Std 118: a constraint that
+// must survive a respawn is a FILE, not a message.
+//
+// TO RESTORE `auto`: when worker-1's harness fix lands and one net run produces ZERO Dock icons,
+// flip this line back. No other edit is needed — this net calls the SHARED launcher, so the fix reaches
+// it for free. That is the payoff for not hand-rolling the boot.
+//
+// (This line used to read: "Headless, self-boots on an ephemeral port, exit contract 0/1/2, both arms
+// fired on the tip" — offered as the JUSTIFICATION for `auto`. Every clause of it is true. I checked
+// each one. And not one of them asks whether the thing appears on the operator's SCREEN, which was the
+// only question that mattered. I validated port hygiene and called it safety.)
+//
 // DOES THE GAME ACTUALLY *HONOUR* A SPAWN'S `facing`?
 //
 // ── WHY THIS FILE EXISTS, AND WHY THE OTHER GATE CANNOT ANSWER IT ───────────────────────

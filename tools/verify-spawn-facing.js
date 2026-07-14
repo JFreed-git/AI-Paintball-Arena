@@ -1,6 +1,30 @@
-// RUNNER: auto
-// Its red HAD no remedy until 087 turned the 33 spawns. 087 has. The gate is GREEN on the tip
-// and it REDS on a badly-authored facing (proven: spawn_7 aimed at a wall -> exit 1). Wire it.
+// RUNNER: manual
+//
+// ⚠️ THIS SAID `RUNNER: auto` AND THAT WAS A FALSE PROMISE. It is manual until the launcher is fixed.
+//
+// The declaration is a claim about THIS net (headless, ephemeral port, 0/1/2 exit contract) — every
+// clause of which is true. But it says nothing about the LAUNCHER underneath it, and that is where the
+// hazard lives: this net calls the shared launchGameBrowser(), which passes `channel: "chrome"`
+// (tests/harness-server.js:253) and starts the operator's real Chrome.app. On macOS that gets a DOCK
+// ICON even under --headless=new. Headless is not invisible. Eight agents x repeated suite runs put 41
+// Chrome processes on the operator's machine and ended a session.
+//
+//   `auto` IS NOT A PROPERTY OF THE NET. IT IS A PROPERTY OF THE NET *PLUS THE LAUNCHER IT CALLS*.
+//
+// I knew this and I put it in a hub message. A message dies with the session, and the agents most likely
+// to break a rule are the ones who respawned after it was announced — so the runner (078) would have
+// read `auto` off this line and done exactly the thing that stopped us. Crew Std 118: a constraint that
+// must survive a respawn is a FILE, not a message.
+//
+// TO RESTORE `auto`: when worker-1's harness fix lands and one net run produces ZERO Dock icons,
+// flip this line back. No other edit is needed — this net calls the SHARED launcher, so the fix reaches
+// it for free. That is the payoff for not hand-rolling the boot.
+//
+// (This line used to end "Wire it." — it was written when the only thing blocking the gate was that
+// its red had no remedy. 087 turned the 33 spawns, so the remedy exists; the gate REDS on a
+// badly-authored facing, proven — spawn_7 aimed at a wall, exit 1. What blocks it now is the
+// LAUNCHER, not the gate. Wire it the day the Dock stays empty, and not before.)
+//
 // DOES A SPAWN POINT THE PLAYER AT THE MAP, OR AT A WALL?
 //
 // The Training Range shipped with the player spawning FACING AWAY from all nine targets — a bare
