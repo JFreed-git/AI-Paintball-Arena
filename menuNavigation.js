@@ -1697,7 +1697,9 @@ function populateKeybindList() {
     }
 
     var code = findKeyCodeForAction(resolvedKeymap, entry);
-    var label = codeToLabel(code || entry.defaultCode);
+    // Show 'Unbound' when the action has no key — do NOT fall back to the default
+    // code, or an unbound action misleadingly displays the key it no longer uses.
+    var label = code ? codeToLabel(code) : 'Unbound';
 
     var extraClass = '';
     if (globalKeymap) {
