@@ -1,0 +1,16 @@
+{
+  "id": "meditate",
+  "name": "Meditate",
+  "synthesis": {
+    "type": "multi_tone",
+    "waveform": "sine",
+    "volume": 0.1,
+    "noteDecay": 0.25,
+    "notes": [
+      { "freq": 220, "duration": 0.25, "delay": 0 },
+      { "freq": 330, "duration": 0.25, "delay": 0.1 },
+      { "freq": 440, "duration": 0.3, "delay": 0.2 }
+    ]
+  },
+  "bindings": [{ "event": "meditate", "filter": {} }]
+}

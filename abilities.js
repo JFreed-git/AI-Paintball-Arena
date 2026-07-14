@@ -100,7 +100,11 @@
     for (var eid in this._activeEffects) {
       var effect = _effectRegistry[eid];
       if (effect && effect.onEnd) {
-        effect.onEnd(this._player, this._activeEffects[eid].params);
+        // interrupted = true. Every path into here (death, round reset, hero swap) is a
+        // TEARDOWN, not a successful completion. An effect whose onEnd carries a gameplay
+        // side effect (teleporting the player, firing a beam, restoring ammo) must NOT
+        // perform it here — see the `interrupted` contract on registerEffect.
+        effect.onEnd(this._player, this._activeEffects[eid].params, true);
       }
     }
     this._activeEffects = {};
@@ -231,6 +235,24 @@
    * @param {number} dt - delta time in milliseconds
    */
   AbilityManager.prototype.update = function (dt) {
+    // ── Dead players do not tick effects. ──
+    // Player.takeDamage() sets alive=false but does NOT clean up abilities; that only happens
+    // in resetForRound() at RESPAWN. Without this guard, a dead player keeps running onTick for
+    // the whole respawn delay — a Drone Pilot who dies holding fire in turret mode keeps
+    // shooting (the mode's input phase skips dead players, so fireDown stays stuck true).
+    // Force-end once, at death, so the teardown happens on the corpse rather than on the
+    // freshly-respawned player. This is only safe because onEnd now receives interrupted=true
+    // and no longer fires the beam / teleports / restores stale ammo on a forced end.
+    var p = this._player;
+    if (p && p.alive === false) {
+      if (!this._deadCleanupDone) {
+        this._deadCleanupDone = true;
+        this._cleanupActiveEffects();
+      }
+      return;
+    }
+    this._deadCleanupDone = false;
+
     // Tick down cooldowns (with charge restoration)
     for (var id in this._cooldowns) {
       if (this._cooldowns[id].remaining > 0) {
@@ -265,9 +287,10 @@
 
       ae.remaining -= dt;
       if (ae.remaining <= 0) {
-        // Effect expired — call onEnd
+        // Effect expired naturally — interrupted = false, so onEnd MAY perform its
+        // gameplay side effect (this is the ability actually completing).
         if (effect && effect.onEnd) {
-          effect.onEnd(this._player, ae.params);
+          effect.onEnd(this._player, ae.params, false);
         }
         delete this._activeEffects[eid];
       }
@@ -521,7 +544,7 @@
       player._dashSpeed = speed;
 
       // Play dash sound if available
-      if (window.playSound) window.playSound('dash');
+      if (typeof playGameSound === 'function') playGameSound('dash');
     },
 
     onTick: function (player, params, dt) {
@@ -719,7 +742,7 @@
         _spawnBurstParticle(bestTarget.position.clone(), 0x44ff44, 0.3, 250);
       }
 
-      if (typeof window.playSound === 'function') window.playSound('grapple');
+      if (typeof playGameSound === 'function') playGameSound('grapple');
     },
 
     onTick: function (player, params, dt) {
@@ -834,15 +857,18 @@
         player._unlimitedAmmoActive = true;
         player._savedAmmo = player.weapon.ammo;
       }
-      if (typeof window.playSound === 'function') window.playSound('powerup');
+      if (typeof playGameSound === 'function') playGameSound('powerup');
     },
     onTick: function (player, params, dt) {
       if (player.weapon && player._unlimitedAmmoActive) {
         player.weapon.ammo = player.weapon.magSize;
       }
     },
-    onEnd: function (player, params) {
-      if (player.weapon && player._savedAmmo !== undefined) {
+    onEnd: function (player, params, interrupted) {
+      // Restore the pre-Overdrive ammo only when the effect actually ran its course.
+      // resetForRound() calls weapon.reset() and THEN abilityManager.reset(), so on a forced
+      // end this would write the stale saved count straight over the fresh magazine.
+      if (!interrupted && player.weapon && player._savedAmmo !== undefined) {
         player.weapon.ammo = player._savedAmmo;
       }
       delete player._unlimitedAmmoActive;
@@ -1203,7 +1229,7 @@
         _showScreenOverlay('teleportOverlay', 'rgba(153,68,255,0.12)', 1);
       }
 
-      if (typeof window.playSound === 'function') window.playSound('teleport');
+      if (typeof playGameSound === 'function') playGameSound('teleport');
     },
 
     onTick: function (player, params, dt) {
@@ -1280,11 +1306,14 @@
       }
     },
 
-    onEnd: function (player, params) {
+    onEnd: function (player, params, interrupted) {
       var am = player.abilityManager;
       var manaCost = params.manaCost || 30;
 
-      if (player._teleportCancelled) {
+      // A forced teardown (death, round reset, hero swap) is a CANCEL, not a confirm.
+      // Without this, dying while the ghost preview is up teleports the *respawned* player
+      // to the stale destination — onEnd runs at respawn, after resetForRound() revives them.
+      if (player._teleportCancelled || interrupted) {
         // ── Cancelled: no teleport, no mana cost, clear cooldown ──
         if (am) delete am._cooldowns['teleport'];
       } else {
@@ -1422,7 +1451,7 @@
       }
     }
 
-    if (typeof window.playSound === 'function') window.playSound('beam');
+    if (typeof playGameSound === 'function') playGameSound('beam');
 
     // Override cooldown to post-fire duration (actual cooldown starts NOW)
     var am = player.abilityManager;
@@ -1536,9 +1565,10 @@
       }
     },
 
-    onEnd: function (player, params) {
-      // If still charging when effect expires, fire the beam
-      if (player._pbCharging) {
+    onEnd: function (player, params, interrupted) {
+      // Fire the beam only when the ability actually completed. On a forced teardown the
+      // caster is dead / respawning / swapping hero — firing here made a CORPSE deal damage.
+      if (player._pbCharging && !interrupted) {
         _pbFireBeam(player, params);
       }
       delete player._pbCharging;
@@ -1611,7 +1641,7 @@
         _showScreenOverlay('meditateOverlay', 'rgba(40,100,255,0.08)', 1);
       }
 
-      if (typeof window.playSound === 'function') window.playSound('meditate');
+      if (typeof playGameSound === 'function') playGameSound('meditate');
     },
 
     onTick: function (player, params, dt) {
@@ -1887,7 +1917,7 @@
         _showScreenOverlay('firePoolOverlay', 'rgba(34,102,255,0.10)', 1);
       }
 
-      if (typeof window.playSound === 'function') window.playSound('firePool');
+      if (typeof playGameSound === 'function') playGameSound('firePool');
     },
 
     onTick: function (player, params, dt) {
@@ -2039,8 +2069,9 @@
       // Phase B (active pool ticking) is handled by _tickActiveFirePools in AbilityManager.update()
     },
 
-    onEnd: function (player) {
-      if (player._firePoolCancelled) {
+    onEnd: function (player, params, interrupted) {
+      // An interrupted preview never became a pool, so refund it like an explicit cancel.
+      if (player._firePoolCancelled || (interrupted && player._firePoolPreviewing)) {
         // Cancelled: no mana cost, clear cooldown
         var am = player.abilityManager;
         if (am) delete am._cooldowns['firePool'];
@@ -3258,7 +3289,7 @@
           }
 
           // Play build complete sound
-          if (typeof window.playSound === 'function') window.playSound('powerup');
+          if (typeof playGameSound === 'function') playGameSound('powerup');
         }
         return;
       }
@@ -3763,8 +3794,9 @@
       }
     },
 
-    onEnd: function (player, params) {
-      if (player._dpCancelled) {
+    onEnd: function (player, params, interrupted) {
+      // An interrupted placement/build never produced a CC, so refund it like a cancel.
+      if (player._dpCancelled || (interrupted && !player._dpCC)) {
         // Cancelled: clear cooldown
         var am = player.abilityManager;
         if (am) delete am._cooldowns['deployCommandCenter'];
@@ -3778,6 +3810,18 @@
           if (c.material) c.material.dispose();
         });
       }
+      // ...and the BUILD preview. The build freezes the player for its whole duration, so
+      // dying mid-build is the expected outcome — and this mesh was never removed on that
+      // path, so every interrupted build orphaned one in the scene forever.
+      if (player._dpBuildPreview && typeof scene !== 'undefined' && scene) {
+        scene.remove(player._dpBuildPreview);
+        player._dpBuildPreview.traverse(function (c) {
+          if (c.geometry) c.geometry.dispose();
+          if (c.material) c.material.dispose();
+        });
+        delete player._dpBuildPreview;
+      }
+      player._dpBuilding = false;
       _hideScreenOverlay('dpPlaceOverlay');
       var progEl = document.getElementById('dpBuildProgress');
       if (progEl) progEl.style.display = 'none';
@@ -3844,7 +3888,7 @@
         var promptEl = document.getElementById('dpProximityPrompt');
         if (promptEl) promptEl.style.display = 'none';
 
-        if (typeof window.playSound === 'function') window.playSound('powerup');
+        if (typeof playGameSound === 'function') playGameSound('powerup');
         return true;
       }
 
@@ -3864,7 +3908,7 @@
           player.syncCameraFromPlayer();
         }
 
-        if (typeof window.playSound === 'function') window.playSound('powerup');
+        if (typeof playGameSound === 'function') playGameSound('powerup');
         return true;
       }
 

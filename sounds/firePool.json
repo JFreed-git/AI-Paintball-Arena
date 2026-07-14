@@ -1,0 +1,12 @@
+{
+  "id": "firePool",
+  "name": "Fire Pool",
+  "synthesis": {
+    "type": "noise_burst",
+    "duration": 0.45,
+    "volume": 0.15,
+    "attack": 0.02,
+    "decay": 0.43
+  },
+  "bindings": [{ "event": "firePool", "filter": {} }]
+}

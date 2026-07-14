@@ -1,0 +1,218 @@
+// Task 051 verification — the ordering trap.
+// C4: onEnd must receive `interrupted` and NOT perform gameplay side effects on a teardown.
+// H1: dead players must not keep ticking effects.
+// H3: abilities must actually make sounds.
+//
+// Death path in this codebase: Player.takeDamage() sets alive=false but does NO ability
+// cleanup. Cleanup happens in resetForRound() — at RESPAWN. So the un-fixed behaviour is that
+// onEnd fires AFTER the player is alive again at their spawn point.
+//
+// Usage: PORT=<port> node verify-051.js
+
+const puppeteer = require('/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena-worker-2/node_modules/puppeteer');
+const PORT = process.env.PORT || 3000;
+
+let failures = 0;
+const pass = m => console.log('  \x1b[32mPASS\x1b[0m ' + m);
+const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
+
+(async () => {
+  const browser = await puppeteer.launch({
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+  });
+  const page = await browser.newPage();
+  const IGNORE = [/pointer lock/i, /Failed to load resource/i, /WebGL/i];
+  const errs = [];
+  page.on('pageerror', e => { const t = e.message || String(e); if (!IGNORE.some(r => r.test(t))) errs.push(t); });
+  page.on('console', m => { if (m.type() === 'error' && !IGNORE.some(r => r.test(m.text()))) errs.push(m.text()); });
+
+  await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: 20000 });
+  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: 10000 });
+  await page.waitForFunction(
+    "!!(window.HEROES||[]).find(h=>h.id==='mage'&&h.abilities&&h.abilities.length)", { timeout: 10000 });
+
+  // ── C4(a): TELEPORT — die with the ghost preview up ──
+  console.log('\n── C4(a): die mid-teleport-preview ──');
+  const tp = await page.evaluate(async () => {
+    window.startTrainingRange({ _heroId: 'mage' });
+    await new Promise(r => setTimeout(r, 600));
+    const st = window.getTrainingRangeState();
+    const p = st.player, am = p.abilityManager;
+
+    am.activate('teleport');
+    am.update(16);                                   // ghost preview is now up
+    am.update(16);
+    const dest = p._teleportDest ? { x: p._teleportDest.x, z: p._teleportDest.z } : null;
+    const spawn = { x: p.position.x, z: p.position.z };
+    const previewing = !!p._teleportPreviewing;
+
+    // Die. Then the game respawns via resetForRound() — which is where onEnd historically ran.
+    p.takeDamage(99999);
+    const deadAlive = p.alive;
+    am.update(16);                                   // H1 guard force-ends here (interrupted)
+    p.resetForRound({ x: spawn.x, y: 0, z: spawn.z }); // revive at spawn (calls am.reset())
+    am.update(16);
+
+    const moved = Math.hypot(p.position.x - spawn.x, p.position.z - spawn.z);
+    const destDist = dest ? Math.hypot(dest.x - spawn.x, dest.z - spawn.z) : 0;
+    return { previewing, deadAlive, destDist, movedFromSpawn: moved, alive: p.alive };
+  });
+  tp.previewing ? pass('teleport ghost preview was up before death') : fail('preview never opened — test is not exercising the path');
+  if (tp.destDist < 0.5) fail('teleport destination was ~at spawn (' + tp.destDist.toFixed(2) + ') — test cannot detect a stale teleport');
+  else pass('teleport destination was ' + tp.destDist.toFixed(2) + ' units from spawn (detectable)');
+  tp.movedFromSpawn < 0.5
+    ? pass('respawned player STAYED at spawn (moved ' + tp.movedFromSpawn.toFixed(2) + ')')
+    : fail('respawned player was TELEPORTED off spawn by an interrupted teleport (moved ' + tp.movedFromSpawn.toFixed(2) + ')');
+
+  // ── C4(b): PIERCING BLAST — die mid-charge; a corpse must not FIRE ──
+  // Spy on the beam being FIRED rather than on a bot being HIT: the live game loop rewrites the
+  // camera every frame, so an aim-based check silently passes when the beam fires and misses.
+  console.log('\n── C4(b): die mid-piercing-blast-charge ──');
+  const pb = await page.evaluate(async () => {
+    window.startTrainingRange({ _heroId: 'mage' });
+    await new Promise(r => setTimeout(r, 600));
+    const st = window.getTrainingRangeState();
+    const p = st.player, am = p.abilityManager;
+
+    // _pbFireBeam() announces itself with a 'beam' sound event. Spy on BOTH APIs: the fixed tree
+    // calls playGameSound('beam'), the unfixed base calls the never-defined window.playSound('beam').
+    // Spying on only one would count 0 on the other tree and silently false-pass.
+    window.__beamShots = 0;
+    const realPlay = window.playGameSound;
+    window.playGameSound = function (evt) {
+      if (evt === 'beam') window.__beamShots++;
+      return realPlay ? realPlay.apply(this, arguments) : undefined;
+    };
+    window.playSound = function (evt) { if (evt === 'beam') window.__beamShots++; };
+
+    p.input = p.input || {};
+    p.input.secondaryDown = true;
+    am.activate('piercingBlast');
+    am.update(16);
+    am.update(300);                                  // charge up
+    const charging = !!p._pbCharging;
+    const beamsWhileAlive = window.__beamShots;
+
+    p.takeDamage(99999);                             // die mid-charge
+    window.__beamShots = 0;
+    am.update(16);                                   // H1 guard force-ends here
+    p.resetForRound({ x: p.position.x, y: 0, z: p.position.z });  // am.reset() -> _cleanupActiveEffects
+    am.update(16);
+    const beamsAfterDeath = window.__beamShots;
+
+    window.playGameSound = realPlay;
+    try { delete window.playSound; } catch (e) { window.playSound = undefined; }  // restore for the H3 check
+    return { charging, beamsWhileAlive, beamsAfterDeath, stillCharging: !!p._pbCharging };
+  });
+  pb.charging ? pass('piercing blast was charging before death') : fail('never charged — test not exercising the path');
+  pb.beamsAfterDeath === 0
+    ? pass('CORPSE FIRED NO BEAM (0 beam shots after death)')
+    : fail('CORPSE FIRED A REAL DAMAGING BEAM (' + pb.beamsAfterDeath + ' beam shot(s) after death)');
+  !pb.stillCharging ? pass('charge state cleaned up') : fail('_pbCharging leaked past death');
+
+  // ── C4(c): OVERDRIVE — stale ammo must not overwrite the fresh magazine ──
+  console.log('\n── C4(c): die during Overdrive (unlimited ammo) ──');
+  const ua = await page.evaluate(async () => {
+    window.startTrainingRange({ _heroId: 'marksman' });
+    await new Promise(r => setTimeout(r, 600));
+    const st = window.getTrainingRangeState();
+    const p = st.player, am = p.abilityManager;
+
+    p.weapon.ammo = 3;                               // nearly empty when Overdrive starts
+    am.activate('unlimitedAmmo');
+    am.update(16);
+    const savedAmmo = p._savedAmmo;
+    const magSize = p.weapon.magSize;
+
+    p.takeDamage(99999);
+    am.update(16);
+    p.resetForRound({ x: p.position.x, y: 0, z: p.position.z });  // weapon.reset() then am.reset()
+    am.update(16);
+
+    return { savedAmmo, magSize, ammoAfterRespawn: p.weapon.ammo };
+  });
+  ua.savedAmmo === 3 ? pass('Overdrive saved the pre-activation ammo (3)') : fail('savedAmmo was ' + ua.savedAmmo);
+  ua.ammoAfterRespawn === ua.magSize
+    ? pass('respawned with a FRESH magazine (' + ua.ammoAfterRespawn + '/' + ua.magSize + ')')
+    : fail('stale ammo overwrote the fresh mag: got ' + ua.ammoAfterRespawn + ', expected ' + ua.magSize);
+
+  // ── H1: a dead player must not keep ticking effects ──
+  // Tested with a PROBE effect that counts its own onTick calls. This asserts the mechanism
+  // directly and is mode-agnostic — relying on the CC turret's side effects gave a false PASS
+  // on the unfixed base (the range respawns/reconfigures too fast to observe the shots).
+  console.log('\n── H1: dead player must stop ticking effects ──');
+  const h1 = await page.evaluate(async () => {
+    window.startTrainingRange({ _heroId: 'dronePilot' });
+    await new Promise(r => setTimeout(r, 600));
+    const st = window.getTrainingRangeState();
+    const p = st.player, am = p.abilityManager;
+
+    window.__probeTicks = 0;
+    window.__probeEnded = null;
+    window.AbilityManager.registerEffect('__probe', {
+      onActivate: function () { return true; },
+      onTick: function () { window.__probeTicks++; },
+      onEnd: function (pl, params, interrupted) { window.__probeEnded = { interrupted: interrupted }; }
+    });
+    // Inject the probe as a real ability on this player, then activate it.
+    am._abilities['__probe'] = { id: '__probe', name: 'probe', key: 'ability4', cooldownMs: 0, duration: 600000, params: {} };
+    const activated = am.activate('__probe');
+
+    am.update(100);
+    const ticksWhileAlive = window.__probeTicks;
+
+    p.takeDamage(99999);                              // die
+    const aliveAfterKill = p.alive;
+    window.__probeTicks = 0;
+    for (let i = 0; i < 20; i++) am.update(100);      // 2s of corpse ticks
+    const ticksWhileDead = window.__probeTicks;
+    const activeAfter = Object.keys(am._activeEffects).length;
+
+    return {
+      activated, ticksWhileAlive, aliveAfterKill, ticksWhileDead, activeAfter,
+      endedInterrupted: window.__probeEnded ? window.__probeEnded.interrupted : null
+    };
+  });
+  h1.ticksWhileAlive > 0
+    ? pass('effect ticks while ALIVE (' + h1.ticksWhileAlive + ') — path is live')
+    : fail('probe never ticked even while alive — test not exercising the path');
+  h1.aliveAfterKill === false ? pass('player is dead') : fail('player did not die');
+  h1.ticksWhileDead === 0
+    ? pass('CORPSE TICKED NOTHING over 2s (' + h1.ticksWhileDead + ' onTick calls)')
+    : fail('dead player still ticking effects: ' + h1.ticksWhileDead + ' onTick calls after death');
+  h1.activeAfter === 0
+    ? pass('effects force-ended on death (0 active)')
+    : fail('effects still active on a dead player: ' + h1.activeAfter);
+  h1.endedInterrupted === true
+    ? pass('onEnd received interrupted=TRUE on the forced teardown (the C4 contract)')
+    : fail('onEnd got interrupted=' + h1.endedInterrupted + ' on a forced teardown — expected true');
+
+  // ── H3: abilities actually make sounds ──
+  console.log('\n── H3: ability audio ──');
+  const snd = await page.evaluate(async () => {
+    if (window.loadSoundsFromServer) { try { await window.loadSoundsFromServer(); } catch (e) {} }
+    await new Promise(r => setTimeout(r, 400));
+    const reg = window.getSoundRegistry ? window.getSoundRegistry() : null;
+    const ids = reg ? (Array.isArray(reg) ? reg.map(s => s.id) : Object.keys(reg)) : [];
+    const want = ['dash', 'grapple', 'powerup', 'teleport', 'beam', 'meditate', 'firePool'];
+    return {
+      legacyFnExists: typeof window.playSound === 'function',
+      registered: want.filter(w => ids.indexOf(w) !== -1),
+      missing: want.filter(w => ids.indexOf(w) === -1)
+    };
+  });
+  snd.missing.length === 0
+    ? pass('all 7 ability sounds are in the registry: ' + snd.registered.join(', '))
+    : fail('ability sounds MISSING from the registry: ' + snd.missing.join(', '));
+  !snd.legacyFnExists
+    ? pass('window.playSound still does not exist — so any surviving caller would be silent (0 remain in abilities.js)')
+    : pass('window.playSound now exists');
+
+  console.log('\n── Page errors ──');
+  errs.length === 0 ? pass('no page errors') : fail('page errors: ' + JSON.stringify(errs.slice(0, 4)));
+
+  await browser.close();
+  console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
+  process.exit(failures === 0 ? 0 : 1);
+})();

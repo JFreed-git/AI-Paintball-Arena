@@ -42,7 +42,13 @@
   var _audioBufferCache = {};   // filename → decoded AudioBuffer
   var _synthesisOnlyEvents = {
     ui_click: true, countdown_tick: true, countdown_go: true,
-    own_death: true, respawn: true
+    own_death: true, respawn: true,
+    // Ability events. These are synthesised, not per-hero sample mappings — without them
+    // listed here, playGameSound() falls through to the file-based hero path, finds no
+    // mapping, and every ability is silent. (abilities.js used to call a `window.playSound`
+    // that never existed anywhere, so nothing has made a sound since these were written.)
+    dash: true, grapple: true, powerup: true, teleport: true,
+    beam: true, meditate: true, firePool: true
   };
 
   // --- AudioContext management ---
