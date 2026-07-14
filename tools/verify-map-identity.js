@@ -194,10 +194,19 @@ async function readIdentity(page) {
       check('an arena still stood up (the game recovered — we are grading a LIVE session)',
         read.hasArena,
         'no arena: the session never started, so nothing below would mean anything.');
-      check('THE LIE IS DEAD: mapName is NOT the requested-but-absent map',
-        read.mapName !== MISSING_MAP,
-        'the game reports it is standing on "' + read.mapName + '" — a map that 404\'d and never ' +
-        'built anything. THIS IS THE BUG: a map that never loaded, reported as the one you are playing.');
+      // FAIL-SAFE, NOT FAIL-OPEN (Standard 53). "mapName is not the missing map" is a NEGATIVE
+      // assertion, and a negative assertion is satisfied by a machine that never ran: on the
+      // pre-082 build mapName is `undefined`, which is dutifully !== the missing map, and this
+      // check PASSED GREEN against the very bug it exists to catch. I watched it do it. So the
+      // precondition is welded into the assertion — the game must have DECLARED something, and
+      // that something must not be the map that 404'd.
+      check('THE LIE IS DEAD: the game declared an identity, and it is NOT the requested-but-absent map',
+        read.declared && read.mapName !== MISSING_MAP,
+        !read.declared
+          ? 'the game declared NOTHING (mapName absent), so it cannot be said to have avoided the lie — ' +
+            'it simply has no answer. A missing declaration is a FAILURE here, never a pass.'
+          : 'the game reports it is standing on "' + read.mapName + '" — a map that 404\'d and never ' +
+            'built anything. THIS IS THE BUG: a map that never loaded, reported as the one you are playing.');
       check('mapName names what IS standing (the built-in arena)',
         read.mapName === DEFAULT_ID,
         'expected "' + DEFAULT_ID + '", got ' + JSON.stringify(read.mapName));
@@ -311,10 +320,16 @@ async function readIdentity(page) {
         'expected true, got ' + JSON.stringify(cov.mapLoadFailed) + ' — the collector must refuse ' +
         'to grade assertions made against an arena the caller did not select.');
       observed.net.push('coverage-records-what-stood-up');
-      check('coverage does NOT record the map that 404\'d',
-        cov.maps.indexOf(MISSING_MAP) === -1,
-        'coverage recorded "' + MISSING_MAP + '" as COVERED. It never loaded. This is the exact ' +
-        'over-claim 082 exists to delete: a map reported as tested that the game never stood up.');
+      // Same fail-open trap as arm B, same fix: "the bad map is absent from the list" is ALSO true
+      // of an EMPTY list, and an empty list is what a collector that never ran produces. It must
+      // have recorded something before its silence about the bad map means anything.
+      check('coverage recorded SOMETHING, and the map that 404\'d is not in it',
+        cov.maps.length > 0 && cov.maps.indexOf(MISSING_MAP) === -1,
+        cov.maps.length === 0
+          ? 'coverage recorded NO maps at all. "It did not record the bad map" is then vacuously ' +
+            'true and proves nothing — this is the empty green, not a pass.'
+          : 'coverage recorded "' + MISSING_MAP + '" as COVERED. It never loaded. This is the exact ' +
+            'over-claim 082 exists to delete: a map reported as tested that the game never stood up.');
       check('coverage records the arena that actually stood up',
         cov.maps.indexOf(DEFAULT_ID) !== -1,
         'expected the built-in arena to be recorded as what ran; got ' + JSON.stringify(cov.maps));
