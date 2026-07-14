@@ -28,6 +28,28 @@ The host tick runs in ordered phases to ensure hitboxes are current before ray t
 8. **Phase 3 — Projectiles:** `updateProjectiles(dt)` advances all live projectiles.
 9. **Phase 4+:** Hitbox viz, weapon modifier overlays, HUD updates, snapshot broadcast.
 
+### Session Lifecycle (two invariants worth knowing)
+
+**The tick re-arms its `requestAnimationFrame` FIRST, before any work that can throw.**
+It used to re-arm on its last line, which meant a single exception anywhere in the tick
+skipped the re-arm and killed the game loop permanently — while `game.js`'s render loop
+kept drawing, so the player saw a frozen-but-rendering world with no error. `tick()` now
+re-arms up front and runs the body in a `try/catch`: one bad frame costs a frame, not the
+match. A tick that throws on `MAX_CONSECUTIVE_TICK_ERRORS` frames in a row is treated as a
+broken match and torn down cleanly (see `abortMatchOnTickFailure()` in `modeFFA.js`) rather
+than spinning at 60fps forever. **Do not move the re-arm back to the end of the function.**
+
+**Socket handlers are registered through a registry, so teardown is symmetric.**
+The FFA socket is frequently `window._lobbySocket` — a *persistent singleton* that outlives
+any one match. A listener left on it is **re-added, not replaced**, by the next match, so a
+handler that isn't detached makes every event fire once per match ever started (two
+projectiles per shot, two kills per kill, on the rematch). To make that impossible to get
+wrong, `modeFFA.js` registers every listener through `on(event, fn)`, which records it in
+`_socketHandlers`; `detachSocketHandlers()` tears down exactly what was attached in one call,
+and `stopFFAInternal()` calls it *before* nulling the socket. **Register socket listeners via
+`on()` / remove via `off()` — never call `socket.on()` directly**, or teardown won't know
+about your handler. Regression coverage: `test-ffa-lifecycle.js`.
+
 ### Game Modes
 
 | Mode | Description |

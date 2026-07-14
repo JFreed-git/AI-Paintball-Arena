@@ -35,7 +35,14 @@
 
   var socket = null;
   var _handlersAttached = false;
+  // Every socket listener this module registers, as [event, fn] pairs, so teardown
+  // can detach exactly what attach added. See on() / detachSocketHandlers().
+  var _socketHandlers = [];
   var _usingLobbySocket = false;
+  // Consecutive frames the tick has thrown. One bad frame is survivable; a tick that
+  // throws every frame is a broken match and gets torn down. See tick().
+  var _tickErrorCount = 0;
+  var MAX_CONSECUTIVE_TICK_ERRORS = 60; // ~1s of solid failure at 60fps
   var state = null;
   var _ffaHitProvider = null;
 
@@ -921,7 +928,7 @@
             }
             brCheckAllConfirmed();
           };
-          if (socket) socket.on('heroSelect', _brHeroHandler);
+          if (socket) on('heroSelect', _brHeroHandler);
 
           window.showPreRoundHeroSelect({
             seconds: 15,
@@ -938,7 +945,7 @@
             },
             onLockIn: function (heroId) {
               // Remove the heroSelect listener to prevent stale handler accumulation
-              if (socket && _brHeroHandler) socket.off('heroSelect', _brHeroHandler);
+              if (socket && _brHeroHandler) off('heroSelect', _brHeroHandler);
               window._roundTransition = false;
               var localEntry = state && state.players[state.localId];
               if (localEntry) {
@@ -2348,22 +2355,72 @@
   function tick(ts) {
     if (!window.ffaActive || !state) return;
 
-    var dt = state.lastTs ? Math.min(MAX_DT, (ts - state.lastTs) / 1000) : 0;
-    state.lastTs = ts;
-
-    if (state.isHost) {
-      simulateHostTick(dt);
-    } else {
-      simulateClientTick(dt);
-    }
-
-    // Update melee cooldown timer for local player
-    var local = state.players[state.localId];
-    if (local && local.entity && local.entity.weapon && state.hud.meleeCooldown) {
-      sharedUpdateMeleeCooldown(state.hud.meleeCooldown, local.entity.weapon, performance.now());
-    }
-
+    // Re-arm the loop FIRST, before any work that could throw.
+    //
+    // This used to be the LAST line of tick(). That meant a single exception
+    // anywhere in the tick skipped it, the rAF was never re-scheduled, and the
+    // game loop died permanently — while game.js's render loop kept drawing. The
+    // player got a frozen-but-rendering world with no error on screen. (That is
+    // exactly how a missing Player.update3DHealthBar took FFA down: one TypeError
+    // on the first frame a bot was alive.)
+    //
+    // Re-arming first makes a bad frame survivable: we lose that frame, not the match.
     state.loopHandle = requestAnimationFrame(tick);
+
+    try {
+      var dt = state.lastTs ? Math.min(MAX_DT, (ts - state.lastTs) / 1000) : 0;
+      state.lastTs = ts;
+
+      if (state.isHost) {
+        simulateHostTick(dt);
+      } else {
+        simulateClientTick(dt);
+      }
+
+      // Update melee cooldown timer for local player
+      var local = state.players[state.localId];
+      if (local && local.entity && local.entity.weapon && state.hud.meleeCooldown) {
+        sharedUpdateMeleeCooldown(state.hud.meleeCooldown, local.entity.weapon, performance.now());
+      }
+
+      _tickErrorCount = 0; // a clean frame ends the streak
+    } catch (err) {
+      _tickErrorCount++;
+      console.error('FFA tick error (' + _tickErrorCount + '/' + MAX_CONSECUTIVE_TICK_ERRORS + '):', err);
+
+      // A tick that throws EVERY frame is not a survivable glitch — it's a broken
+      // match spinning at 60fps. Bail out loudly rather than spamming the console
+      // forever behind a game that no longer works.
+      if (_tickErrorCount >= MAX_CONSECUTIVE_TICK_ERRORS) {
+        console.error('FFA: tick failed ' + MAX_CONSECUTIVE_TICK_ERRORS + ' frames in a row — ending the match.');
+        abortMatchOnTickFailure(err);
+      }
+    }
+  }
+
+  /**
+   * Last resort when the tick cannot run at all: tear the session down cleanly and
+   * put the player back in the menu with an explanation. Anything is better than a
+   * frozen world with no error — which is what this code used to do.
+   */
+  function abortMatchOnTickFailure(err) {
+    _tickErrorCount = 0;
+    try {
+      if (typeof window.stopFFAInternal === 'function') window.stopFFAInternal();
+    } catch (e) {
+      console.error('FFA: teardown after tick failure also failed:', e);
+    }
+    try {
+      if (typeof showOnlyMenu === 'function') showOnlyMenu('mainMenu');
+      if (typeof setHUDVisible === 'function') setHUDVisible(false);
+      try { document.exitPointerLock(); } catch (e) {}
+    } catch (e) {}
+    // Surfaced, not swallowed. window.alert is stubbed out in splitView mode.
+    try {
+      window.alert('The match ended because of an internal error:\n\n' +
+        ((err && err.message) ? err.message : String(err)) +
+        '\n\nSee the browser console for details.');
+    } catch (e) {}
   }
 
   // ── Public API ──
@@ -2416,17 +2473,63 @@
     }
   };
 
+  /**
+   * Register a socket handler AND record it, so detachSocketHandlers() can remove
+   * every listener this module added without anyone having to remember the list.
+   * Attach and detach stay symmetric by construction: if it wasn't registered
+   * through on(), it isn't ours; if it was, it always gets torn down.
+   */
+  function on(event, fn) {
+    if (!socket) return;
+    socket.on(event, fn);
+    _socketHandlers.push([event, fn]);
+  }
+
+  /**
+   * Remove a single handler registered through on(), and forget it. Used by the
+   * ephemeral hero-select listeners, which are removed on their happy path; the
+   * registry is the backstop for every path that isn't happy.
+   */
+  function off(event, fn) {
+    if (socket && fn) {
+      try { socket.off(event, fn); } catch (e) { console.warn('ffa: socket.off failed for "' + event + '":', e); }
+    }
+    for (var i = _socketHandlers.length - 1; i >= 0; i--) {
+      if (_socketHandlers[i][0] === event && _socketHandlers[i][1] === fn) _socketHandlers.splice(i, 1);
+    }
+  }
+
+  /**
+   * Remove every handler on() registered. Must run BEFORE `socket` is nulled —
+   * the socket is often window._lobbySocket, a persistent singleton that outlives
+   * the match, so a handler left on it is re-added (not replaced) by the next
+   * match and every event then fires twice.
+   */
+  function detachSocketHandlers() {
+    if (socket) {
+      for (var i = 0; i < _socketHandlers.length; i++) {
+        try {
+          socket.off(_socketHandlers[i][0], _socketHandlers[i][1]);
+        } catch (e) {
+          console.warn('ffa: socket.off failed for "' + _socketHandlers[i][0] + '":', e);
+        }
+      }
+    }
+    _socketHandlers.length = 0;
+    _handlersAttached = false;
+  }
+
   function attachSocketHandlers() {
     if (_handlersAttached || !socket) return;
     _handlersAttached = true;
 
-    socket.on('roomClosed', function () {
+    on('roomClosed', function () {
       stopFFAInternal();
       showOnlyMenu('mainMenu');
       setHUDVisible(false);
     });
 
-    socket.on('hostTransfer', function (payload) {
+    on('hostTransfer', function (payload) {
       if (!state || !payload) return;
       // Remove the old host's player entity
       if (payload.oldHostId && state.players[payload.oldHostId]) {
@@ -2445,7 +2548,7 @@
     });
 
     // Remote player input (host receives)
-    socket.on('input', function (payload) {
+    on('input', function (payload) {
       if (!state || !state.isHost || !payload || !payload.clientId) return;
       var cid = payload.clientId;
       if (!state._remoteInputPending[cid]) state._remoteInputPending[cid] = { jump: false, reload: false, melee: false, ability1: false, ability2: false, ability3: false };
@@ -2464,7 +2567,7 @@
     });
 
     // New player joined
-    socket.on('clientJoined', function (payload) {
+    on('clientJoined', function (payload) {
       if (!state || !state.isHost) return;
       var clientId = payload && payload.clientId;
       if (!clientId) return;
@@ -2472,7 +2575,7 @@
       showRoundBanner('Player joined', ROUND_BANNER_MS);
     });
 
-    socket.on('clientLeft', function (payload) {
+    on('clientLeft', function (payload) {
       if (!state || !state.isHost) return;
       var clientId = payload && payload.clientId;
       if (!clientId) return;
@@ -2481,7 +2584,7 @@
     });
 
     // Hero selection from remote player
-    socket.on('heroSelect', function (payload) {
+    on('heroSelect', function (payload) {
       if (!state || !state.isHost) return;
       if (payload && payload.heroId && payload.clientId) {
         var entry = state.players[payload.clientId];
@@ -2493,7 +2596,7 @@
     });
 
     // Kill event (clients receive from host)
-    socket.on('ffaKill', function (payload) {
+    on('ffaKill', function (payload) {
       if (!state || !payload) return;
       var killerDisplay = (payload.killerId === state.localId) ? 'You' : (payload.killerName || 'Player');
       var victimDisplay = (payload.victimId === state.localId) ? 'You' : (payload.victimName || 'Player');
@@ -2507,12 +2610,12 @@
 
     // ── Client-side socket events ──
 
-    socket.on('snapshot', function (snap) {
+    on('snapshot', function (snap) {
       if (!state || state.isHost) return;
       applySnapshotOnClient(snap);
     });
 
-    socket.on('shot', function (data) {
+    on('shot', function (data) {
       if (!state || !data) return;
       var o = new THREE.Vector3(data.o[0], data.o[1], data.o[2]);
       if (data.s && data.d) {
@@ -2544,7 +2647,7 @@
       if (typeof playGameSound === 'function') playGameSound('weapon_fire', { weaponModelType: data.w || 'rifle', _worldPos: o });
     });
 
-    socket.on('melee', function (data) {
+    on('melee', function (data) {
       if (!state || !data) return;
       if (data.playerId === state.localId) return; // already predicted locally
       var entry = state.players[data.playerId];
@@ -2555,7 +2658,7 @@
     });
 
     // Between-round hero re-selection (clients)
-    socket.on('betweenRoundHeroSelect', function (data) {
+    on('betweenRoundHeroSelect', function (data) {
       if (!state || state.isHost) return;
       if (typeof window.showPreRoundHeroSelect !== 'function') return;
       window.showPreRoundHeroSelect({
@@ -2582,7 +2685,7 @@
       });
     });
 
-    socket.on('startRound', function (data) {
+    on('startRound', function (data) {
       if (!state || state.isHost) return;
       window._roundTransition = false;
       // If hero select is still open, auto-confirm current hero before starting round
@@ -2603,7 +2706,7 @@
       startRoundCountdown(secs);
     });
 
-    socket.on('roundResult', function (data) {
+    on('roundResult', function (data) {
       if (!state || state.isHost) return;
       state.match.roundActive = false;
       hideRespawnHeroPrompt();
@@ -2634,7 +2737,7 @@
       }
     });
 
-    socket.on('matchOver', function (data) {
+    on('matchOver', function (data) {
       if (!state || state.isHost) return;
       window._roundTransition = false;
       state.match.roundActive = false;
@@ -2876,7 +2979,7 @@
         },
         onLockIn: function (heroId) {
           // Remove the heroSelect listener to prevent stale handler accumulation
-          if (socket && _initHeroHandler) socket.off('heroSelect', _initHeroHandler);
+          if (socket && _initHeroHandler) off('heroSelect', _initHeroHandler);
           var localEntry = state && state.players[state.localId];
           if (localEntry) {
             applyHeroWeapon(localEntry.entity, heroId);
@@ -2902,7 +3005,7 @@
           }
           checkAllHeroesConfirmed();
         };
-        socket.on('heroSelect', _initHeroHandler);
+        on('heroSelect', _initHeroHandler);
       }
     } else {
       // Fallback: no hero select available, start immediately
@@ -3272,6 +3375,7 @@
   };
 
   window.stopFFAInternal = function () {
+    _tickErrorCount = 0;
     try { if (socket && state) socket.emit('leaveRoom'); } catch (e) {}
     if (state && state.loopHandle) {
       try { cancelAnimationFrame(state.loopHandle); } catch (e) {}
@@ -3353,8 +3457,12 @@
     if (typeof window.stopFFAScoreboardPolling === 'function') window.stopFFAScoreboardPolling();
     lastSnapshotMs = 0;
     state = null;
+    // Detach BEFORE nulling `socket` — detachSocketHandlers needs the socket to
+    // call .off() on. The socket is usually window._lobbySocket, which survives the
+    // match; a listener left behind is re-added by the next match, not replaced,
+    // and every event then fires once per match ever started.
+    detachSocketHandlers();
     socket = null;
-    _handlersAttached = false;
     _usingLobbySocket = false;
   };
 })();
