@@ -28,6 +28,7 @@ Consult this doc when working on: module dependencies, script load order, unders
 | `arenaCompetitive.js` | Competitive arena with waypoints and symmetric spawns |
 | `arenaTraining.js` | Training range with shooting lanes and bot patrol routes |
 | `mapFormat.js` | Map JSON serialization, shape types, collider generation, `buildArenaFromMap()` |
+| `mapSchema.js` | Map validation (`validateMap()`), `normalizeSpawns()`, pure-data colliders. No THREE/DOM, so `validate.js` gates every map in tier-1 with no browser. Asks `physics.js isPointClear()` what is solid rather than owning a copy — see [physics-and-arenas.md](physics-and-arenas.md) |
 | `mapThumbnail.js` | Overhead map thumbnail renderer (offscreen orthographic scene) |
 | `menuNavigation.js` | Menu toggle via `showOnlyMenu(id)`, settings persistence, game setup UI, lobby UI |
 | `projectiles.js` | `sharedFireWeapon()`, projectile/hitscan, ray intersection per shape, lock-on tracking |
@@ -84,7 +85,7 @@ hud.js → roundFlow.js → heroes.js → abilities.js → heroSelectUI.js →
 menuRenderer.js →
 input.js → environment.js →
 player.js → arenaBuilder.js → arenaCompetitive.js → arenaTraining.js →
-mapFormat.js → mapThumbnail.js →
+mapSchema.js → mapFormat.js → mapThumbnail.js →
 menuNavigation.js →
 projectiles.js → weaponModifiers.js → aiOpponent.js → trainingBot.js →
 modeTraining.js → modeFFA.js → ffaScoreboard.js →
@@ -92,6 +93,8 @@ game.js → devConsole.js
 ```
 
 Note: `menuNavigation.js` loads after `mapFormat.js` and `mapThumbnail.js` because it depends on them for the game setup map grid.
+
+Note: `mapSchema.js` sits between `physics.js` and `mapFormat.js`, and both sides of that are load-bearing. It reads `GROUND_Y` / `MAX_STEP_HEIGHT` / `isPointClear` from `physics.js` (and **throws** if they are absent rather than guessing), and `mapFormat.js` delegates `normalizeSpawns()` to it. Move it before `physics.js` and map validation dies loudly at startup. `build.js` lists it in the same position for the production bundle.
 
 ### dev.html (Electron Dev Workbench)
 
@@ -104,7 +107,7 @@ hud.js → roundFlow.js → heroes.js → abilities.js → heroSelectUI.js →
 menuRenderer.js →
 input.js → environment.js →
 player.js → arenaBuilder.js → arenaCompetitive.js → arenaTraining.js →
-mapFormat.js → menuNavigation.js → mapEditor.js →
+mapSchema.js → mapFormat.js → menuNavigation.js → mapEditor.js →
 projectiles.js → weaponModifiers.js → aiOpponent.js → trainingBot.js →
 modeTraining.js → modeFFA.js →
 menuBuilder.js → devAudioManager.js → devSplitScreen.js → devHeroEditor.js → devConsole.js → devApp.js
