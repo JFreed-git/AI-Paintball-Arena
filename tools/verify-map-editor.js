@@ -49,15 +49,46 @@
  * exit 2 still FAILS the run. "Could not run" is never "passed".
  */
 
-// RUNNER: auto
-//   Verified, not assumed: `headless: false` appears 0 times in this file and `headless:` appears
-//   once (line ~113, 'new'), so the grep that reports the absence has proven it can see the
-//   presence. This net opens NO window on the operator's desktop and is safe to run every build.
+// RUNNER: manual
+// RUNNER-SKIP: this net calls `puppeteer.launch({ channel: 'chrome' })` directly, which starts the
+//              operator's REAL /Applications/Google Chrome.app. On macOS that gets a DOCK ICON even
+//              under --headless=new. It must not run every build until it is routed through the
+//              shared launcher.
+//
+//   ☠️ THIS LINE SAID `RUNNER: auto` AND I "VERIFIED" IT. THE VERIFICATION WAS SOUND AND THE
+//   QUESTION WAS WRONG.
+//
+//   I wrote: "`headless: false` appears 0 times, and `headless:` appears once ('new'), so the grep
+//   reporting the absence has proven it can see the presence — this net opens NO window on the
+//   operator's desktop." Every clause of that is TRUE except the conclusion. **HEADLESS IS NOT
+//   INVISIBLE.** A Chrome launched from the .app bundle takes a Dock icon whatever the headless
+//   flag says. I proved the absence of `headless: false` and then answered a question I had never
+//   asked: *does this put a window on the operator's screen?* It does.
+//
+//   The operator had 41 Chrome processes on their machine. This net is one of the causes, and I
+//   declared it safe to run every build, with a control attached to make the claim look measured.
+//   A control validates the INSTRUMENT. Nothing in it validates the QUESTION.
+//
+//   THE REAL DEFECT IS ONE LAYER DOWN AND IT IS WORSE: this file HAND-ROLLS its own
+//   `puppeteer.launch`. `tests/harness-server.js:246` already exports `launchGameBrowser()` — the
+//   one shared boot the crew ruled nobody may re-implement. So when the launcher is fixed to use
+//   the bundled Chromium, THIS NET WILL NOT INHERIT THE FIX. It is a hand-copied boot block, which
+//   is Standard 6 with extra steps, and it is mine.
+//
+//   TO RE-ARM (do not flip this line on its own):
+//     1. route the launch through `launchGameBrowser()` instead of calling puppeteer directly;
+//     2. confirm the editor still ticks — it renders on rAF, and rAF is exactly what the bundled
+//        Chromium does not run, which is WHY `channel: 'chrome'` is here. `launchGameBrowser`
+//        already solves this (it falls back and reports `needsShim`). USE ITS SHIM. Do not
+//        re-derive one.
+//     3. re-run both arms. A declaration is not a measurement.
 //
 //   It lives in tools/verify-*.js — with its six siblings — rather than tests/, for one reason:
 //   that is the set 078's runner ENUMERATES. A net the runner cannot see is Standard 107 ("a net
 //   that nothing runs is a comment with a shebang"), which is the exact bug this task exists to
-//   kill. It would be a poor joke to add an eighth inert net while closing the hole.
+//   kill. It would be a poor joke to add an eighth inert net while closing the hole — so it stays
+//   here, VISIBLE to the runner and honestly declared `manual`, rather than hidden where nobody
+//   has to decide about it.
 
 const path = require('path');
 const puppeteer = require(path.join(__dirname, 'require-puppeteer.js'));
