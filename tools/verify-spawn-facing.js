@@ -16,9 +16,22 @@
 // read `auto` off this line and done exactly the thing that stopped us. Crew Std 118: a constraint that
 // must survive a respawn is a FILE, not a message.
 //
-// TO RESTORE `auto`: when worker-1's harness fix lands and one net run produces ZERO Dock icons,
-// flip this line back. No other edit is needed — this net calls the SHARED launcher, so the fix reaches
-// it for free. That is the payoff for not hand-rolling the boot.
+// TO RESTORE `auto` — AND READ THE CONDITION CAREFULLY, BECAUSE IT HAS ALREADY BEEN MISREAD ONCE:
+//
+//   FLIP THIS LINE IN THE SAME COMMIT THAT PUTS THE FIXED LAUNCHER ON *THIS* TREE.
+//
+// Not when someone has fixed the launcher SOMEWHERE. The condition is about the tree this file is
+// standing on, because that is the launcher this net will actually call. 078 fixed
+// tests/harness-server.js on `worker-8/task-078` — and while this file's branch still carried the
+// UNCONDITIONAL `channel:'chrome'` at line 253, flipping to `auto` here would have re-armed the exact
+// landmine, with the exact reasoning that planted it. "The fix reaches me for free" is true of the
+// MERGE, not of the day the fix was written.
+//
+// Verify before flipping — one command, no browser:
+//   grep -c "channel: *'chrome'" tests/harness-server.js     # must be OPT-IN only, not line 253
+//
+// No other edit is needed: this net calls the SHARED launcher, so the fix does reach it for free once
+// it is actually here. That is the payoff for not hand-rolling the boot.
 //
 // (This line used to end "Wire it." — it was written when the only thing blocking the gate was that
 // its red had no remedy. 087 turned the 33 spawns, so the remedy exists; the gate REDS on a
