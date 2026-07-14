@@ -553,9 +553,19 @@
       // Convert dt from milliseconds to seconds for position-based movement
       var dtSec = dt / 1000;
 
-      // Override horizontal position directly (physics has no persistent vx/vz)
-      player.position.x += player._dashDir.x * speed * dtSec;
-      player.position.z += player._dashDir.z * speed * dtSec;
+      // Dash drives position directly (physics has no persistent vx/vz), so it must
+      // move through the SAME swept collision pass the walk path uses. A discrete
+      // `position.x += v*dt` teleports the player across the gap between frames: at
+      // dash speed and a long frame it lands on the far side of a wall, and the
+      // push-out pass — which only ever sees the END point — finds no overlap and
+      // agrees. That is the tunnel. moveWithCollisions() substeps by half-radius and
+      // resolves each step, so the wall is never skipped over.
+      window.moveWithCollisions(
+        player,
+        player._dashDir.x * speed * dtSec,
+        player._dashDir.z * speed * dtSec,
+        _getActiveArena()
+      );
     },
 
     onEnd: function (player) {
@@ -564,17 +574,37 @@
     }
   });
 
+  // ─── Arena access ────────────────────────────────────────────────
+  // The single place that answers "which arena is live?". Everything below that
+  // needs geometry derives from it. Five near-identical copies of this FFA-then-
+  // Training lookup used to exist in this file and were free to drift apart.
+  //
+  // _getActiveArena() returns the arena OBJECT, not just its colliders, because
+  // the engine helpers (moveWithCollisions, isPointClear) need the whole thing:
+  // colliders AND arena.group.userData for bounds. Hand them an array and they
+  // silently skip the arena-bounds clamp.
+
+  function _getActiveArena() {
+    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
+    if (ffaState && ffaState.arena) return ffaState.arena;
+    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
+    if (trainState && trainState.arena) return trainState.arena;
+    return null;
+  }
+
+  function _getActiveColliders() {
+    var arena = _getActiveArena();
+    return (arena && arena.colliders) ? arena.colliders : [];
+  }
+
+  function _getActiveSolids() {
+    var arena = _getActiveArena();
+    return (arena && arena.solids) ? arena.solids : [];
+  }
+
   // ─── Grapple Hook Effect ─────────────────────────────────────────
   // Fires a hook forward; if an enemy is within range and cone angle,
   // pulls them toward the Brawler over the duration. params: maxRange, pullSpeed.
-
-  function _getGrappleColliders() {
-    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
-    if (ffaState && ffaState.arena && ffaState.arena.colliders) return ffaState.arena.colliders;
-    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
-    if (trainState && trainState.arena && trainState.arena.colliders) return trainState.arena.colliders;
-    return null;
-  }
 
   // _getGrappleCandidates removed — use window.getAllHitCandidates() instead
 
@@ -671,6 +701,15 @@
 
       for (var i = 0; i < hitCandidates.length; i++) {
         var candidate = hitCandidates[i].entity;
+
+        // Grapple pulls PEOPLE. getAllHitCandidates() also offers deployables (the
+        // Drone Pilot's Command Center and drone) because they are hittable — but they
+        // are not player-shaped. moveWithCollisions() restores the player invariant
+        // `position.y === feetY + EYE_HEIGHT` after every move, and a deployable does
+        // not hold that invariant: pull one and the Command Center levitates to eye
+        // height while the drone is slammed out of the air. A bolted-down structure
+        // should not be yankable by a hook regardless.
+        if (candidate instanceof DeployableEntity) continue;
 
         var toTarget = candidate.position.clone().sub(origin);
         var dist = toTarget.length();
@@ -774,16 +813,18 @@
         return;
       }
 
-      // Normalize direction and move target
+      // Normalize direction and pull the target through the swept collision pass.
+      // The old code moved the target discretely and THEN called resolveCollisions3D
+      // once. Push-out only ever sees the END point, so at high pullSpeed / a long
+      // frame the target lands past a wall, push-out finds no overlap, and the target
+      // is dragged straight through the geometry. Sweeping fixes the whole class.
       var invDist = 1 / Math.max(dist, 0.01);
-      target.position.x += dx * invDist * pullSpeed * dtSec;
-      target.position.z += dz * invDist * pullSpeed * dtSec;
-
-      // Resolve wall collisions so target doesn't get pulled through geometry
-      var colliders = _getGrappleColliders();
-      if (colliders && typeof window.resolveCollisions3D === 'function') {
-        window.resolveCollisions3D(target, colliders);
-      }
+      window.moveWithCollisions(
+        target,
+        dx * invDist * pullSpeed * dtSec,
+        dz * invDist * pullSpeed * dtSec,
+        _getActiveArena()
+      );
 
       // Sync target mesh
       if (typeof target._syncMeshPosition === 'function') {
@@ -880,11 +921,7 @@
 
   // Helper: get solids array from active game mode (for raycasting)
   function _getMageSolids() {
-    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
-    if (ffaState && ffaState.arena && ffaState.arena.solids) return ffaState.arena.solids;
-    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
-    if (trainState && trainState.arena && trainState.arena.solids) return trainState.arena.solids;
-    return [];
+    return _getActiveSolids();
   }
 
   // Helper: get horizontal look direction
@@ -1017,7 +1054,53 @@
   // 2. Top surface hit → place ghost at hit point
   // 3. Side surface hit → above midpoint = on top, below midpoint = beside on ground
   // 4. No hit → fallback to horizontal max-range projection
+  // ── Teleport destination legality ─────────────────────────────────
+  // _calcTeleportDestRaw() raycasts to a SURFACE, and a surface point is NOT a place a
+  // player can stand: the ray stops on the face of a wall, and a PLAYER_RADIUS capsule
+  // centred on that face overlaps the wall. The old code wrote that point straight into
+  // player.position and left push-out to sort it out afterwards — which is exactly the
+  // "teleports me a bit into the wall" the operator reported.
+  //
+  // isPointClear() (physics.js, engine-owned) is the authority on "can a player stand
+  // here". Ask it. If the answer is no, walk the destination back along the aim line
+  // until it says yes. Return null when NOTHING on the line is legal — the caller must
+  // then refuse the teleport rather than write and pray.
+  //
+  // No `typeof window.isPointClear === 'function'` guard on purpose: physics.js loads
+  // before abilities.js. If it were missing, a guard here would silently restore the
+  // very bug this exists to kill; a ReferenceError says so out loud.
+  function _clampDestToClear(dest, origin, arena) {
+    if (!dest) return null;
+    if (window.isPointClear(dest.x, dest.z, dest.groundY, arena)) return dest;
+
+    var bx = dest.x - origin.x;
+    var bz = dest.z - origin.z;
+    var span = Math.sqrt(bx * bx + bz * bz);
+    if (!(span > 1e-6)) return null;
+
+    // March back toward the player in fixed steps, taking the furthest legal point.
+    var STEP = 0.25;
+    for (var d = span - STEP; d > 0; d -= STEP) {
+      var t = d / span;
+      var cx = origin.x + bx * t;
+      var cz = origin.z + bz * t;
+      if (window.isPointClear(cx, cz, dest.groundY, arena)) {
+        return { x: cx, z: cz, groundY: dest.groundY };
+      }
+    }
+    return null;
+  }
+
+  // The ONLY teleport-destination entry point. Every raw return path (surface hit,
+  // block-top snap, binary-search fallback) funnels through the legality clamp here,
+  // so no caller can obtain an illegal destination — including the ghost preview,
+  // which must show the player the spot they will ACTUALLY land on.
   function _calcTeleportDest(player, params) {
+    var raw = _calcTeleportDestRaw(player, params);
+    return _clampDestToClear(raw, player.position, _getActiveArena());
+  }
+
+  function _calcTeleportDestRaw(player, params) {
     var maxRange = params.maxRange || 25;
     var solids = _getMageSolids();
 
@@ -1218,10 +1301,13 @@
       // Skip confirmation on the activation frame (Q is still down)
       player._teleportActivatedFrame = true;
 
-      // Create ghost mesh at destination
+      // Create ghost mesh at destination. dest is null when no legal landing point
+      // exists on the aim line — hide the ghost rather than parking it at the origin,
+      // so "there is nowhere to land" reads as nowhere-to-land and not as land-on-me.
       player._teleportGhost = _createTeleportGhost(player);
       if (player._teleportGhost) {
-        player._teleportGhost.position.set(dest.x, dest.groundY, dest.z);
+        player._teleportGhost.visible = !!dest;
+        if (dest) player._teleportGhost.position.set(dest.x, dest.groundY, dest.z);
       }
 
       // Show purple screen tint to indicate preview mode
@@ -1283,17 +1369,21 @@
       var dest = _calcTeleportDest(player, params);
       player._teleportDest = dest;
 
-      // Update ghost position
+      // Update ghost position. dest is null when the aim line offers no legal landing
+      // point; hide the ghost so the preview never promises a spot we will refuse.
       if (player._teleportGhost) {
-        player._teleportGhost.position.set(dest.x, dest.groundY, dest.z);
-        // Pulse ghost opacity (fixed range to avoid feedback drift)
-        var t = performance.now() * 0.006;
-        var pulse = 0.35 + 0.2 * Math.sin(t);
-        player._teleportGhost.traverse(function (c) {
-          if (c.material && c.material.opacity !== undefined) {
-            c.material.opacity = pulse;
-          }
-        });
+        player._teleportGhost.visible = !!dest;
+        if (dest) {
+          player._teleportGhost.position.set(dest.x, dest.groundY, dest.z);
+          // Pulse ghost opacity (fixed range to avoid feedback drift)
+          var t = performance.now() * 0.006;
+          var pulse = 0.35 + 0.2 * Math.sin(t);
+          player._teleportGhost.traverse(function (c) {
+            if (c.material && c.material.opacity !== undefined) {
+              c.material.opacity = pulse;
+            }
+          });
+        }
       }
 
       // Pulse screen overlay
@@ -1317,9 +1407,29 @@
         // ── Cancelled: no teleport, no mana cost, clear cooldown ──
         if (am) delete am._cooldowns['teleport'];
       } else {
-        // ── Confirmed: consume mana NOW and teleport ──
+        // ── Confirmed ──
+        // The destination must be legal AT THE MOMENT WE WRITE IT. The clamp inside
+        // _calcTeleportDest keeps the GHOST honest; THIS is the guard that keeps the
+        // WRITE honest, and it is the one that actually matters — it sits immediately
+        // before the position assignment, so nothing that can populate _teleportDest can
+        // put a player inside geometry: not a stale preview from a frame where the world
+        // had since moved, not a future caller, not a network path. Validate at the write,
+        // not merely at the source that happens to feed it today.
+        var dest = player._teleportDest;
+        if (dest && !window.isPointClear(dest.x, dest.z, dest.groundY, _getActiveArena())) {
+          dest = null;
+        }
+
+        // Mana is charged only AFTER the destination is known-good. The old order consumed
+        // it first and only then looked at dest, so a confirm with no usable destination
+        // billed the player 30 mana AND the cooldown for a teleport that never happened.
+        // A null destination is now a normal, reachable outcome (aim at a wall you cannot
+        // fit against), so that mis-ordering would fire in real play.
         var canAfford = true;
-        if (am && am.hasMana && am.hasMana()) {
+        if (!dest) {
+          canAfford = false;
+          if (am) delete am._cooldowns['teleport'];   // refused: charge nothing
+        } else if (am && am.hasMana && am.hasMana()) {
           if (!am.consumeMana(manaCost)) {
             // Insufficient mana at confirmation — treat as cancel
             canAfford = false;
@@ -1327,7 +1437,6 @@
           }
         }
 
-        var dest = player._teleportDest;
         if (dest && canAfford) {
           var eyeH = window.EYE_HEIGHT || 1.6;
 
@@ -2204,27 +2313,117 @@
   // ── Drone Pilot helpers ───────────────────────────────────────────
 
   function _getDPColliders() {
-    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
-    if (ffaState && ffaState.arena && ffaState.arena.colliders) return ffaState.arena.colliders;
-    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
-    if (trainState && trainState.arena && trainState.arena.colliders) return trainState.arena.colliders;
-    return [];
+    return _getActiveColliders();
   }
 
   function _getDPSolids() {
-    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
-    if (ffaState && ffaState.arena) return ffaState.arena.solids || [];
-    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
-    if (trainState && trainState.arena) return trainState.arena.solids || [];
-    return [];
+    return _getActiveSolids();
   }
 
   function _getDPArena() {
-    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
-    if (ffaState && ffaState.arena) return ffaState.arena;
-    var trainState = (typeof window.getTrainingRangeState === 'function') ? window.getTrainingRangeState() : null;
-    if (trainState && trainState.arena) return trainState.arena;
-    return null;
+    return _getActiveArena();
+  }
+
+  // ── Drone collision ───────────────────────────────────────────────
+  // The drone is the one mover here that must NOT use window.moveWithCollisions().
+  // That helper is horizontal-only and finishes by restoring the PLAYER invariant
+  // `position.y = feetY + EYE_HEIGHT` — apply it to a flyer and the drone is yanked
+  // down to standing height every frame. The drone needs true 3D resolution, so it
+  // keeps its own push-out; what it was MISSING is the sweep. See the call site.
+  var DRONE_RADIUS = 0.5;
+  var DRONE_HALF_H = 0.2;
+
+  function _resolveDroneCollisions(droneEnt, drone, colliders) {
+    // Floor clamp
+    var floorY = (window.GROUND_Y || 0) + 0.5;
+    if (droneEnt.position.y < floorY) {
+      droneEnt.position.y = floorY;
+      droneEnt.feetY = floorY - 0.2;
+      if (drone.velocity.y < 0) drone.velocity.y = 0;
+    }
+
+    // Arena colliders (supports OBB and AABB)
+    for (var dci = 0; dci < colliders.length; dci++) {
+      var col = colliders[dci];
+      if (!col) continue;
+
+      if (col.isOBB) {
+        // OBB: transform drone position into collider's local space
+        var odx = droneEnt.position.x - col.centerX;
+        var ody = droneEnt.position.y - col.centerY;
+        var odz = droneEnt.position.z - col.centerZ;
+        var olx = col.cos * odx + col.sin * odz;
+        var olz = -col.sin * odx + col.cos * odz;
+        var olapX = (col.halfW + DRONE_RADIUS) - Math.abs(olx);
+        var olapY = (col.halfH + DRONE_HALF_H) - Math.abs(ody);
+        var olapZ = (col.halfD + DRONE_RADIUS) - Math.abs(olz);
+        if (olapX > 0 && olapY > 0 && olapZ > 0) {
+          var plx = 0, ply = 0, plz = 0;
+          if (olapX <= olapY && olapX <= olapZ) {
+            plx = (olx > 0 ? olapX : -olapX);
+          } else if (olapY <= olapX && olapY <= olapZ) {
+            ply = (ody > 0 ? olapY : -olapY);
+          } else {
+            plz = (olz > 0 ? olapZ : -olapZ);
+          }
+          // Rotate push vector back to world space
+          droneEnt.position.x += col.cos * plx - col.sin * plz;
+          droneEnt.position.y += ply;
+          droneEnt.position.z += col.sin * plx + col.cos * plz;
+          // Zero velocity component along the push direction
+          if (plx !== 0) {
+            // Local X axis in world = (cos, 0, sin)
+            var dot = drone.velocity.x * col.cos + drone.velocity.z * col.sin;
+            drone.velocity.x -= dot * col.cos;
+            drone.velocity.z -= dot * col.sin;
+          }
+          if (ply !== 0) drone.velocity.y = 0;
+          if (plz !== 0) {
+            // Local Z axis in world = (-sin, 0, cos)
+            var dotZ = drone.velocity.x * (-col.sin) + drone.velocity.z * col.cos;
+            drone.velocity.x -= dotZ * (-col.sin);
+            drone.velocity.z -= dotZ * col.cos;
+          }
+        }
+        continue;
+      }
+
+      // Derive center + half-extents from Box3 (.min/.max) or legacy format
+      var cx, cy, cz, chw, chh, chd;
+      if (col.min && col.max) {
+        cx = (col.min.x + col.max.x) / 2;
+        cy = (col.min.y + col.max.y) / 2;
+        cz = (col.min.z + col.max.z) / 2;
+        chw = (col.max.x - col.min.x) / 2;
+        chh = (col.max.y - col.min.y) / 2;
+        chd = (col.max.z - col.min.z) / 2;
+      } else if (col.halfW) {
+        cx = col.x || 0; cy = col.y || 0; cz = col.z || 0;
+        chw = col.halfW; chh = col.halfH; chd = col.halfD;
+      } else {
+        continue;
+      }
+      // Simple AABB push-out
+      var ddx = droneEnt.position.x - cx;
+      var ddy = droneEnt.position.y - cy;
+      var ddz = droneEnt.position.z - cz;
+      var overlapX = (chw + DRONE_RADIUS) - Math.abs(ddx);
+      var overlapY = (chh + DRONE_HALF_H) - Math.abs(ddy);
+      var overlapZ = (chd + DRONE_RADIUS) - Math.abs(ddz);
+      if (overlapX > 0 && overlapY > 0 && overlapZ > 0) {
+        // Push out along smallest overlap axis
+        if (overlapX <= overlapY && overlapX <= overlapZ) {
+          droneEnt.position.x += (ddx > 0 ? overlapX : -overlapX);
+          drone.velocity.x = 0;
+        } else if (overlapY <= overlapX && overlapY <= overlapZ) {
+          droneEnt.position.y += (ddy > 0 ? overlapY : -overlapY);
+          drone.velocity.y = 0;
+        } else {
+          droneEnt.position.z += (ddz > 0 ? overlapZ : -overlapZ);
+          drone.velocity.z = 0;
+        }
+      }
+    }
   }
 
   // ── CC Mesh Builder ───────────────────────────────────────────────
@@ -3502,107 +3701,29 @@
               drone.velocity.setLength(droneFlySpeed);
             }
 
-            // Move position
-            droneEnt.position.addScaledVector(drone.velocity, dtSec);
-            droneEnt.feetY = droneEnt.position.y - 0.2;
+            // Move position — SWEPT, not discrete. A single `position += velocity * dt`
+            // lets the drone jump clean over a wall between frames, and the push-out pass
+            // only ever sees the END point: it finds no overlap and agrees. That is the
+            // same tunnel dash had, in 3D. Sweep in sub-steps no longer than half a drone
+            // radius and resolve after each, so a wall can never be skipped over.
+            //
+            // The step is recomputed from drone.velocity every sub-step (not captured up
+            // front) because _resolveDroneCollisions ZEROES the velocity component it
+            // pushes against — re-reading it means the drone stops on contact instead of
+            // grinding the rest of the frame's motion into the wall.
+            var dColliders = _getDPColliders();
+            var dSpeed = drone.velocity.length();
+            var dSubSteps = Math.min(32, Math.max(1, Math.ceil((dSpeed * dtSec) / (DRONE_RADIUS * 0.5))));
+            var dSubDt = dtSec / dSubSteps;
+            for (var dsi = 0; dsi < dSubSteps; dsi++) {
+              droneEnt.position.addScaledVector(drone.velocity, dSubDt);
+              droneEnt.feetY = droneEnt.position.y - 0.2;
+              _resolveDroneCollisions(droneEnt, drone, dColliders);
+            }
 
             // Update drone hitbox yaw from look direction
             var dLookDir = _getHorizontalLookDir(player);
             droneEnt._hitboxYaw = Math.atan2(dLookDir.x, dLookDir.z);
-
-            // Floor clamp
-            var floorY = (window.GROUND_Y || 0) + 0.5;
-            if (droneEnt.position.y < floorY) {
-              droneEnt.position.y = floorY;
-              droneEnt.feetY = floorY - 0.2;
-              if (drone.velocity.y < 0) drone.velocity.y = 0;
-            }
-
-            // Simple collision with arena colliders (supports OBB and AABB)
-            var colliders = _getDPColliders();
-            var droneRadius = 0.5;
-            var droneHalfH = 0.2;
-            for (var dci = 0; dci < colliders.length; dci++) {
-              var col = colliders[dci];
-              if (!col) continue;
-
-              if (col.isOBB) {
-                // OBB: transform drone position into collider's local space
-                var odx = droneEnt.position.x - col.centerX;
-                var ody = droneEnt.position.y - col.centerY;
-                var odz = droneEnt.position.z - col.centerZ;
-                var olx = col.cos * odx + col.sin * odz;
-                var olz = -col.sin * odx + col.cos * odz;
-                var olapX = (col.halfW + droneRadius) - Math.abs(olx);
-                var olapY = (col.halfH + droneHalfH) - Math.abs(ody);
-                var olapZ = (col.halfD + droneRadius) - Math.abs(olz);
-                if (olapX > 0 && olapY > 0 && olapZ > 0) {
-                  var plx = 0, ply = 0, plz = 0;
-                  if (olapX <= olapY && olapX <= olapZ) {
-                    plx = (olx > 0 ? olapX : -olapX);
-                  } else if (olapY <= olapX && olapY <= olapZ) {
-                    ply = (ody > 0 ? olapY : -olapY);
-                  } else {
-                    plz = (olz > 0 ? olapZ : -olapZ);
-                  }
-                  // Rotate push vector back to world space
-                  droneEnt.position.x += col.cos * plx - col.sin * plz;
-                  droneEnt.position.y += ply;
-                  droneEnt.position.z += col.sin * plx + col.cos * plz;
-                  // Zero velocity component along the push direction
-                  if (plx !== 0) {
-                    // Local X axis in world = (cos, 0, sin)
-                    var dot = drone.velocity.x * col.cos + drone.velocity.z * col.sin;
-                    drone.velocity.x -= dot * col.cos;
-                    drone.velocity.z -= dot * col.sin;
-                  }
-                  if (ply !== 0) drone.velocity.y = 0;
-                  if (plz !== 0) {
-                    // Local Z axis in world = (-sin, 0, cos)
-                    var dotZ = drone.velocity.x * (-col.sin) + drone.velocity.z * col.cos;
-                    drone.velocity.x -= dotZ * (-col.sin);
-                    drone.velocity.z -= dotZ * col.cos;
-                  }
-                }
-                continue;
-              }
-
-              // Derive center + half-extents from Box3 (.min/.max) or legacy format
-              var cx, cy, cz, chw, chh, chd;
-              if (col.min && col.max) {
-                cx = (col.min.x + col.max.x) / 2;
-                cy = (col.min.y + col.max.y) / 2;
-                cz = (col.min.z + col.max.z) / 2;
-                chw = (col.max.x - col.min.x) / 2;
-                chh = (col.max.y - col.min.y) / 2;
-                chd = (col.max.z - col.min.z) / 2;
-              } else if (col.halfW) {
-                cx = col.x || 0; cy = col.y || 0; cz = col.z || 0;
-                chw = col.halfW; chh = col.halfH; chd = col.halfD;
-              } else {
-                continue;
-              }
-              // Simple AABB push-out
-              var ddx = droneEnt.position.x - cx;
-              var ddy = droneEnt.position.y - cy;
-              var ddz = droneEnt.position.z - cz;
-              var overlapX = (chw + droneRadius) - Math.abs(ddx);
-              var overlapY = (chh + droneHalfH) - Math.abs(ddy);
-              var overlapZ = (chd + droneRadius) - Math.abs(ddz);
-              if (overlapX > 0 && overlapY > 0 && overlapZ > 0) {
-                // Push out along smallest overlap axis
-                if (overlapX <= overlapY && overlapX <= overlapZ) {
-                  droneEnt.position.x += (ddx > 0 ? overlapX : -overlapX);
-                  drone.velocity.x = 0;
-                } else if (overlapY <= overlapX && overlapY <= overlapZ) {
-                  droneEnt.position.y += (ddy > 0 ? overlapY : -overlapY);
-                  drone.velocity.y = 0;
-                } else {
-                  droneEnt.position.z += (ddz > 0 ? overlapZ : -overlapZ);
-                  drone.velocity.z = 0;
-                }
-              }
-            }
 
             droneEnt._syncMeshPosition();
             if (droneEnt._droneMesh) {
