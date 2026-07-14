@@ -170,52 +170,56 @@ async function runMatch(page, mapName, total) {
       maxPlayers: total, aiConfigs: aiConfigs, killLimit: 99, rounds: 1
     });
 
-    // WAIT FOR THE PLAYERS, NOT FOR A CLOCK.
+    // POLL THE PRECONDITION. ASSERT THE POST-CONDITION. THEY ARE NOT THE SAME THING.
     //
-    // This used to be `setTimeout(6000)` — "six seconds is surely enough for everyone
-    // to spawn." That is a TIMER STANDING IN FOR THE THING WE NEED, which is the exact
-    // defect worker-2 root-caused inside validate.js (it waited on `trainingRangeActive`,
-    // a flag that goes true BEFORE the player entity exists, and lost the race ~half the
-    // time). A fixed sleep is the same mistake with a worse excuse: it is a proxy that is
-    // not even correlated with readiness, only with the wall clock.
+    // This used to poll until every player HAD A POSITION — and that was a laundry for
+    // real bugs, which worker-4 caught. If the allocator is broken and never places
+    // anyone, that poll times out, and a timeout exits 2 (BLOCKED = "fix the box").
+    // **A broken allocator would have been reported as a slow machine.** exit 2 must
+    // tell you where to look; it must never make a real red invisible.
     //
-    // It matters here for a reason I measured rather than guessed: this crew runs ~10
-    // agents on a 10-core box and I have seen load average 37. Under that starvation a
-    // 6s sleep is not generous, it is a coin — and a spawn test that false-REDs under
-    // load would teach whoever runs it to re-run until green, which is precisely the
-    // habit that lets a real red get shrugged off.
+    // So the gate is now a PRECONDITION that is TRUE REGARDLESS OF WHETHER SPAWNING IS
+    // CORRECT: the round has started, and the lobby has created every entity. Both are
+    // done by the match/lobby code, not by the spawn allocator — a completely stacked
+    // lobby still satisfies both. Where the players ENDED UP is then a POST-CONDITION,
+    // and every way it can be wrong is an ASSERTION (exit 1, red), never a timeout.
     //
-    // So: poll for the actual post-condition — every expected player exists AND has a
-    // position — and only give up after a deadline generous enough to survive a busy
-    // machine. Timing out is a HARD failure with a real cause, never a silent pass.
+    //    box too slow      -> round never starts / entities never appear -> BLOCKED (2)
+    //    allocator stacks  -> round starts, entities exist, positions collide -> RED (1)
+    //    allocator crashes -> entities exist with no position               -> RED (1)
+    //
+    // And if the precondition times out while the page has THROWN, that is the code
+    // failing, not the box: the caller turns it red. A silent box and a crashing game
+    // do not get to look alike.
     const DEADLINE = 30000;
     const t0 = Date.now();
-    let st = null;
     for (;;) {
-      st = window.getFFAState();
-      const placed = (st && st.players)
-        ? Object.keys(st.players).filter(k => {
-            const e = st.players[k];
-            const p = (e && (e.entity || e.player)) || e;
-            return p && p.position;
-          }).length
-        : 0;
-      if (placed >= total) break;
+      const s0 = window.getFFAState();
+      const roundStarted = !!(s0 && s0.match && s0.match.roundActive);
+      const entities = (s0 && s0.players) ? Object.keys(s0.players).length : 0;
+      if (roundStarted && entities >= total) break;
       if (Date.now() - t0 > DEADLINE) {
-        return { timedOut: true, placed: placed, expected: total };
+        return { preconditionTimedOut: true, roundStarted: roundStarted, entities: entities, expected: total };
       }
       await new Promise(r => setTimeout(r, 100));
     }
+
+    const st = window.getFFAState();
     const out = [];
-    if (st && st.players) {
-      Object.keys(st.players).forEach(k => {
-        const e = st.players[k];
-        const p = (e && (e.entity || e.player)) || e;
-        if (p && p.position) {
-          out.push({ id: e.name || k, x: +p.position.x.toFixed(3), z: +p.position.z.toFixed(3) });
-        }
-      });
-    }
+    const missingPosition = [];
+    Object.keys(st.players).forEach(k => {
+      const e = st.players[k];
+      const p = (e && (e.entity || e.player)) || e;
+      const id = (e && e.name) || k;
+      if (p && p.position) {
+        out.push({ id: id, x: +p.position.x.toFixed(3), z: +p.position.z.toFixed(3) });
+      } else {
+        // An entity that exists but was never given a position is a REAL failure of the
+        // spawn code. It is an assertion, not a timeout.
+        missingPosition.push(id);
+      }
+    });
+
     // The AUTHORED spawn points, straight from the map data — so we can tell a player
     // standing on a designed spawn from one the allocator improvised.
     const authored = ((mapData.spawns && mapData.spawns.ffa) || []).map(s => ({
@@ -224,6 +228,7 @@ async function runMatch(page, mapName, total) {
 
     return {
       players: out,
+      missingPosition: missingPosition,
       spawnPoints: authored,
       spawnCount: (st && st.spawnsFFA) ? st.spawnsFFA.length : -1,
       mapSpawnCount: authored.length
@@ -241,6 +246,25 @@ function closestPair(players) {
     }
   }
   return { dist: best, who: who };
+}
+
+/**
+ * A precondition timeout means "we never got to ask the question". WHY we never got to
+ * ask decides whether this is a RED or a BLOCKED, and getting that wrong in either
+ * direction is fatal:
+ *   - call it BLOCKED when the game crashed  -> a real bug is laundered as a slow box
+ *   - call it RED when the box was saturated -> eight agents "fix" correct code
+ * The discriminator is whether the PAGE THREW. A slow box is silent; a broken game is not.
+ */
+function classifyTimeout(r, pageErrors, label) {
+  const detail = label + ': round started=' + r.roundStarted + ', entities=' + r.entities +
+    '/' + r.expected + ' after 30s';
+  if (pageErrors.length) {
+    fail('THE GAME THREW while starting the match — ' + detail +
+      '. This is a RED, not a slow box: ' + pageErrors[0]);
+    return 'red';
+  }
+  return 'blocked';
 }
 
 (async () => {
@@ -275,12 +299,21 @@ function closestPair(players) {
     console.log('CASE A — ' + PLAYERS + ' players on ' + MAP + ' (needs >= ' + PLAYERS + ' spawns; task 060)');
     loud.length = 0;
     const a = await runMatch(page, MAP, PLAYERS);
-    if (a.timedOut) {
-      throw new Error('only ' + a.placed + ' of ' + a.expected + ' players were placed within 30s. ' +
-        'Either the match never started, or the box is too loaded to seat them — check the load average ' +
-        'before believing this is a game bug. This is a HARD failure: the test refuses to report on a ' +
-        'match that never fully started.');
+    if (a.preconditionTimedOut) {
+      if (classifyTimeout(a, loud.filter(m => /error|exception|throw/i.test(m)), 'CASE A') === 'blocked') {
+        throw new Error('the match never started and the page threw nothing — the box is saturated, ' +
+          'not the game. CASE A: round started=' + a.roundStarted + ', entities=' + a.entities + '/' +
+          a.expected + '. Check load average; this is BLOCKED (exit 2), not a red.');
+      }
+    } else {
+      // Entities exist but the spawn code never gave them a position: a REAL failure,
+      // asserted as one. This can no longer hide inside a timeout.
+      if (a.missingPosition && a.missingPosition.length) {
+        fail(a.missingPosition.length + ' player(s) were created but NEVER GIVEN A POSITION by the ' +
+          'spawn code: ' + a.missingPosition.join(', ') + '. The lobby seated them; the allocator did not place them.');
+      }
     }
+    if (!a.preconditionTimedOut)
 
     if (a.players.length !== PLAYERS) {
       fail('expected ' + PLAYERS + ' players in the match, got ' + a.players.length);
@@ -344,15 +377,20 @@ function closestPair(players) {
     console.log('\nCASE B — overflow: ' + OVERFLOW_PLAYERS + ' players, map seats ' + (a.mapSpawnCount) + ' (task 059)');
     loud.length = 0;
     const b = await runMatch(page, MAP, OVERFLOW_PLAYERS);
-    if (b.timedOut) {
-      // Case B EXPECTS the engine to struggle to seat everyone — but "could not seat
-      // them" must still mean "the allocator refused", not "the box was too slow".
-      // Refusing to distinguish those would make this the flaky net I just warned
-      // the crew about.
-      throw new Error('only ' + b.placed + ' of ' + b.expected + ' players were placed within 30s in the ' +
-        'overflow case. That is not the same as the allocator refusing to seat them — it is the harness ' +
-        'failing to observe. Check machine load before reading this as a game bug.');
+    if (b.preconditionTimedOut) {
+      if (classifyTimeout(b, loud.filter(m => /error|exception|throw/i.test(m)), 'CASE B') === 'blocked') {
+        throw new Error('the overflow match never started and the page threw nothing — saturated box, ' +
+          'not a game bug. CASE B: round started=' + b.roundStarted + ', entities=' + b.entities + '/' +
+          b.expected + '. BLOCKED (exit 2), not a red.');
+      }
     }
+    // If the precondition timed out AND classifyTimeout already made it red, b.players is
+    // undefined. Reading it here would throw a TypeError, the outer catch would call that
+    // "infrastructure", and the RED WOULD BE LAUNDERED INTO A BLOCKED — the exact trap
+    // worker-4 named, re-created by my own carelessness one line further down. Guard it.
+    if (b.preconditionTimedOut) {
+      console.log('          (overflow match never started; classified above)');
+    } else {
     const bcp = closestPair(b.players);
     const stacked = b.players.length > 1 && bcp.dist < MIN_SEPARATION;
     const complained = loud.some(m => /spawn/i.test(m));
@@ -370,6 +408,7 @@ function closestPair(players) {
         'complained. Warning about the bug is not the same as not shipping it.');
     } else {
       pass('overflow handled: no two players share a point' + (complained ? ' and the engine said so loudly' : ''));
+    }
     }
 
     console.log('\n' + (failures === 0 ? 'PASS' : 'FAIL') + ' — ' + failures + ' failure(s)');
