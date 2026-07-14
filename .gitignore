@@ -12,5 +12,11 @@ node_modules/
 # conclusions; these are the evidence. Same directory-exclusion rule applies — re-include the
 # DIRECTORY, not a glob under it, or nothing below it is reachable.
 !.agent-hub/tasks/
+# ...but a LOCK is not a record. It is a mutex: true for one moment, about a process that no longer
+# exists. Committing it claims tasks forever for agents that are gone. Evidence is what was asked,
+# found and refuted; runtime state is not evidence. (Re-excluding UNDER a re-included directory is
+# fine — last matching rule wins. It is only the reverse, re-including under an excluded DIRECTORY,
+# that is silently unreachable.)
+.agent-hub/tasks/*-lock/
 # Everything else under .agent-hub/ is per-run agent scaffolding and stays ignored.
 bundle.min.js
