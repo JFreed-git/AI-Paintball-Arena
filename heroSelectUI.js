@@ -49,16 +49,14 @@
   var _preRoundHasSelected = false;
   var _preRoundCallbacks = null;
 
-  // Fallback only — the live label comes from the keymap (see keyLabelFor), so a rebound
-  // ability shows its real key on the hero card instead of a stale hardcoded default.
-  var _keyLabelFallback = { ability1: 'Q', ability2: 'E', ability3: 'F', ability4: 'C', secondaryDown: 'RMB' };
-
+  /**
+   * Hero-card key labels come from the live keymap (input.js). No hardcoded { ability1:
+   * 'Q', ... } map here on purpose — see the note in hud.js keyLabelFor(). A plausible
+   * default map is the thing that gets copied and goes stale; '--' is honest.
+   */
   function keyLabelFor(action) {
-    if (typeof window.getKeyLabelForAction === 'function') {
-      var label = window.getKeyLabelForAction(action);
-      if (label) return label;
-    }
-    return _keyLabelFallback[action] || action || '?';
+    if (typeof window.getKeyLabelForAction !== 'function') return '--';
+    return window.getKeyLabelForAction(action) || '--';
   }
 
   /**

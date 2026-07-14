@@ -167,18 +167,21 @@
 
   // ========== Ability HUD ==========
 
-  // Fallback only — used when input.js hasn't loaded (e.g. the dev hero editor previews
-  // the HUD standalone). The LIVE label comes from the keymap via getKeyLabelForAction,
-  // so a rebound ability shows its real key instead of a stale hardcoded default.
-  var KEY_LABEL_FALLBACK = { ability1: 'Q', ability2: 'E', ability3: 'F', ability4: 'C', secondaryDown: 'RMB' };
-
+  /**
+   * The key label ALWAYS comes from the live keymap (input.js). Never hardcode 'Q' here.
+   *
+   * There is deliberately no { ability1: 'Q', ... } fallback map. A hardcoded map is how
+   * this bug existed in the first place — the same literal was copied into five files, and
+   * every copy went stale the moment a player rebound anything, leaving the HUD telling
+   * them to press a key that does nothing. A plausible-looking default map sitting here
+   * would just get copied again by the next person who needs a label.
+   *
+   * If input.js somehow isn't loaded, show '--' rather than inventing a key. Saying
+   * "I don't know" is strictly better than confidently naming the wrong key.
+   */
   function keyLabelFor(action) {
-    if (typeof window.getKeyLabelForAction === 'function') {
-      var label = window.getKeyLabelForAction(action);
-      if (label && label !== '--') return label;
-      if (label === '--') return label; // genuinely unbound — say so, don't lie
-    }
-    return KEY_LABEL_FALLBACK[action] || action;
+    if (typeof window.getKeyLabelForAction !== 'function') return '--';
+    return window.getKeyLabelForAction(action) || '--';
   }
 
   /**

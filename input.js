@@ -512,7 +512,20 @@ window.getKeymap = function () { return _keymap; };
  * They now ask the live keymap, so a rebind is reflected everywhere instead of the HUD
  * telling the player to press a key that does nothing.
  */
-function codeToLabel(code) {
+/**
+ * NOTE THE NAME. This must NOT be called codeToLabel().
+ *
+ * input.js is not wrapped in an IIFE, so a top-level `function codeToLabel` here is a bare
+ * global — and menuNavigation.js declares its OWN global `function codeToLabel` (:1585) and
+ * loads AFTER us (index.html:282 vs :294). Its declaration silently overwrote ours,
+ * including the window.codeToLabel we thought we were exporting. getKeyLabelForAction()
+ * resolves the global at call time, so the HUD's key labels were actually coming from
+ * menuNavigation's copy — decided purely by script order, and it would have flipped the
+ * moment anyone reordered the tags or deleted the other copy.
+ *
+ * A unique name makes label resolution deterministic and un-shadowable.
+ */
+function keyCodeToLabel(code) {
   if (!code) return '--';
   if (code === 'Mouse0') return 'LMB';
   if (code === 'Mouse1') return 'MMB';
@@ -544,10 +557,13 @@ function codesForAction(keymap, action, value) {
 /** Display label for whatever key is CURRENTLY bound to an action ('--' if unbound). */
 function getKeyLabelForAction(action, value) {
   var codes = codesForAction(_keymap, action, value);
-  return codes.length ? codeToLabel(codes[0]) : '--';
+  return codes.length ? keyCodeToLabel(codes[0]) : '--';
 }
 
-window.codeToLabel = codeToLabel;
+// Exported as keyCodeToLabel, NOT codeToLabel: menuNavigation.js squats the latter as a
+// bare global, so `window.codeToLabel = ...` here would be silently overwritten when that
+// file loads. Exporting a name that gets clobbered is worse than not exporting it.
+window.keyCodeToLabel = keyCodeToLabel;
 window.codesForAction = codesForAction;
 window.getKeyLabelForAction = getKeyLabelForAction;
 
