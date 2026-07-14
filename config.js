@@ -65,11 +65,34 @@
     if (idx !== -1) _hitCandidateProviders.splice(idx, 1);
   };
 
+  // The registry is duck-typed, so a provider that emits the wrong field name (e.g. `playerId`
+  // instead of `id`) silently yields undefined ids at every consumer instead of failing. That
+  // has now happened twice. Warn once per offending provider rather than letting it go quiet.
+  var _warnedProviders = [];
+
+  function _validateBatch(batch, providerIdx) {
+    if (_warnedProviders.indexOf(providerIdx) !== -1) return;
+    for (var i = 0; i < batch.length; i++) {
+      var c = batch[i];
+      var bad = !c || !c.entity || typeof c.id === 'undefined';
+      if (bad) {
+        _warnedProviders.push(providerIdx);
+        console.warn(
+          '[hit-registry] provider #' + providerIdx + ' returned an entry that does not match the ' +
+          'contract { entity, id, team } — consumers read `.id`, so kill attribution and team ' +
+          'filtering will silently break for it.', c
+        );
+        return;
+      }
+    }
+  }
+
   window.getAllHitCandidates = function (excludeEntity, team) {
     var results = [];
     for (var i = 0; i < _hitCandidateProviders.length; i++) {
       var batch = _hitCandidateProviders[i](excludeEntity, team);
       if (batch) {
+        _validateBatch(batch, i);
         for (var j = 0; j < batch.length; j++) results.push(batch[j]);
       }
     }

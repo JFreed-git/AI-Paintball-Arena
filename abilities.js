@@ -3178,14 +3178,24 @@
             _missileRegenTimer: params.padMissileRegenIntervalMs || 5000
           };
 
-          // Register hit candidate provider for CC
-          player._dpHitProvider = function (excludeEntity) {
+          // Register hit candidate provider for CC.
+          // Contract (see config.js / docs/heroes-and-combat.md): a provider is
+          // (excludeEntity, team) => [{ entity, id, team }]. `id` — NOT `playerId` — is what
+          // every consumer reads. Deployables are not in the mode's player table, so their id
+          // resolves to no player entry and consumers route them down the non-player damage path.
+          player._dpHitProvider = function (excludeEntity, team) {
             var results = [];
+            var ownerTeam = player._team || 0;
+            // Mirror the FFA provider's TDM guard: never offer a teammate's deployable as a target.
+            // Inert while ownerTeam is 0 (no entity carries a team today — see task-039 M1);
+            // becomes correct for free once team is stamped onto the entity.
+            if (team && ownerTeam && team === ownerTeam) return results;
+            var ownerId = player._dpOwnerId || 'local';
             if (player._dpCC && player._dpCC.entity && player._dpCC.entity.alive && player._dpCC.entity !== excludeEntity) {
-              results.push({ entity: player._dpCC.entity, playerId: 'cc_' + (player._dpOwnerId || 'local') });
+              results.push({ entity: player._dpCC.entity, id: 'cc_' + ownerId, team: ownerTeam });
             }
             if (player._dpDrone && player._dpDrone.entity && player._dpDrone.entity.alive && player._dpDrone.entity !== excludeEntity) {
-              results.push({ entity: player._dpDrone.entity, playerId: 'drone_' + (player._dpOwnerId || 'local') });
+              results.push({ entity: player._dpDrone.entity, id: 'drone_' + ownerId, team: ownerTeam });
             }
             return results;
           };
@@ -3262,11 +3272,15 @@
         var dtSec = dt / 1000;
 
         // ── CC damage check ──
-        if (cc.entity && cc.entity.alive) {
-          if (cc.entity.health < cc.entity.maxHealth) {
+        // Destruction is keyed on !alive, matching the drone's check below and
+        // DeployableEntity.takeDamage(), which sets alive=false AND health=0 in the same call.
+        // (Testing health<=0 *inside* an `if (alive)` guard is unreachable: the two can never
+        // both hold, so the CC had no death path at all.)
+        if (cc.entity) {
+          if (cc.entity.alive && cc.entity.health < cc.entity.maxHealth) {
             player._dpCCUnderAttack = performance.now();
           }
-          if (cc.entity.health <= 0) {
+          if (!cc.entity.alive || cc.entity.health <= 0) {
             // CC destroyed
             _dpForceToBody(player);
             // Destroy drone too
@@ -3274,6 +3288,12 @@
               player._dpDrone.entity.destroy();
               if (player._dpDrone.entity._droneMesh && typeof scene !== 'undefined' && scene) {
                 scene.remove(player._dpDrone.entity._droneMesh);
+                // Dispose, matching the drone-death path below. This block was unreachable until
+                // the destruction branch above was fixed, so the leak was latent; it is live now.
+                player._dpDrone.entity._droneMesh.traverse(function (c) {
+                  if (c.geometry) c.geometry.dispose();
+                  if (c.material) c.material.dispose();
+                });
               }
               _cleanupMissileDrones(player._dpDrone.missileMeshes);
               player._dpDrone = null;
