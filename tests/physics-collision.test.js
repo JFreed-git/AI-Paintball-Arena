@@ -42,11 +42,24 @@ const {
 // --- Tiny test harness --------------------------------------------------------------
 let failures = 0;
 let ran = 0;
+// ── COVERAGE (070 aggregator format) ─────────────────────────────────────────────────
+// DERIVED FROM THE RUN, NEVER TYPED. A name lands here only when its check has actually
+// PASSED — so deleting a check, renaming it, or breaking it makes the emitted list SHRINK,
+// and 070's gate sees that. This line can under-claim. It can never over-claim.
+//
+// MODES / ROLES / HEROES / MAPS are EMPTY BY CONSTRUCTION and that is the honest answer, not
+// modesty: this is a tier-1 net. It runs physics.js under `vm` against plain objects. It boots
+// no mode, joins no socket, instantiates no hero and loads no map. Claiming any of them would
+// make a real blind spot INVISIBLE rather than merely unmeasured — which is worse than silence.
+const _covered = [];
+function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+
 function test(name, fn) {
   ran++;
   try {
     fn();
     console.log(`  ok   ${name}`);
+    _covered.push(slug(name));
   } catch (e) {
     failures++;
     console.log(`  FAIL ${name}\n       ${e.message}`);
@@ -331,8 +344,10 @@ test('an arena that declares no bounds is left alone (no guessed arena size)', (
 
 // --- Report --------------------------------------------------------------------------
 console.log(`\n${ran - failures}/${ran} passed`);
-if (failures > 0) {
-  console.log(`${failures} FAILED\n`);
-  process.exit(1);
-}
-console.log('');
+if (failures) console.log(`${failures} FAILED`);
+
+// Emitted after the work, never before it: a declaration printed at startup is a promise, not
+// a measurement. Emitted even on failure, because a shorter list is exactly the signal.
+console.log('COVERAGE MODES=[] ROLES=[] HEROES=[] MAPS=[] NET=[' + _covered.join(',') + ']');
+
+process.exit(failures === 0 ? 0 : 1);

@@ -111,6 +111,10 @@ Free practice mode with no rounds, scoring, or networking. Implemented as a **lo
 
 - **Map-based loading**: By default loads `maps/training-range.json` via `fetchMapData()`. Falls back to the hardcoded `arenaTraining.js` arena if the map file can't be loaded. Custom maps with `trainingTargets`/`trainingBots` arrays can be played by passing `opts.mapName`.
 - **Static targets**: Placed via map data's `trainingTargets` array. Each has a position `[x, yOffset, z]` where Y offset is relative to `GROUND_Y`.
+
+  ⚠️ **The map layout and the `arenaTraining.js` fallback layout are two independent sets of targets, and only the map's runs in normal play.** The fallback appears *only* when the map fetch fails, so it can look healthy for months while the shipped range is empty — which is exactly what happened: `training-range.json` shipped `"trainingTargets": []` and the range had nothing to shoot at, while `arenaTraining.js` still carried a full nine-target layout that only a *failed* map load could reveal. If you change one, ask whether the other still agrees. **And note the units differ between them: `arenaTraining.js` uses an absolute `GROUND_Y`, while `trainingTargets` takes an OFFSET from it — so `GROUND_Y` maps to `0` here, and copying `-1` across sinks every target a metre into the floor.**
+
+  Verify a range by **booting it and reading the entities the game built** (`getFFAState().trainingEntities`, and `isPointClear()` for each), not by reading the JSON back. The JSON being right is not the same fact as the range being playable.
 - **Patrol bots** (`trainingBot.js`): Configurable per-bot `heroId` and `patrolSpeed`. Walk patrol paths defined in map data's `trainingBots` array. Respawn after being killed with full hero re-application.
 - **Enemy health bar**: When any enemy is hit (by normal weapons, melee, or Drone Pilot turret/drone), a health bar HUD appears in the top-right corner showing the target's hero name and remaining HP. Auto-hides after 2 seconds. Driven by `sharedShowEnemyHealth()` / `sharedTickEnemyHealth()` from `hud.js`.
 - Hero selection available (untimed) via H key during play
