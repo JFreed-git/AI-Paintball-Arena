@@ -71,9 +71,25 @@ function check(name, ok, detail) {
   return false;
 }
 
+/**
+ * A BLOCKED condition — infrastructure, not a verdict about the code.
+ *
+ * It THROWS rather than exiting. It used to call process.exit(2) on the spot, and so did the
+ * pass/fail paths — which meant `process.exit()` fired while the spawned server and browser were
+ * still alive, and **`finally` does not run after process.exit()**. The cleanup block at the
+ * bottom of this file was dead code on EVERY exit path, and each run of this net orphaned a
+ * `node server.js`. Twelve runs, twelve strays, and I reported "done" while they were still up.
+ *
+ * That is this repo's own disease in my own tooling: a cleanup that LOOKS present, sits right
+ * where you would expect it, and is never reached. Wired into `npm test`, it would have leaked a
+ * server on every CI run, forever.
+ *
+ * So: nothing in this file exits directly. Every path throws or returns, the finally cleans up,
+ * and the exit code is set ONCE, at the very end, after the world has actually been tidied.
+ */
+class Blocked extends Error {}
 function blocked(msg) {
-  console.error('\n🚧 BLOCKED (could not verify — this is NOT a green and NOT a red):\n   ' + msg);
-  process.exit(2);
+  throw new Blocked(msg);
 }
 
 function get(url) {
@@ -125,6 +141,7 @@ async function readIdentity(page) {
 (async () => {
   let server = null;
   let browser = null;
+  let exitCode = 2;   // "could not verify" until proven otherwise — never default to success
   try {
     const port = await H.findFreePort();
     try {
@@ -349,16 +366,22 @@ async function readIdentity(page) {
     if (failures.length) {
       console.error('\n🔴 ' + failures.length + ' CHECK(S) FAILED — the code is wrong:');
       failures.forEach((f) => console.error('   - ' + f));
-      process.exit(1);
+      exitCode = 1;
+    } else {
+      console.log('\n✅ ALL CHECKS PASSED — the game says which map it loaded, and says when it did not.');
+      exitCode = 0;
     }
-    console.log('\n✅ ALL CHECKS PASSED — the game says which map it loaded, and says when it did not.');
-    process.exit(0);
   } catch (e) {
-    // An infrastructure death is BLOCKED, never a red: it must never be reported as "your code is
-    // broken", and it must never be reported as green either.
-    blocked((e && e.stack) || String(e));
+    // Infrastructure, never a verdict: it must never be reported as "your code is broken", and
+    // never as green either.
+    const msg = e instanceof Blocked ? e.message : ((e && e.stack) || String(e));
+    console.error('\n🚧 BLOCKED (could not verify — this is NOT a green and NOT a red):\n   ' + msg);
+    exitCode = 2;
   } finally {
+    // REACHED ON EVERY PATH NOW, because nothing above calls process.exit(). See `Blocked`.
     try { if (browser) await browser.close(); } catch (e) {}
     try { if (server) H.stopServer(server); } catch (e) {}
   }
+  // The world is tidy; NOW set the verdict.
+  process.exit(exitCode);
 })();
