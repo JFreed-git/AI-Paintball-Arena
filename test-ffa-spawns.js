@@ -183,9 +183,18 @@ async function main() {
   if (snap.error) { fail('FFA state available', snap.error); process.exit(1); }
 
   log(`Players: ${snap.players.length}, spawn points on map: ${snap.spawnCount}, engine predicate calls: ${snap.engineCalls}`);
-  check(snap.players.length >= 6, 'Scenario: enough players to exceed spawn count',
+  // PRECONDITION, asserted not assumed: the whole point of this suite is the SHORTAGE case —
+  // more players than spawn points — because that is what drives the allocator through its
+  // offset/fallback path (the respawn-not-on-a-living-player fix). `players >= 6` did NOT
+  // assert that; it passed even if the map had a spawn for everyone, in which case the
+  // fallback never runs and the green stops meaning what it claims. So require the shortage
+  // outright: if a future map-data change gives __default__ enough spawns, this goes RED and
+  // tells the author to pick a harder scenario, instead of silently passing an easier one.
+  check(snap.players.length > snap.spawnCount, 'Scenario: players EXCEED spawns (the shortage the fix targets)',
     `${snap.players.length} players vs ${snap.spawnCount} spawns` +
-    (snap.players.length > snap.spawnCount ? '  <-- players EXCEED spawns, the failing case' : ''));
+    (snap.players.length > snap.spawnCount
+      ? '  <-- shortage present; the offset/fallback path is exercised'
+      : '  <-- NO shortage: every player got a spawn, so the fallback never ran. Reduce spawns or add bots.'));
 
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
