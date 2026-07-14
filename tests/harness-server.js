@@ -189,10 +189,114 @@ function waitFor(predicate, opts) {
   });
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// THE BROWSER SIDE: requestAnimationFrame DOES NOT FIRE IN OUR HEADLESS CHROME.
+//
+// Measured, not inferred: 0 rAF callbacks in 2s, on the first page, on a second page, with the
+// throttling flags off, and with --enable-unsafe-swiftshader (which fixes the WebGL error and
+// changes NOTHING about rAF). It is a property of this headless browser.
+//
+// TWO consequences, and both of them have been lying to us:
+//
+//   1. THE GAME CANNOT TICK. game.js drives everything from requestAnimationFrame, so with rAF dead
+//      the loop never runs: lastTs stays 0, no physics, no projectiles, no AI, no body ever moves.
+//      Every browser net in this repo has been observing a game that was SEATED AND FROZEN — it
+//      could see construction (entities exist, spawns claimed) and never runtime. That is worker-7's
+//      finding, and this is its cause.
+//
+//   2. page.waitForFunction POLLS ON rAF BY DEFAULT. With rAF dead the predicate is NEVER EVALUATED,
+//      so the wait times out at its deadline REGARDLESS OF WHETHER IT IS TRUE. validate.js's FFA-boot
+//      check reported "ffaActive stayed false" while the page reported ffaActive === true. It was a
+//      FALSE RED FROM BIRTH and had never once passed. Standard 31, one layer deeper: the default
+//      nobody typed. You cannot grep for a line that isn't there — so this module writes the line.
+//
+// newGamePage() is the ONE way to open a page on the game. It installs a timer-backed rAF BEFORE any
+// game script binds its loop, so the game actually PLAYS; and waitInPage() is the ONE way to wait on
+// a page condition, always with an explicit poll interval. Hand-rolling either is what the tier-1
+// bare-waitForFunction gate exists to make impossible.
+var PAGE_READY_MS = Number(process.env.HARNESS_PAGE_READY_MS) || 60000;
+var PAGE_POLL_MS = 100;
+
+// Wait on a condition INSIDE the page. Always timer-polled, never rAF-polled; always an explicit,
+// generous BACKSTOP (a named rejecter for a stuck condition), never a race deadline.
+function waitInPage(page, predicateSource, opts) {
+  opts = opts || {};
+  var timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : PAGE_READY_MS;
+  var label = opts.label || String(predicateSource);
+  return page.waitForFunction(predicateSource, { timeout: timeoutMs, polling: PAGE_POLL_MS })
+    .catch(function (e) {
+      throw new Error('waitInPage timed out after ' + timeoutMs + 'ms waiting for: ' + label +
+                      ' (page-side condition never became true) [' + (e && e.message) + ']');
+    });
+}
+
+// Open a page on the game with a LIVE TICK. Returns { page, errors, dialogs }.
+// opts.tick === false opts out of the rAF shim (for a net that deliberately wants a frozen page).
+async function newGamePage(browser, port, opts) {
+  opts = opts || {};
+  var page = await browser.newPage();
+  var errors = [];
+  var dialogs = [];
+
+  if (opts.tick !== false) {
+    // MUST run before game.js binds its loop — evaluateOnNewDocument lands it ahead of every script.
+    await page.evaluateOnNewDocument(function () {
+      var nextId = 1;
+      var timers = new Map();
+      window.requestAnimationFrame = function (cb) {
+        var id = nextId++;
+        timers.set(id, setTimeout(function () {
+          timers.delete(id);
+          cb(performance.now());
+        }, 16));
+        return id;
+      };
+      window.cancelAnimationFrame = function (id) {
+        if (timers.has(id)) { clearTimeout(timers.get(id)); timers.delete(id); }
+      };
+      window.__harnessTickShim = true;   // the net can ASSERT the shim landed, never assume it
+    });
+  }
+
+  page.on('pageerror', function (err) {
+    errors.push({ type: 'pageerror', message: (err && err.message) || String(err), stack: (err && err.stack) || '' });
+  });
+  page.on('console', function (msg) {
+    if (msg.type() !== 'error') return;
+    var text = msg.text();
+    if (text.indexOf('Failed to load resource') !== -1) return;   // headless asset 404s
+    if (text.indexOf('404') !== -1 && text.indexOf('Not Found') !== -1) return;
+    errors.push({ type: 'console.error', message: text, stack: '' });
+  });
+  // A blocked alert() hangs the page (and the net) forever in headless — dismiss, but RECORD, so a
+  // net can tell "the game alerted a room-create failure" from "nothing happened".
+  page.on('dialog', function (dialog) {
+    dialogs.push(dialog.message());
+    dialog.dismiss().catch(function () {});
+  });
+
+  await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: PAGE_READY_MS });
+  await waitInPage(page, 'typeof window.startTrainingRange === "function"',
+                   { label: 'game scripts loaded' });
+
+  if (opts.tick !== false) {
+    // NO SILENT GUARDS: if the shim did not land, the game will sit frozen and every runtime
+    // assertion above it becomes vacuous. That is a HARD FAILURE, never a quiet degrade.
+    var shimmed = await page.evaluate(function () { return window.__harnessTickShim === true; });
+    if (!shimmed) throw new Error('rAF tick shim did not land — the game would sit frozen and every runtime assertion would be vacuous');
+  }
+
+  return { page: page, errors: errors, dialogs: dialogs };
+}
+
 module.exports = {
   findFreePort: findFreePort,
   startServer: startServer,
   stopServer: stopServer,
   waitFor: waitFor,
+  newGamePage: newGamePage,
+  waitInPage: waitInPage,
+  PAGE_READY_MS: PAGE_READY_MS,
+  PAGE_POLL_MS: PAGE_POLL_MS,
   REPO_ROOT: REPO_ROOT
 };
