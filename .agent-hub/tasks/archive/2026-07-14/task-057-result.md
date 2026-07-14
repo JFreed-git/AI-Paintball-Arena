@@ -1,8 +1,15 @@
 # Task 057 Result — Delete the abandoned menu-builder layer + settings-overlay pause
 
 ## Status
-DONE. Branch: `worker-5/task-057` (cut from `wip/uncommitted-2026-07-13`, NOT the hub branch).
-Not merged — for the reviewer to stage onto `integration/fix-batch-1`.
+**PARTIALLY LANDED (2026-07-14).** The reviewer SPLIT the rebased branch:
+- ✅ **`'Unbound'` keybind-label fix — STAGED at `c3d75d8`** on `integration/fix-batch-1` (verified: it's
+  my commit `20934f9`'s hunk byte-for-byte, menuNavigation.js only, 3 ins / 1 del). LIVE on the tip.
+- ⏸ **The ~1900-line menu-builder DELETION — deferred to the OPERATOR's delete/keep call** (commit
+  `0a7c18d` on `worker-5/task-057-rebased`, still ready). Pairs with `worker-8/task-055` (server half +
+  stored-XSS) for a no-dangling-refs deletion — see the cross-seam note and msg-0904.
+
+Branches (both committed, prune-safe): `worker-5/task-057` @ `a7b33e0` (original), `worker-5/task-057-rebased`
+@ `20934f9` (deletion + `'Unbound'`, the source of the split). Not merged by me.
 
 ## Worker
 worker-5

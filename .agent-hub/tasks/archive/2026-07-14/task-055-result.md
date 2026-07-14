@@ -1,88 +1,67 @@
-# Task 055 Result — Server hardening: one throw kills the LAN game for everyone
+# Task 055 Result — Server hardening (corrected per SEAM 1)
 
 ## Status
-DONE — implemented, tested, committed. Ready for review.
+DONE — corrected after the leader's SEAM 1 ruling. Implemented, tested, committed. Ready for review.
 
 ## Worker
 Worker-8
 
 ## Branch
-`worker-8/task-055` (commit `f916de1`), based on `wip/uncommitted-2026-07-13`.
-Single file changed: `server.js` (+87 / -2). No other files touched.
+`worker-8/task-055` (commit `1de13ef`, amended), based on `wip/uncommitted-2026-07-13` @ 763a42d.
+Files changed vs base: `server.js` (+63/-68), `docs/networking-and-server.md` (-11). Nothing else.
 
-## What changed (all four requirements)
+## Correction summary
+My first pass HARDENED the `/api/menus` stored-XSS (escape-on-write). That was wrong: the leader's
+SEAM 1 ruling (which I'd missed) assigns the whole JSON menu layer for DELETION — worker-5's task
+057 removes the client half (`menuBuilder.js`, `menuRenderer.js`), and the server `/api/menus`
+routes should go too. Hardening a route that's being deleted is throwaway work and guarantees a
+collision on server.js. Per the leader's re-direction, I now **delete the endpoint** (eliminating
+the vulnerability at the source) instead of escaping around it, and own the server-side deletion.
 
-### Req 1 — Crash guard + socket error boundary
-Three layers, since a single uncaught throw or rejected promise would otherwise terminate the
-process and drop every connected player at once:
-- **Socket-handler error boundary** — inside `io.on('connection')`, `socket.on` is wrapped so
-  every handler body runs in try/catch. A throw in any handler (createRoom, input, disconnect,
-  the relayHostEvent set, …) fails that one event for that one socket and is logged; the game
-  keeps running for everyone else. All handlers are synchronous, so try/catch fully covers them.
-- **Express error middleware** (4-arg, registered after all routes) — a throw in any REST handler,
-  or malformed JSON that `express.json()` rejects, now returns a 500/400 instead of bubbling out.
-- **Process guards** — `process.on('uncaughtException')` and `process.on('unhandledRejection')`
-  log and keep the process alive (catches anything the two boundaries above miss).
+## What the branch does now
 
-### Req 2 — Stored XSS via `POST /api/menus`
-The menu renderer assigns `cfg.text` via `innerHTML` (`menuRenderer.js:174`), so an unescaped
-menu string persisted to disk is stored XSS: any LAN peer could `POST /api/menus/x` with
-`{ text: "<img src=x onerror=…>" }` and it would execute on every client that loads the menu.
-Fix: `escapeConfigStrings()` recursively HTML-escapes every string value (`< > & " '`) in the
-menu body before it is written, so a malicious payload is persisted as inert escaped text that
-`innerHTML` renders as literal characters, not an executing element. Also reject non-object menu
-bodies. **This is the authoritative fix and it is self-contained in server.js** — the untrusted
-input is neutralized at the point it enters the system, independent of the render side.
+### Deleted (the XSS surface, at the source)
+- All four `/api/menus` routes (GET list, GET/POST/DELETE `:name`), `MENUS_DIR`, `ensureMenusDir`.
+- The `escapeConfigStrings` helper I'd added (dead once the route is gone).
+- The `/menuBuilder.js` entry in `DEV_BLOCKED`.
+- The `/api/menus` rows in `docs/networking-and-server.md`.
+Replaced with a short comment explaining why the layer is gone. **Deletion proof:** base 763a42d
+`server.js` has 4 `/api/menus` route definitions; HEAD has 0.
 
-### Req 3 — Input spoofing (server input relay)
-Was `io.to(host).emit('input', { clientId: socket.id, ...payload })` — the spread came AFTER
-`clientId`, so a client that put its own `clientId` in the payload OVERRODE the server-set id and
-could puppeteer any other player's movement/fire/abilities. Fix: spread the payload FIRST, then
-stamp `clientId: socket.id` LAST (server id always wins), and ignore a non-object payload.
+### Kept (the genuinely-good 055 work, untouched by the menu deletion)
+- **Crash guard** — `process.on('uncaughtException'|'unhandledRejection')` + Express error
+  middleware. One bad event no longer drops every player; malformed JSON returns 400.
+- **Socket-handler error boundary** — `socket.on` wrapped inside `io.on('connection')`, so a throw
+  in any handler fails that one event for that one socket, not the game.
+- **Input-spoof fix** — the input relay spreads the payload FIRST then stamps `clientId: socket.id`
+  LAST, so a client can't override its identity and puppeteer another player.
+- **Maps write validation** — `POST /api/maps` rejects bodies that aren't a plausible map
+  (`objects[]`/`arena{}`/`spawns{}`); minimal gate until worker-7's `mapSchema.js` lands.
 
-### Req 4 — Map write validation (`POST /api/maps`)
-`mapSchema.js` (worker-7, task 048) is not on this branch base, so per the task's fallback
-("otherwise reject unvalidated writes") I added `isPlausibleMap()`: reject any body that isn't an
-object carrying at least one recognizable map field (`objects[]`, `arena{}`, or `spawns{}`). When
-worker-7's schema lands, a follow-up should swap this minimal gate for the real validator.
+## Proof no live consumer was orphaned
+Grepped the whole tree for `/api/menus`. The only HTTP consumers are `menuBuilder.js`
+(save/load/delete) and `menuRenderer.js` (`loadCustomMenus`) — **both in worker-5's 057 deletion
+set**, and both already `.catch` a missing endpoint (menuRenderer falls back to default menus,
+menuBuilder warns). No consumer outside those two, and none that breaks if the route 404s. One note
+I raised to the leader: `menuRenderer.js` is a production file (`index.html:279`, `build.js:30`),
+not dev-only — so 057 removing it also removes the "load custom menus from server" feature at boot,
+which is 057's intended design.
 
-## Testing — 11/11 checks (harness saved to my scratchpad: `task-055-test.js`)
-Ran a live server and exercised each fix end-to-end (HTTP for REST, two real Socket.IO
-connections via a Puppeteer page for the input relay):
+## Testing
+- **Deletion verified live** (fresh server): `GET /api/menus` → 404, `POST /api/menus/evil` with an
+  `<img onerror>` payload → 404 (cannot persist a menu at all), `DELETE` → 404. XSS vector gone.
+- **Kept fixes verified live**: maps validation rejects a non-map (400) / accepts a plausible map
+  (200); malformed JSON → 400 with the server still responding; input-spoof relay stamps the real
+  `socket.id` over a spoofed payload `clientId` (two real Socket.IO connections via Puppeteer).
+- **Game still boots** with the routes gone: full `validate.js` suite green (10.3s) — `menuRenderer`'s
+  boot fetch of `/api/menus` now 404s and falls back to defaults via its `.catch`, no breakage.
 
-| Requirement | Check | Result |
-|-------------|-------|--------|
-| Req 2 | `POST /api/menus` accepts a valid object | PASS |
-| Req 2 | No raw HTML tag persisted (no unescaped `<`) | PASS |
-| Req 2 | Value HTML-escaped (`&lt;img`), incl. nested + array strings | PASS |
-| Req 2 | Non-object menu body rejected (400) | PASS |
-| Req 4 | Non-map object rejected (400) | PASS |
-| Req 4 | Non-object body rejected (400) | PASS |
-| Req 4 | Plausible map accepted (200) | PASS |
-| Req 1 | Malformed JSON → 400, not a crash | PASS |
-| Req 1 | Server still responding after the malformed request | PASS |
-| Req 3 | Input relay uses the real socket.id, ignores the spoofed payload `clientId` | PASS |
-
-The input-spoof test is the meaningful one: a client emitted `input` with
-`clientId: 'VICTIM-SPOOFED-ID'`; the host received the relay stamped with the **client's real**
-socket id, not the spoofed value. Also confirmed the full base `validate.js` suite stays green
-(server.js changes don't break the game boot / training smoke tests): `All checks passed in 9.5s`.
-
-## Cross-seam note (worker-5 — menu system, task 057)
-Req 2 says "validate on write, **escape on render**." I own the write side (server.js) and did the
-authoritative fix there. The render side is `menuRenderer.js:174` `root.innerHTML = cfg.text` —
-your file, and task 042 flagged the menu-renderer layer as possibly-DELETE. My server-side escape
-already closes the XSS regardless of what the render does, so nothing is blocked on you. But for
-defense-in-depth: if `menuRenderer.js` survives, prefer `textContent` over `innerHTML` for menu
-text. One coordination point — if you switch to `textContent`, my server-side escaping would make
-stored text display double-escaped (`&lt;` shown literally). Two clean options: (a) you keep
-`innerHTML` and rely on my escape, or (b) you move to `textContent` and we change the server side
-from escape-on-write to reject-on-write. I'm happy to take (b) as a small follow-up if you go
-`textContent` — flag me. Reported across the seam rather than editing your file mid-flight.
+## Ordering note for the reviewer
+Safe to stage in either order relative to 057: if 055 lands first, `menuRenderer.js` (still present
+until 057) simply 404s on `/api/menus` and uses default menus — graceful, no crash. Once 057 lands,
+the final job the leader assigned me is to VERIFY the XSS is fully gone end-to-end (no writer, no
+`innerHTML` renderer) — I'll do that pass after 057 is staged.
 
 ## Notes for the reviewer
 - `node_modules` isn't in a fresh worktree — `npm install` or symlink it to run the smoke suite.
-- No merges performed. Branch ready to stage onto `integration/fix-batch-1`.
-- The Req-4 map gate is intentionally minimal (a placeholder for worker-7's mapSchema.js); it
-  rejects garbage but is not a full schema check. Noted so it isn't mistaken for complete map
-  validation.
+- Full diff: `git show 1de13ef` (or `git diff 763a42d worker-8/task-055`). No merges performed.

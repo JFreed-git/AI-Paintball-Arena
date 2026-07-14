@@ -251,3 +251,28 @@ the editor can't represent (or a save/write fails) and then re-saves through the
 - The split-screen iframe (localhost:3000) does **not** receive `devAPI` — preload is main-frame only, which caps the C1 blast radius to what the main-world page can reach.
 - Server spawn itself is injection-safe: fixed literals `/opt/homebrew/bin/node` + `['server.js']`, no shell, no renderer input.
 - Testing gaps across reviewers: no hero round-trip fidelity test (read→setForm→getConfig→deep-equal), no dev.html↔game.js global-parity test, no path-traversal rejection test for the binary-file devAPI methods, no negative/NaN hero write test.
+
+---
+
+## Architecture Assessment
+
+**Verdict: structurally SOUND at the seams, but the hero editor's save layer is rotten and should be rebuilt around a single canonical hero model. Patch the shell (devApp.js / split-screen / console / Electron); rewrite the editor's form↔JSON serialization. Net: a focused rewrite of one layer, not a ground-up teardown.**
+
+### What is sound (patch it)
+- **The Electron/dev-shell split is a genuinely good design.** `devApp.js` cleanly replaces `game.js` while providing the same globals, and `electron-fetch-shim.js` monkey-patching `/api/*` → filesystem means the game code runs **unchanged** in web and Electron. That is the right seam and it holds. The bugs here (C1 path traversal, M18 orphan server, H3/H4 unchecked write results) are **localized defects on a sound boundary** — fix the five unsanitized methods and check write results and this layer is solid.
+- **devSplitScreen.js, devConsole.js, devAudioManager.js** are self-contained and mostly correct; their findings are all P3 polish (origin checks, a null-vs-delete, docs drift). No structural rot.
+- **The four-view state machine** (Gallery→Hub→Editor→Ability) is coherent; its bugs are missing resets (undo stacks, selection index), not a broken model.
+
+### What is rotten (rewrite it)
+The rot is concentrated in **one place: `getHeroConfigFromForm()` and its load counterpart in `devHeroEditor.js` (~1607-1766)** — the form↔JSON serialization layer. Evidence of "refactors on refactors, buggy code stacked on buggy code":
+1. **The save path rebuilds the hero from scratch off DOM fields instead of round-tripping the loaded object.** This is the single root design flaw behind H6, M9, M10, M11 and L5 simultaneously — every field the form doesn't have an input for is *structurally guaranteed* to be lost on save. It's lossless today only by luck (the 6 committed heroes happen not to use the dropped fields, and abilities/passives are stashed-and-re-emitted wholesale because their editing is "coming soon").
+2. **Fossil layers from prior iterations:** `_usesBaseline` is hardcoded `true` (M9) even though the game keeps a whole absolute-stat branch for `false` — a supported code path the editor can no longer produce. `splashRadius`/`scope.overlay`/`weapon.abilities` are force-written to constants (M10, L5). Weapon modifiers got a proper registry + add/remove UI; abilities/passives never did (H5) and are edited through a different, schema-less mechanism (M12). These are two or three different eras of "how we edit a hero" layered in one file without the old ones removed.
+3. **Duplication that will drift:** the editor re-implements weapon-model registration (M13), first-person weapon setup (M15), and the hitbox/body-part build that also lives in `player.js` — so what the editor previews is not guaranteed to be what the game builds.
+
+### Rough rewrite cost
+- **The right fix is a canonical `Hero` model** (one schema, shared by editor and game) with the editor operating on a **deep copy of the loaded object** — mutate known fields, preserve unknown ones, validate before write. That deletes H6/M9/M10/M11/L4/L5 as a *class* rather than one-by-one, and makes H5/M12 (real ability editing) additive instead of a fourth bolt-on.
+- Scope: rewrite `getHeroConfigFromForm()` + the load path + add a shared schema/validator (~a few hundred lines in `devHeroEditor.js`, plus exporting 2-3 helpers from `heroes.js`/`weaponModels.js` so the editor stops duplicating them). The 3D viewport, undo/redo, and view routing can stay — they're sound.
+- `devHeroEditor.js` at 5292 lines is large but not the problem per se; the problem is that ~150 of those lines encode a lossy, fossil-laden serializer. **Do not rewrite the whole file** — rewrite that layer.
+
+### Bottom line for the operator
+The dev workbench is **not** a "massive mess" the way the physics/networking domains may be — the architecture is basically right. But the hero editor has the classic "buggy code stacked on buggy code" signature in exactly one layer (form→JSON save), and that layer is worth rebuilding around a canonical model before more heroes are authored through it, because every save currently risks silently dropping data the game reads. Everything else is patch-in-place.
