@@ -626,6 +626,15 @@ function clampToArenaBounds(state, arena) {
 //
 // Use this for ANY ability-driven displacement (dash, knockback, grapple pull) instead of
 // `state.position.x += ...`.
+//
+// WRITES: position.x, position.z, feetY. It does NOT write position.y.
+//
+// That omission is the point, not an oversight. How position.y relates to feetY is an ENTITY
+// convention, not a fact about geometry: a player's origin sits EYE_HEIGHT above their feet,
+// a Command Center's does not. Deriving an eye height in here would mean the engine guessing
+// what kind of thing it was handed — and it would guess "player" for a deployable, silently,
+// which is how you levitate a building to head height. If you are moving a player, call
+// movePlayerWithCollisions() below; if you are moving something else, you own its y.
 function moveWithCollisions(state, dx, dz, arena) {
   var dist = Math.sqrt(dx * dx + dz * dz);
   if (!(dist > 1e-9)) return;
@@ -646,6 +655,17 @@ function moveWithCollisions(state, dx, dz, arena) {
   }
 
   clampToArenaBounds(state, arena);
+}
+
+// Displace a PLAYER (or bot — same body) horizontally with collision resolution, then restore
+// the player's own invariant: the origin rides EYE_HEIGHT above the feet.
+//
+// The name carries the contract. `moveWithCollisions` that also snapped you to eye height was
+// a helper whose behaviour you could only learn by reading it — and every ability author who
+// reached for the nearest-looking mover got the player rule applied to whatever they passed in.
+// This is the ONE place that rule lives. Dash, grapple pull and knockback on a player go here.
+function movePlayerWithCollisions(state, dx, dz, arena) {
+  moveWithCollisions(state, dx, dz, arena);
   state.position.y = state.feetY + EYE_HEIGHT;
 }
 
@@ -722,8 +742,13 @@ window.isPointClear = isPointClear;
 // Node: `const physics = require('./physics.js')` gives the same surface as `window` does in the
 // browser — one engine, one set of numbers, for the game AND its validators. Browser: no-op.
 if (typeof module !== 'undefined' && module.exports) module.exports = window;
-// Ability-driven displacement MUST go through this rather than writing position directly,
-// or it bypasses collision and tunnels through walls at high speed / low framerate.
+// Ability-driven displacement MUST go through one of these rather than writing position
+// directly, or it bypasses collision and tunnels through walls at high speed / low framerate.
+//
+// Moving a PLAYER or a bot (dash, grapple pull, knockback)? -> movePlayerWithCollisions.
+// Moving anything else (a deployable, a projectile body)?   -> moveWithCollisions, and set
+//   its y yourself. moveWithCollisions will not guess an eye height on your behalf.
+window.movePlayerWithCollisions = movePlayerWithCollisions;
 window.moveWithCollisions = moveWithCollisions;
 // Exported for tests: the collision decision function, pure over a plain state object.
 window.pickPushAxis = pickPushAxis;

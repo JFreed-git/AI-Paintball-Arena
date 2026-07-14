@@ -34,7 +34,10 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'physics.js'), 'utf8'), sandbox);
 
-const { resolveCollisions3D, moveWithCollisions, clampToArenaBounds, MAX_STEP_HEIGHT, EYE_HEIGHT } = sandbox.window;
+const {
+  resolveCollisions3D, moveWithCollisions, movePlayerWithCollisions,
+  clampToArenaBounds, MAX_STEP_HEIGHT, EYE_HEIGHT,
+} = sandbox.window;
 
 // --- Tiny test harness --------------------------------------------------------------
 let failures = 0;
@@ -197,7 +200,7 @@ test('dash does NOT tunnel through a wall at the dt clamp (2.5-unit step)', () =
   const arena = { colliders: [wall], group: { userData: {} } };
   const p = makePlayer({ position: { x: 0, y: 0, z: 0 }, feetY: -1, grounded: true });
 
-  moveWithCollisions(p, 2.5, 0, arena);   // dash 50 u/s * 0.05s dt clamp
+  movePlayerWithCollisions(p, 2.5, 0, arena);   // dash 50 u/s * 0.05s dt clamp
 
   assert(p.position.x < 2.0, `dash tunnelled through the wall (ended at x=${p.position.x}, wall starts at 2.0)`);
 });
@@ -208,7 +211,7 @@ test('dash is stopped by a wall at EVERY framerate (sweep dt 1/144 -> 0.05)', ()
   for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
     const p = makePlayer({ position: { x: 0, y: 0, z: 0 }, feetY: -1, grounded: true });
     // Dash the full duration in one step at this dt, repeatedly, to push hard at the wall.
-    for (let i = 0; i < 10; i++) moveWithCollisions(p, 50 * dt, 0, arena);
+    for (let i = 0; i < 10; i++) movePlayerWithCollisions(p, 50 * dt, 0, arena);
     assert(p.position.x < 2.0, `tunnelled at dt=${dt.toFixed(4)} (x=${p.position.x})`);
   }
 });
@@ -216,8 +219,78 @@ test('dash is stopped by a wall at EVERY framerate (sweep dt 1/144 -> 0.05)', ()
 test('dash still moves freely when nothing is in the way', () => {
   const arena = { colliders: [], group: { userData: {} } };
   const p = makePlayer({ position: { x: 0, y: 0, z: 0 }, feetY: -1, grounded: true });
-  moveWithCollisions(p, 2.5, 0, arena);
+  movePlayerWithCollisions(p, 2.5, 0, arena);
   near(p.position.x, 2.5, 1e-6, 'unobstructed dash must cover the full distance');
+});
+
+// ===================================================================================
+// THE Y-CONTRACT (task 068). moveWithCollisions used to end with
+//     state.position.y = state.feetY + EYE_HEIGHT;
+// — a PLAYER view convention (origin rides at the eye) welded into a GENERIC mover. Every
+// ability author who reached for the nearest-looking helper got that rule applied to whatever
+// they passed in. worker-2 found it while wiring the Brawler's grapple: getAllHitCandidates
+// hands back DeployableEntity (the Drone Pilot's Command Center, the drone) alongside players,
+// so a naive grapple pull would have LEVITATED A BUILDING TO HEAD HEIGHT and swatted the drone
+// out of the air — a brand-new bug, shipped inside the fix for the tunnelling one.
+//
+// The guarantee is now structural, not documentary: moveWithCollisions contains no code path
+// that writes position.y, so it cannot levitate anything. These tests hold that line.
+// ===================================================================================
+console.log('\nphysics: the y-contract (generic mover vs player mover)');
+
+// A hovering drone: NOT a player. Its origin is wherever it flies; there is no eye, and
+// nothing in the engine knows how its position.y relates to its feet.
+function makeDeployable(over) {
+  return Object.assign({
+    position: { x: 0, y: 5, z: 0 },   // 5m up, mid-flight
+    feetY: -1,
+    verticalVelocity: 0,
+    grounded: true,
+    radius: 0.5,
+  }, over);
+}
+
+test('moveWithCollisions does NOT touch position.y (a deployable is not a player)', () => {
+  const arena = { colliders: [], group: { userData: {} } };
+  const d = makeDeployable({ position: { x: 0, y: 5, z: 0 } });
+
+  moveWithCollisions(d, 2.0, 0, arena);
+
+  near(d.position.x, 2.0, 1e-6, 'the generic mover must still MOVE it');
+  near(d.position.y, 5, 1e-9,
+    'moveWithCollisions wrote position.y — the eye-height rule is back in the generic mover');
+});
+
+test('LEVITATION: grapple-pulling a Command Center does not lift it to head height', () => {
+  // The exact scenario worker-2 hit. A CC sits on the deck; something drags it 3m sideways.
+  const arena = { colliders: [], group: { userData: {} } };
+  const cc = makeDeployable({ position: { x: 0, y: -1, z: 0 }, feetY: -1 });
+
+  moveWithCollisions(cc, 3.0, 0, arena);
+
+  assert(cc.position.y < -1 + 1e-6,
+    `the Command Center rose to y=${cc.position.y} — it is floating at eye height`);
+});
+
+test('movePlayerWithCollisions DOES restore the player eye invariant', () => {
+  const arena = { colliders: [], group: { userData: {} } };
+  const p = makePlayer({ position: { x: 0, y: 0, z: 0 }, feetY: -1 });
+
+  movePlayerWithCollisions(p, 2.0, 0, arena);
+
+  near(p.position.y, p.feetY + EYE_HEIGHT, 1e-9,
+    'the player mover must put the origin back at eye height above the feet');
+});
+
+test('the player mover still collides — it is the generic one plus a y-rule, not a shortcut', () => {
+  const wall = { min: { x: 2.0, y: -1, z: -5 }, max: { x: 2.5, y: 2.5, z: 5 } };
+  const arena = { colliders: [wall], group: { userData: {} } };
+  const p = makePlayer({ position: { x: 0, y: 0, z: 0 }, feetY: -1 });
+
+  movePlayerWithCollisions(p, 2.5, 0, arena);
+
+  assert(p.position.x < 2.0, 'the player mover skipped collision resolution');
+  near(p.position.y, p.feetY + EYE_HEIGHT, 1e-9, 'and it still owes the eye invariant');
 });
 
 // ===================================================================================
