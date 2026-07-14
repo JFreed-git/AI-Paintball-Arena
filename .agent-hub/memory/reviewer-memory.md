@@ -11,9 +11,15 @@ fresh: you cannot vouch for me. Say so plainly rather than reporting a clean NO.
 
 ---
 
-## THE TIP — `f631143` (integration/fix-batch-1). Worktree: `../AI-Paintball-Arena-integration`.
-*(was 62cbb1d; f631143 anchors the review artifacts + adds verify-merge-integrity.sh. Additive only —
-`agent-hub` is 0x in index.html/dev.html/build.js. npm test exit 0, read as an EXIT CODE.)*
+## THE TIP — `66a96cf` (integration/fix-batch-1). Worktree: `../AI-Paintball-Arena-integration`.
+*(62cbb1d -> f631143 anchored the review artifacts + added verify-merge-integrity.sh -> 66a96cf anchored
+THIS BATON. Additive only — `agent-hub` is 0x in index.html/dev.html/build.js, so the game the operator
+plays is byte-identical. npm test EXIT 0 and merge-integrity EXIT 0 on 66a96cf, both read as exit codes.)*
+
+**THIS FILE IS NOW TRACKED at `.agent-hub/memory/reviewer-memory.md` (force-added past .gitignore:3).**
+The copy in the operator's working tree is the LIVE one you edit; the tracked copy is the durable
+snapshot. **When you update this baton, re-copy it into `../AI-Paintball-Arena-integration` and commit,
+or the anchor goes stale and you are back to one copy in an ignored directory.**
 
 ---
 
