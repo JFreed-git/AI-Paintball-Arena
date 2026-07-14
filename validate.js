@@ -850,6 +850,10 @@ async function setupPage(browser, port) {
 
 // ── Section D3: Per-Hero Smoke Test ──
 
+// THE single source of the inputs the per-hero net drives. Its coverage detail is derived from this
+// list, so the line cannot claim an ability key the net stopped pressing. (Task 084)
+var HERO_NET_ABILITY_KEYS = ['ability1', 'ability2', 'ability3', 'secondaryDown'];
+
 async function testHero(page, collectedErrors, heroId) {
   var beforeCount = collectedErrors.length;
 
@@ -903,7 +907,7 @@ async function testHero(page, collectedErrors, heroId) {
   });
 
   // Simulate each ability key
-  var abilityKeys = ['ability1', 'ability2', 'ability3', 'secondaryDown'];
+  var abilityKeys = HERO_NET_ABILITY_KEYS;
   for (var k = 0; k < abilityKeys.length; k++) {
     await page.evaluate(function(key) {
       if (typeof INPUT_STATE !== 'undefined') {
@@ -1025,6 +1029,23 @@ async function testFFABoot(browser, port) {
   }
 }
 
+// THE single source of what the FFA net drives. The boot call, the coverage line, and any prose
+// about this net all read from THIS object — none of them may restate it.
+//
+// Task 084: the coverage line used to be hand-typed as 'boot + 60 frames with 1 bot' and the comment
+// below it said "a single AI bot", while the code booted THREE on the real Arena map and armed a live
+// round (077 changed the config and neither sentence followed). The typed claim was printed directly
+// ABOVE the console line that emits the DERIVED truth (lastTs, bodies moved) — two lines apart,
+// disagreeing, every run, and no one saw it, because a typed claim reads exactly like a derived one.
+var FFA_NET_CONFIG = {
+  mapName: 'Arena',   // the REAL arena (8 spawns) — not the degenerate 2-spawn '__default__' fallback
+  aiConfigs: [
+    { hero: 'marksman', difficulty: 'Easy', team: 0 },
+    { hero: 'brawler',  difficulty: 'Easy', team: 0 },
+    { hero: 'slicer',   difficulty: 'Easy', team: 0 }
+  ]
+};
+
 async function runFFABoot(page, collectedErrors) {
   var beforeCount = collectedErrors.length;
 
@@ -1044,18 +1065,18 @@ async function runFFABoot(page, collectedErrors) {
   // DO NOT print a cause here. Report what happened and let the person with the debugger find why.
   await page.mouse.click(10, 10);
 
-  // Boot a solo FFA host with a single AI bot. No existingSocket -> startFFAHost opens its
-  // own socket to the running server and createRoom's the room, then startFFASession spawns
-  // the bot (alive: true) and starts the requestAnimationFrame tick loop.
-  var booted = await page.evaluate(function () {
+  // Boot an FFA host with FFA_NET_CONFIG's bots. No existingSocket -> startFFAHost opens its own
+  // socket to the running server and createRoom's the room, then startFFASession spawns the bots
+  // (alive: true) and starts the requestAnimationFrame tick loop. Bot count and map: read the object.
+  var booted = await page.evaluate(function (cfg) {
     try {
       if (typeof window.startFFAHost !== 'function') return { ok: false, reason: 'startFFAHost not exposed' };
-      window.startFFAHost('VALIDATE_FFA', { mapName: 'Arena', aiConfigs: [{ hero: 'marksman', difficulty: 'Easy', team: 0 }, { hero: 'brawler', difficulty: 'Easy', team: 0 }, { hero: 'slicer', difficulty: 'Easy', team: 0 }] });
+      window.startFFAHost('VALIDATE_FFA', cfg);
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: e && e.message ? e.message : String(e) };
     }
-  });
+  }, FFA_NET_CONFIG);
   if (!booted.ok) {
     return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA host failed to start: ' + booted.reason }] };
   }
@@ -1153,7 +1174,9 @@ async function runFFABoot(page, collectedErrors) {
     errors: newErrors,
     ticked: Math.round(tsAfter - tsBefore),
     moved: movedCount,
-    bodies: posBefore.length
+    bodies: posBefore.length,
+    map: FFA_NET_CONFIG.mapName,              // derived, so the coverage line cannot drift from the run
+    bots: FFA_NET_CONFIG.aiConfigs.length
   };
 }
 
@@ -1395,6 +1418,93 @@ function checkNoBareWaitForFunction() {
   }
 }
 
+// Split a call's argument list on TOP-LEVEL commas only — commas inside nested (), [], {} or inside a
+// string literal are part of an argument, not separators. `'a, b'` and `[1, 2]` are ONE argument each.
+function splitTopLevelArgs(callWithParens) {
+  var inner = callWithParens.replace(/^\(/, '').replace(/\)$/, '');
+  var args = [], depth = 0, quote = null, cur = '';
+  for (var i = 0; i < inner.length; i++) {
+    var c = inner[i];
+    if (quote) {
+      cur += c;
+      if (c === '\\') { if (i + 1 < inner.length) { cur += inner[++i]; } continue; }
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; cur += c; continue; }
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    if (c === ',' && depth === 0) { args.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  if (cur.trim() !== '') args.push(cur);
+  return args.map(function (a) { return a.trim(); });
+}
+
+// TASK 084 — THE GATE. A recordCoverage() detail may NOT be a hand-typed string literal.
+//
+// The leader's ruling after thirty hours: "STOP WRITING RULES AND START WRITING GATES." A rule that
+// says "don't type coverage claims" is a rule four of us would break by Tuesday — we broke the
+// most-published standard in this repo four times in one night while quoting it at each other. So the
+// slot is closed mechanically. The author cannot type a justification, because the suite will not run.
+//
+// SCOPE — the third argument only. The `system` name is a label (typed, fine) and `exercised` must be
+// a boolean or an expression. The DETAIL is the slot where a human explains what the run did or why a
+// gap is acceptable, and that is precisely the sentence that goes stale in the flattering direction
+// and then defends the bug. Derive it from the run, or omit it (prints UNDECLARED).
+//
+// WHY A STATIC SCAN AND NOT A RUNTIME THROW: a throw only fires on a line that EXECUTES. Two of the
+// three lies lived in the `--tier1` early-return, which a full run never reaches, and the third lived
+// behind a browser boot. A gate you can dodge by not entering a branch is not a gate. This reads the
+// SOURCE, so every call site is judged whether it runs today or not.
+function checkNoTypedCoverageDetails() {
+  var rel = 'validate.js';
+  var abs = path.join(ROOT, rel);
+  if (!fs.existsSync(abs)) return;
+  var src = stripComments(fs.readFileSync(abs, 'utf8'));   // a comment quoting a lie is not a lie
+  var CALL_RE = /recordCoverage\s*\(/g;                    // the CALL, not the word (Standard 45)
+  var m;
+  while ((m = CALL_RE.exec(src)) !== null) {
+    var idx = m.index;
+    var open = src.indexOf('(', idx);
+    if (open === -1) break;
+    var call = scanCallBlock(src, open);
+    CALL_RE.lastIndex = open + call.length;
+
+    // Skip the declaration itself: `function recordCoverage(system, exercised, detail)`.
+    if (/function\s+$/.test(src.slice(Math.max(0, idx - 12), idx))) continue;
+
+    var args = splitTopLevelArgs(call);
+    if (args.length < 3) continue;              // no detail argument at all — this is the good shape
+    var detail = args[2];
+
+    // The test is CONSTANT-ness, not literal-SHAPE. A detail is legitimate iff it reads something the
+    // run measured; it is a lie-in-waiting iff it is fixed at authoring time. Shape-matching a single
+    // quoted string would have left two doors open, and I would rather close them now than discover
+    // which one somebody walks through:
+    //    `costs $5`            — a template literal with a bare $ and no interpolation: still constant
+    //    'boot + ' + '60 bots' — two literals concatenated: still constant, and a one-character dodge
+    // So: an interpolated template is derived; otherwise strip every string literal and see whether
+    // anything that could READ the run survives. If only quotes, whitespace and '+' remain, nothing
+    // in this expression can ever change, which is precisely the property that makes it go stale.
+    if (detail.indexOf('${') !== -1) continue;                                    // interpolated -> derived
+    var withoutStrings = detail.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '');
+    if (!/^[\s+]*$/.test(withoutStrings)) continue;                               // reads the run -> derived
+    if (detail.replace(/['"`\s+]/g, '') === '') continue;                         // '' — the "say nothing" form
+
+    var line = src.slice(0, idx).split('\n').length;
+    addError({
+      category: 'typed-coverage-detail',
+      message: rel + ':' + line + ' passes a HAND-TYPED string as a recordCoverage() detail: ' + detail,
+      file: abs,
+      line: line,
+      expected: 'a detail DERIVED from the run (built from values the run measured), or NO third argument at all — an omitted detail prints UNDECLARED',
+      found: 'a string literal, which reads nothing from the run and so can never go out of date — it can only become wrong',
+      hint: 'Three of these shipped, and all three were false in the flattering direction. "no net exercises it" sat on `pointer lock` while the FFA net tripped over that very bug on EVERY run, and called the crash that started this whole batch "benign". "boot + 60 frames with 1 bot" described a net that stopped existing at task 077 — it drives 3 bots on the real Arena and arms a live round — and it printed two lines above the console output that emits the derived truth. A typed claim reads exactly like a derived one, which is why nobody saw it. Standard 51: the run emits, the author does not type.'
+    });
+  }
+}
+
 // ── Section E3: coverage inventory (Standard 32) ──
 // "A green with no inventory is a green you cannot audit." The exit-code scheme (RED / BLOCKED)
 // speaks only about the checks that RAN. It is structurally silent about what was NEVER TESTED —
@@ -1404,6 +1514,31 @@ function checkNoBareWaitForFunction() {
 // a printed LIST: what the runner exercised, and, as loudly, what it did NOT. A human reading
 // "FFA: NOT exercised" next to a green suite catches the gap in one second.
 var coverage = [];
+// Task 084 — A COVERAGE DETAIL MAY NEVER BE A HAND-TYPED STRING. Enforced by
+// checkNoTypedCoverageDetails(), a static scan of THIS FILE's own source (below).
+//
+// Three typed details shipped on the tip, and all three were false in the flattering direction:
+//     recordCoverage('pointer lock', false, 'no net exercises it');
+//     recordCoverage('pointer lock', false, 'no net exercises it (also the source of a benign
+//                                            boot pageerror)');
+//     recordCoverage('FFA multiplayer mode …', ffaResult.ok, 'boot + 60 frames with 1 bot');
+//
+// The FFA net exercised pointer lock on EVERY run — it is the only instrument that ever caught it —
+// and that "benign" pageerror was the founding-class bug itself: nine raw requestPointerLock() calls,
+// three in the primary game mode (task 081). So the file that decides what "green" means carried a
+// hand-typed note telling the next reader that the bug it had just caught was fine. And the FFA line
+// described a net that stopped existing at 077 (it drives THREE bots on the real Arena and arms a
+// live round) — printed two lines above the console output that emits the derived truth.
+//
+// A typed coverage claim does not merely go STALE. It goes stale in the FLATTERING direction and then
+// DEFENDS THE BUG, because "someone already looked at this and it's fine" is why it survived. This is
+// Standard 51 (the run emits; the author never types) and Standard 63 (a comment is not a caller)
+// meeting in the worst possible place.
+//
+// Correcting the three strings would only invite a fourth. So the SLOT is closed: a detail must be
+// built from the run, or omitted — an omitted one prints UNDECLARED. Because no literal can survive
+// the gate, EVERY detail that reaches the printer is derived by construction, which is what makes it
+// safe to print at all.
 function recordCoverage(system, exercised, detail) {
   coverage.push({ system: system, exercised: !!exercised, detail: detail || '' });
 }
@@ -1489,6 +1624,21 @@ function printCoverageAbsenceGrep() {
 //   * a net that prints NO coverage line at all — an UNAUDITED hole. "A net that reports no coverage
 //     and a net that doesn't exist look identical to the gate": we surface it loudly instead.
 var netDeclarations = [];   // { path, ran, ok, decl:{modes,roles,heroes,maps,net}|null }
+
+// A coverage detail for a set of suites, DERIVED from what those suites actually emitted this run:
+// their own COVERAGE NET=[…] assertion names, counted. It replaces hand-typed provenance strings like
+// 'worker-3 vm suites over real physics.js' — which named an author instead of a measurement, and
+// would have kept saying it after the last of those suites was deleted. (Task 084)
+function netSuiteDetail(suitePaths) {
+  var ran = [], assertions = 0;
+  netDeclarations.forEach(function (d) {
+    if (suitePaths.indexOf(d.path) === -1 || !d.ran) return;
+    ran.push(d.path);
+    if (d.decl && d.decl.net) assertions += d.decl.net.length;
+  });
+  if (!ran.length) return '';                                  // nothing ran -> UNDECLARED, not a story
+  return assertions + ' assertion(s) over ' + ran.length + ' suite(s): ' + ran.join(', ');
+}
 function parseCoverageDecl(stdout) {
   var lines = String(stdout == null ? '' : stdout).split('\n');
   var line = null;
@@ -1640,6 +1790,12 @@ function printCoverageAggregator() {
   console.log('');
 }
 
+// Set by the RUN (not typed per line) when a whole tier is skipped, so the ONE derivable reason an
+// axis is undeclared is emitted once by the machine instead of six times by an author. The six
+// copies of 'tier-2 only; not run under --tier1' were true today; the two beside them were not, and
+// they were indistinguishable to the reader. Uniform, machine-emitted, or nothing. (Task 084)
+var coverageTierSkipNote = '';
+
 function printCoverageInventory() {
   console.log('── Coverage inventory ──');
   console.log('  A green with no inventory is a green you cannot audit.\n');
@@ -1649,11 +1805,19 @@ function printCoverageInventory() {
     console.log('  exercised      ' + did[i].system + (did[i].detail ? ' — ' + did[i].detail : ''));
   }
   for (var j = 0; j < didnt.length; j++) {
-    console.log('  NOT EXERCISED  ' + didnt[j].system + (didnt[j].detail ? ' — ' + didnt[j].detail : ''));
+    // UNDECLARED, or a DERIVED measurement — never a hand-typed reason. checkNoTypedCoverageDetails()
+    // is what makes that a guarantee rather than a hope: no string literal can reach this line, so a
+    // detail here was necessarily built from the run (e.g. "0 hero(es) available"). What CANNOT appear
+    // is the thing that used to: a sentence an author wrote about why the gap was fine.
+    console.log('  NOT EXERCISED  ' + didnt[j].system + ' — ' + (didnt[j].detail || 'UNDECLARED'));
   }
   if (didnt.length) {
+    if (coverageTierSkipNote) console.log('\n  ' + coverageTierSkipNote);
     console.log('\n  ⚠ ' + didnt.length + ' system(s) NOT EXERCISED — this suite is green ONLY about the exercised set above.');
     console.log('    NOT EXERCISED is not a pass; it is a question nobody asked. The frame-one crash lived here.');
+    console.log('    UNDECLARED means NO net in this run declared coverage of it. It does NOT mean fine.');
+    console.log('    (These lines used to carry hand-typed reasons. Two called the pointer-lock bug');
+    console.log('     "benign" and "not exercised" while the FFA net was tripping over it every run.)');
   }
   console.log('');
   // Standard 39: derive the product's mode × match-flag vocabulary and flag what no net touches.
@@ -1729,6 +1893,15 @@ async function main() {
   tier1Errors += clockErrors;
   console.log('  Tier-1 net purity: no wall-clock APIs in pure-Node nets' + (clockErrors ? ', ' + clockErrors + ' error(s)' : ' OK'));
 
+  // Task 084: this file grades the game, so it is graded first — and by itself. A hand-typed coverage
+  // detail is how the runner ended up calling the founding-class bug "benign".
+  errorsBefore = errors.length;
+  checkNoTypedCoverageDetails();
+  var typedCovErrors = errors.length - errorsBefore;
+  tier1Checks++;
+  tier1Errors += typedCovErrors;
+  console.log('  Coverage details derived, not typed' + (typedCovErrors ? ', ' + typedCovErrors + ' error(s)' : ' OK'));
+
   // Run the committed tier-1 nets (worker-3 physics contract + worker-4 input). Pure Node, sub-second,
   // load-immune — they run in tier-1 even under --tier1. Explicit paths, trust exit codes.
   errorsBefore = errors.length;
@@ -1745,22 +1918,29 @@ async function main() {
   checkCoverageDeclarations();
   tier1Errors += (errors.length - errorsBefore);
 
-  // Coverage inventory — what the tier-1 nets actually exercised.
-  var physicsGreen = t1results['tests/physics-collision.test.js'] && t1results['tests/physics-invariants.test.js'] && t1results['tests/physics-pointclear.test.js'];
-  recordCoverage('physics engine contract (collision / invariants / point-clear)', physicsGreen, 'worker-3 vm suites over real physics.js');
-  recordCoverage('input keymap parsing / sparse-delta format', t1results['test-input.js'], 'worker-4 test-input.js (vm)');
+  // Coverage inventory — what the tier-1 nets actually exercised. The suite lists are FILTERED from
+  // TIER1_NET_SUITES rather than retyped, so a fourth physics suite joins this axis by existing. (The
+  // filter greps our OWN filenames — a namespace we control — not the product's vocabulary.)
+  var physicsSuites = TIER1_NET_SUITES.filter(function (p) { return /physics/.test(p); });
+  var inputSuites   = TIER1_NET_SUITES.filter(function (p) { return /input/.test(p); });
+  var physicsGreen  = physicsSuites.length > 0 && physicsSuites.every(function (p) { return t1results[p]; });
+  var inputGreen    = inputSuites.length > 0 && inputSuites.every(function (p) { return t1results[p]; });
+  recordCoverage('physics engine contract (collision / invariants / point-clear)', physicsGreen, netSuiteDetail(physicsSuites));
+  recordCoverage('input keymap parsing / sparse-delta format', inputGreen, netSuiteDetail(inputSuites));
 
   console.log('');
 
   if (tier1Only) {
     // On --tier1 the whole browser tier is skipped: everything it would have exercised is, honestly,
     // NOT exercised this run. Say so — a green --tier1 must not read as "the game is fine".
-    recordCoverage('FFA multiplayer mode (host tick + bots)', false, 'tier-2 only; not run under --tier1');
-    recordCoverage('Training Range (per-hero fire + abilities)', false, 'tier-2 only; not run under --tier1');
-    recordCoverage('hero roster driven in a live game', false, 'tier-2 only; not run under --tier1');
-    recordCoverage('scene / overlay cleanup on exit', false, 'tier-2 only; not run under --tier1');
-    recordCoverage('pointer lock', false, 'no net exercises it');
-    recordCoverage('HUD / scoreboard', false, 'no net exercises it');
+    coverageTierSkipNote = 'The browser tier did not run (--tier1). Every axis above is UNDECLARED ' +
+                           'for THIS run — that is a smaller claim than a full run makes, not a safer one.';
+    recordCoverage('FFA multiplayer mode (host tick + bots)', false);
+    recordCoverage('Training Range (per-hero fire + abilities)', false);
+    recordCoverage('hero roster driven in a live game', false);
+    recordCoverage('scene / overlay cleanup on exit', false);
+    recordCoverage('pointer lock', false);
+    recordCoverage('HUD / scoreboard', false);
     printCoverageInventory();
     printResults(tier1Errors, 0, startTime);
     process.exit(tier1Errors > 0 ? 1 : 0);
@@ -1808,7 +1988,9 @@ async function main() {
       var hid = heroIds[hi];
       tier2Checks++;
       var result = await testHero(page, collectedErrors, hid);
-      recordCoverage('hero driven in a live game: ' + hid, result.ok, 'Training Range fire + abilities');
+      recordCoverage('hero driven in a live game: ' + hid, result.ok,
+        result.ok ? ('Training Range: fire + ' + HERO_NET_ABILITY_KEYS.length + ' ability key(s) driven (' +
+                     HERO_NET_ABILITY_KEYS.join(', ') + ')') : '');
       if (result.ok) {
         console.log('  Hero ' + hid + ': fire + abilities OK');
       } else {
@@ -1832,13 +2014,20 @@ async function main() {
       }
     }
 
-    // FFA boot smoke test — exercises modeFFA.js + the host tick loop with a live bot.
+    // FFA live-round net — exercises modeFFA.js + the host tick loop with live bots.
     tier2Checks++;
     console.log('');
     var ffaResult = await testFFABoot(browser, port);
-    recordCoverage('FFA multiplayer mode (host tick + AI bot)', ffaResult.ok, 'boot + 60 frames with 1 bot');
+    // DERIVED, never typed: every number below comes from the run that just happened. The string this
+    // replaced ('boot + 60 frames with 1 bot') described a net that had not existed since 077.
+    recordCoverage('FFA multiplayer mode (live round: host tick + AI bots)', ffaResult.ok,
+      ffaResult.ok
+        ? (ffaResult.bots + ' bots on map "' + ffaResult.map + '", round LIVE, host tick +' +
+           ffaResult.ticked + 'ms, ' + ffaResult.moved + '/' + ffaResult.bodies + ' bodies moved')
+        : '');
     if (ffaResult.ok) {
-      console.log('  FFA LIVE ROUND: host + AI bot OK — round went live, host tick RAN (lastTs +' +
+      console.log('  FFA LIVE ROUND: host + ' + ffaResult.bots + ' AI bots on "' + ffaResult.map +
+                  '" OK — round went live, host tick RAN (lastTs +' +
                   ffaResult.ticked + 'ms), ' + ffaResult.moved + '/' + ffaResult.bodies + ' bodies MOVED');
     } else {
       tier2Errors += ffaResult.errorCount;
@@ -2084,10 +2273,11 @@ async function main() {
     }
   }
 
-  // Systems no net exercises today — stated so a green can be audited, not just trusted.
-  recordCoverage('pointer lock', false, 'no net exercises it (also the source of a benign boot pageerror)');
-  recordCoverage('HUD / scoreboard / kill feed', false, 'no net exercises it');
-  recordCoverage('settings / input-remap UI', false, 'no net exercises it');
+  // Axes no net DECLARES today — stated so a green can be audited, not just trusted. No reasons here:
+  // the last reason written on this line called the founding-class bug benign. (Task 084)
+  recordCoverage('pointer lock', false);
+  recordCoverage('HUD / scoreboard / kill feed', false);
+  recordCoverage('settings / input-remap UI', false);
 
   console.log('');
   printCoverageInventory();
