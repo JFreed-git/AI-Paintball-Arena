@@ -6,7 +6,7 @@
 //
 // Usage (from a checkout with node_modules): /opt/homebrew/bin/node tools/verify-harness-server.js
 const net = require('net');
-const { findFreePort, startServer, stopServer } = require('../tests/harness-server.js');
+const { findFreePort, startServer, stopServer, waitFor } = require('../tests/harness-server.js');
 
 function squat(port) {
   return new Promise(function (resolve) {
@@ -43,6 +43,30 @@ function squat(port) {
   }
   squatter.close();
 
-  console.log('\n' + (fails === 0 ? 'harness-server: BOTH CONTROLS PASS' : fails + ' control(s) FAILED'));
+  // waitFor — resolves the instant the POST-CONDITION is true, not on a clock.
+  try {
+    var n = 0;
+    await waitFor(function () { return ++n >= 3; }, { intervalMs: 5, timeoutMs: 2000, label: 'counter reaches 3' });
+    console.log('PASS — waitFor resolved when the post-condition became true (after ' + n + ' polls, no fixed sleep)');
+  } catch (e) {
+    fails++;
+    console.log('FAIL — waitFor did not resolve on a condition that became true: ' + e.message);
+  }
+
+  // waitFor — throws a NAMED error on a condition that never becomes true (a ceiling, not a hang).
+  try {
+    await waitFor(function () { return false; }, { intervalMs: 5, timeoutMs: 60, label: 'never-true sentinel' });
+    fails++;
+    console.log('FAIL — waitFor resolved for a condition that is always false');
+  } catch (e) {
+    if (e.message.indexOf('never-true sentinel') !== -1) {
+      console.log('PASS — waitFor threw a named timeout for an unmet condition: "' + e.message + '"');
+    } else {
+      fails++;
+      console.log('FAIL — waitFor threw, but without the label: ' + e.message);
+    }
+  }
+
+  console.log('\n' + (fails === 0 ? 'harness-server: ALL CONTROLS PASS' : fails + ' control(s) FAILED'));
   process.exit(fails ? 1 : 0);
 })().catch(function (e) { console.error('HARNESS ERROR', e); process.exit(2); });

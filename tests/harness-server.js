@@ -143,9 +143,56 @@ function stopServer(child) {
   });
 }
 
+// waitFor — poll the POST-CONDITION, never the clock. This is the primitive that replaces every
+// hand-rolled `await sleep(2500)` readiness gate in the nets (task 070). A fixed sleep is a proxy
+// for readiness that isn't even correlated with readiness — only with the wall clock — so on a busy
+// box it fires before the thing is ready and the net cries wolf. waitFor asks the real question
+// ("does the player entity exist?") and returns the instant it's true, so it is LOAD-IMMUNE BY
+// CONSTRUCTION: a slow box just means more poll iterations, never a false result.
+//
+// The timer here is the ONLY legitimate one in a net's readiness path, and it is a CEILING (a named
+// rejecter for a genuinely-stuck condition), not a delay a caller proceeds through. Because this
+// lives in the shared module, the nets themselves stay timer-free — which the tier-1 sleep-ban
+// enforces (harness-server.js is the single exemption).
+//
+//   await waitFor(() => somethingSync, { timeoutMs, label });
+//   await waitFor(async () => await page.evaluate(() => window.ready === true), { label: 'game ready' });
+//
+// predicate: () => boolean | Promise<boolean>. Thrown/rejected predicates count as "not yet".
+// Ceiling defaults generous (30s) because on today's 3-crew box even a legitimate start ran ~10s;
+// callers pass their own for slower conditions (puppeteer cold-start exceeded 30s at load 40).
+function waitFor(predicate, opts) {
+  opts = opts || {};
+  var timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : 30000;
+  var intervalMs = typeof opts.intervalMs === 'number' ? opts.intervalMs : 100;
+  var label = opts.label || 'condition';
+  var start = Date.now();
+  return new Promise(function (resolve, reject) {
+    function poll() {
+      Promise.resolve().then(predicate).then(function (ok) {
+        if (ok) { resolve(); return; }
+        if (Date.now() - start >= timeoutMs) {
+          reject(new Error('waitFor timed out after ' + timeoutMs + 'ms waiting for: ' + label));
+          return;
+        }
+        setTimeout(poll, intervalMs);
+      }, function () {
+        // predicate threw/rejected — treat as "not ready yet", keep polling until the ceiling.
+        if (Date.now() - start >= timeoutMs) {
+          reject(new Error('waitFor timed out after ' + timeoutMs + 'ms waiting for: ' + label + ' (predicate kept throwing)'));
+          return;
+        }
+        setTimeout(poll, intervalMs);
+      });
+    }
+    poll();
+  });
+}
+
 module.exports = {
   findFreePort: findFreePort,
   startServer: startServer,
   stopServer: stopServer,
+  waitFor: waitFor,
   REPO_ROOT: REPO_ROOT
 };
