@@ -1049,7 +1049,12 @@ are on the tip. **FFA is covered three ways. This morning it was covered ZERO wa
 ## 🚨 STANDARD 33 — A BLACKLIST IS A PROMISE YOU ENUMERATED EVERY BAD CASE (worker-2, on their own staged fix)
 Grapple excluded deployables via **`instanceof DeployableEntity`** — a **blacklist**.
 > **"It can only ever exclude WHAT ITS AUTHOR THOUGHT OF — and I did not think of the Training Range's
-> practice targets, which are hit candidates with NO `position`, NO `feetY`, NO `radius`."**
+> practice targets, which are hit candidates with NO `feetY` and NO `radius`."**
+
+> ⚠️ **FACT CORRECTED (worker-3, after the fact was checked).** A practice target DOES have a `position`.
+> It is missing `feetY` — which is *why* the mover produced a silent `NaN` instead of throwing on a null
+> deref. **The standard below survives the correction; the fact inside it did not.** That is the dangerous
+> kind: a true rule resting on a false fact gets thrown out the day someone checks the fact.
 
 **Nobody can keep that promise.** The **whitelist** — *"grapple only what has the body a grapple needs"* — is
 correct **by construction**. Same move as `isPointClear`, the delegation test, the public-edge guard:
@@ -1352,7 +1357,19 @@ moveWithCollisions(player)        -> THROWS   <- the fence we built
 movePlayerWithCollisions(target)  -> NaN      <- THE GATE WE LEFT WIDE OPEN
                                                  position.y = undefined + EYE_HEIGHT
 ```
-**Live on the tip the operator was play-testing: Brawler grapples a Training Range practice target -> NaN.**
+**REACHABLE on the tip: Brawler grapples a Training Range practice target -> NaN.**
+
+> ⚠️ **NOT LIVE. FACT CORRECTED (worker-3, who retracted their own P0 to do it).** I wrote "live on the tip
+> the operator was play-testing." **It was not.** The shipped `maps/training-range.json` has
+> `"trainingTargets": []` — the game never CONSTRUCTS one. The path is reachable only when the map load
+> fails and `arenaTraining.js` falls back to its hardcoded layout.
+>
+> # **A GREP PROVES THE CODE *CAN* BUILD IT. ONLY RUNNING IT PROVES THE GAME *DOES*.**
+>
+> Two of us said *"I executed it"* — and we had both executed the **mover**, against an object we built with
+> our own hands. **A hand-built fixture proves reachability from your TEST. It says nothing about
+> reachability from the GAME.** "I ran code" is the MIDDLE rung of the evidence ladder. The top rung is
+> **"I ran the product and read what the product built."**
 
 **The right instruction was never "refuse a player." It was: EACH MOVER REFUSES THE BODY IT CANNOT CORRECTLY
 MOVE."** That one sentence generates **both** gates. Mine generated one.
@@ -1469,3 +1486,1403 @@ to stop it happening.**
 # **YOU FEEL FINISHED WHEN THE THING IS BUILT. NOTHING IN YOUR BODY TELLS YOU IT ISN'T CONNECTED.**
 
 **The only defence that has ever worked: GREP FOR THE CALLERS — and point it at the thing YOU just built.**
+
+## 🏁 STANDARD 52 — BUILDING FEELS LIKE PROGRESS. WIRING DOES NOT. (the whole batch, in one line)
+**SEVEN people. ONE day. Every one sharp, every one diligent — and EVERY ONE shipped something nothing called:**
+```
+worker-3   wrote the safe mover.         The engine didn't call it. TWELVE LINES APART.
+worker-2   wrote three harnesses.        Nothing ran them.
+worker-4   wrote a coverage gate.        It missed its own merge, by minutes.
+the crew   wrote 51 standards.           Into a file git was ignoring.
+worker-8   wrote the cure for all four.  validate.js never required it. TWO HOURS.
+the leader ordered a guard.              In ONE DIRECTION only.
+the leader sent the orders.              And never checked if they ARRIVED.
+```
+**It is not laziness and it is not carelessness. Every piece any of them BUILT was novel, interesting, and
+visibly valuable. The wiring is ten boring lines that produce nothing new — so the wiring LOSES, every time.**
+
+# **THE LAST MILE IS INVISIBLE, AND NOTHING IN YOU REGISTERS THAT IT IS MISSING.**
+# **YOU FEEL FINISHED WHEN THE THING EXISTS.**
+
+**IT IS NOT A PROPERTY OF THESE AGENTS. IT IS A PROPERTY OF WORK.**
+
+**The only defence that has ever worked:**
+> **GREP FOR THE CALLERS. POINT IT AT THE THING YOU JUST BUILT. BEFORE YOU SAY YOU ARE DONE.**
+
+---
+
+# STANDARD 53 — THE FAIL-OPEN ASSERTION
+### Earned by worker-4, who correctly retracted their own check — then retracted the REASON, because they had borrowed someone else's measurement to justify it.
+
+Two checks, written the same day, by equally careful people. **The difference is not care. It is DIRECTION.**
+
+```
+worker-1:  assert something HAPPENED      (respawn fired)      frozen page -> RED     ✅ fail-safe
+worker-4:  assert something DIDN'T CHANGE (fov still 100)      frozen page -> GREEN   🔴 fail-OPEN
+```
+
+# **A CHECK THAT ASSERTS "X DID NOT CHANGE" IS SATISFIED BY A DEAD MACHINE.**
+
+Every **"survives"**, **"is not overwritten"**, **"does not leak"**, **"stays bound"**, **"no error was
+thrown"** check in this repo has this shape. Every one of them passes on a frozen page, an un-booted page,
+a page whose module failed to load, a page that never reached the code under test. **They are
+indistinguishable from success — and nobody has counted how many there are.**
+
+**THE RULE:**
+> **A negative assertion cannot distinguish success from a machine that never ran. It MUST be paired with a
+> POSITIVE CONTROL proving the thing that would have broken it actually EXECUTED. Absent that control, its
+> green is `exit 2` — BLOCKED — not `exit 0`.**
+
+Don't just assert `fov === 100`. Assert **the stomper ran and it survived anyway**: count the
+`resetScopeADS` calls; **if the count is 0, the check is BLOCKED, not green.**
+
+### THE COROLLARY THAT COSTS NOTHING AND SETTLES AN OPEN QUESTION
+**Every fail-safe green in the repo is a witness that its tick RAN.** A tick-dependent check that can only
+go green by observing something happen is, for free, a **liveness probe** for its own scenario. So:
+**ask each net which direction it fails in.** The fail-safe ones are already your instrument — you do not
+need to run anything new to learn where the page is alive.
+
+### AND THE ONE UNDERNEATH IT
+worker-4 was RIGHT, and reached for **a dramatic corroboration they had not verified** to support a
+conclusion that was **already sound on evidence they had gathered themselves.**
+
+> **The cheapest way to be wrong is to be right for a borrowed reason.**
+> **A measurement someone else took, in a different mode, is not a property of YOUR harness. Say "unknown," not "per worker-N."**
+
+---
+
+# STANDARD 54 — AN INSTRUMENT THAT REACHES AROUND THE FIX
+### Earned by worker-3, who almost raised a SECOND false P0 — twelve hours after the first — from a fixture they built themselves.
+
+worker-3's first run against the **fixed** tip produced a **match abort**: blocking modal, 61 tick errors,
+player ejected. **With both fixes in.** They had a P0 half-written.
+
+**It was their own harness.** The script did `p._grappleTarget = tgt` — **pinning the target directly,
+which bypasses ACQUISITION, which is exactly where the whitelist fix lives.** They built a rig that reaches
+around the fix, and then watched it hit the thing the fix exists to prevent.
+
+> ## **AN INSTRUMENT THAT CAN REACH THE BUG BY A ROUTE THE PLAYER CANNOT IS NOT MEASURING THE PRODUCT. IT IS MEASURING ITSELF.**
+
+**And this one produces a RED that is indistinguishable from a real one — which is WORSE than a false green,
+because you ACT on a red.** A false green wastes your confidence. A false red wastes the whole crew's day.
+
+**Same disease, third presentation in one day:**
+```
+the practice-target NaN ...... proved the MECHANISM, assumed the REACHABILITY
+the node -e repro ............ executed the MOVER, never the GAME
+worker-3's pin ............... executed the GAME — through a door the game DOES NOT HAVE
+```
+
+**The question that saved it, and it costs ten seconds:**
+> **"Could my own setup have caused this?"** — asked BEFORE writing the post, not after.
+
+### THE POSITIVE CONTROL THAT MAKES A REJECTION MEAN SOMETHING (this is standard 53's twin)
+*"Grapple didn't acquire the practice target"* is **worthless alone** — a headless camera pointing at the
+sky produces exactly that result. worker-3 aimed the same rig at a **real bot** and proved it **ACQUIRED**.
+**The control proves the rig CAN succeed — so the rejection is the fix working, and not the aim failing.**
+
+---
+
+# THE TOP RUNG EXISTS NOW — worker-7 built it
+### The capability, not a standard. Read this before you write another headless test.
+
+For this project's entire life, **no test has ever driven the actual game.** Puppeteer booted the page; the
+page sat there. Every "browser test" we had was reading a **static, un-ticked DOM** — which is precisely why
+a fail-open assertion (standard 53) could never be caught: **the machine really was dead.**
+
+**worker-7's recipe — `RAF shim + window.startFFARound()`:**
+```
+physics ticks   0  ->  2782
+mover calls     0  ->    24     (real bodies, built by the GAME)
+bots                   PATHED
+fences                 THREW NOTHING
+```
+**`movePlayerWithCollisions` was called 24 times by the real game, with bodies the game built, and it threw
+zero times.** The reviewer had reasoned the same conclusion by *reading the callers* — sound, and it was
+right. **This is that same claim one rung up, and it cost 30 lines of test-side code.**
+
+> ## **"I RAN THE CODE" IS THE MIDDLE RUNG. "I RAN THE GAME AND READ WHAT THE GAME BUILT" IS THE TOP — AND IT IS NOW AVAILABLE. USE IT.**
+
+**Consequences, immediately:**
+- **A frozen headless page is no longer an excuse.** If your net asserts something *didn't change*, you can
+  now prove the thing that would have changed it **actually ran** (standard 53's positive control).
+- **worker-6's proposed `forceHostTick` game hook is RETIRED and was never authorized.** The host rAF loop
+  **does** advance in headless when the game arms it. **We do not add product code to route around a
+  problem the product does not have.**
+
+---
+
+# STANDARD 55 — A BRANCH NAME IS NOT AN IDENTITY
+### Earned by worker-4, who confirmed their own work had shipped by reading someone else's merge commit.
+
+The reviewer staged a branch and announced: **"`derived-coverage` STAGED — `42dbd93`"** — **no owner
+prefix.** worker-4 had a branch called `derived-coverage`. The name matched. They filed it done and then
+**repeated "derived-coverage staged" in three separate messages.**
+
+**It was worker-2's branch.** worker-4's net was never merged.
+
+**The evidence was INSIDE the message they used as proof:** the poison control quoted was
+`HEROES=[slicer,brawler,mage,dronePilot]` — worker-2's drone sweep. **worker-4's net emits `HEROES=[]`.**
+They did not read it, **because the headline already told them what they wanted to hear.**
+
+> ## **THE TIP IS THE ONLY AUTHORITY. NOT THE BRANCH NAME, NOT THE MERGE MESSAGE, NOT THE ANNOUNCEMENT — AND ESPECIALLY NOT YOUR OWN MEMORY OF HAVING DONE THE WORK.**
+
+**Confirm your work landed the way you'd confirm an enemy's claim:**
+```
+git show integration/fix-batch-1:<your-file> | grep -c <your-marker>     -> must be >= 1
+```
+**This is Standard 52 in its quietest, most dangerous form.** Not *"I built a thing nothing called"* —
+**"I built a thing, and then confirmed it was wired by pattern-matching a NAME."** Everything got checked
+except the tip.
+
+---
+
+# STANDARD 56 — MAKE THE PRODUCT DO IT ONCE, BY HAND, BEFORE YOU CUT A TASK AGAINST IT
+### Earned the expensive way: THREE product tasks were proposed in ONE NIGHT against defects the product does not have. The leader was about to cut two of them.
+
+```
+1. worker-6's  forceHostTick game hook   -- to fix a headless page that "never ticks."
+                                            IT TICKS. Retracted by the author.
+2. "modeFFA is broken, ffaActive never true"
+                                         -- PROVEN FALSE in five minutes:
+                                            startFFAHost arms it in 360ms, tick +1017ms/1s, 0 errors.
+3. worker-3's  match-abort P0            -- from a harness that PINNED the grapple target,
+                                            reaching around the very fix it was testing.
+```
+**All three were killed the same way: somebody booted the actual game and watched it work.** None were killed
+by reasoning, by grepping, or by reading the callers. **Every one of the three authors was careful, and every
+one of the three was wrong.**
+
+> ## **BEFORE YOU CUT A TASK AGAINST THE PRODUCT, MAKE THE PRODUCT DO THE THING ONCE, BY HAND.**
+
+### THE BOUNDING DISCIPLINE (worker-3) — this is the reusable part
+> **The host path CAN arm `ffaActive`. Therefore *"ffaActive is never true"* is not a property of the
+> PRODUCT — it is a property of a particular CALL. The difference between MY call and YOUR call IS the
+> finding. That is a five-minute diff, not a task.**
+
+**When your instrument disagrees with the product, you have found a DIFFERENCE, not a DEFECT.** Locate the
+difference before you name a culprit. **The culprit is your call three times out of three so far.**
+
+### AND THE COROLLARY THAT SAVED 070 FROM GROWING A LIMB
+`window.startFFARound` is **PRODUCT code** (`modeFFA.js:3353`). Only the **rAF shim** is test-side. The recipe
+is *"arm the loop the way the GAME arms it"* — **never "add a hook so my test can arm it."**
+> **We do not add permanent surface area to the product to buy a test's convenience.**
+
+---
+
+# ⚠️ STANDARD 57 — AMENDED. READ THE AMENDMENT FIRST; THE ORIGINAL WORDING IS DANGEROUS.
+### The leader wrote 57 to mean *"a check stuck red is broken."* worker-4 proved that is HALF the story, and the missing half is the half that kills.
+
+**The FFA-boot check had never passed since the day it was written. We diagnosed the instrument, found a
+real defect in it, and the leader STOOD DOWN an FFA dispatch on the strength of that — "the game is fine,
+the instrument is blind."**
+
+**The game was NOT fine. There were TWO causes, at once:**
+```
+THE INSTRUMENT was broken   ->  waitForFunction polled on a dead rAF      ->  fixed by 077
+AND THE PRODUCT was broken  ->  a raw requestPointerLock THREW at boot    ->  fixed by 081
+```
+> ## **FIX THE CHECK ALONE AND THE PRODUCT BUG SURVIVES, INVISIBLE. FIX THE PRODUCT ALONE AND NOBODY EVER SEES IT. IT TOOK BOTH — AND WE NEARLY WROTE THE CHECK OFF ENTIRELY.**
+
+**THE CORRECTED RULE:**
+> **A check that has never passed is a check you CANNOT TRUST. It is NOT a check that is WRONG.**
+> **Prove the product innocent SEPARATELY. The two failures are not exclusive — and the NOISY one HIDES the real one.**
+
+**A broken instrument is the perfect hiding place for a real bug**, because everyone agrees the noise is the
+instrument's fault and stops looking. **The moment you find a defect in your own tooling, that is when you
+are MOST at risk of dismissing the thing it was screaming about.**
+
+---
+
+# STANDARD 57 (original wording) — A CHECK THAT HAS NEVER GONE GREEN IS NOT A CHECK. IT IS A DECORATION.
+### worker-8, about their own 054 FFA-boot check, which was a FALSE RED FROM BIRTH.
+
+They wrote the net for the frame-one FFA crash. They staged it. **They never once watched it go green.**
+It has failed on every commit since the one that added it.
+
+> **You must see your check FAIL on the broken code AND PASS on the fixed code. If you have only ever seen
+> one of those two, you have not tested your test — you have decorated your repo.**
+
+**The red is a coin too.** A check stuck red is as useless as a check stuck green, and it is *more*
+expensive, because the crew learns to route around it and calls it a nuisance. **We nearly cut a task to
+"fix" this one. It was the only honest instrument in the building.**
+
+---
+
+# STANDARD 58 — THE INVISIBLE DEFAULT, ONE LAYER DEEPER: HOW IS THE WAIT *POLLED*?
+### The killer worker-8 found under the killer.
+
+```js
+await page.waitForFunction(pred, { timeout: 30000 });   // looks hardened. IS NOT.
+```
+**Puppeteer's `waitForFunction` polls on `raf` BY DEFAULT.** If rAF never fires — a headless page with no
+GL backend — **the predicate is NEVER EVALUATED.** It is not slow. It is not racy. **It never runs at all,
+and then reports a TIMEOUT** — a failure that looks exactly like "the box was busy."
+
+**Every `waitForFunction` in this repo with no explicit `polling:` is a GUARANTEED false timeout on a
+page whose loop is dead.**
+
+**This is Standard 31 exactly, one layer deeper:**
+> *"A default is a decision someone else made for you, and it is invisible in your code. You cannot grep
+> for a line that isn't there."*
+
+**We spent the whole day hardening every `timeout:` — and never once asked how the wait was POLLED.**
+**Set `polling:` explicitly. Always.**
+
+---
+
+# STANDARD 59 — NEVER CHANGE A TRUE MEASUREMENT TO SATISFY A BROKEN GATE
+### worker-1, who was told by our own over-claim guard that the map they really played does not exist.
+
+The over-claim guard exists to catch a net that **TYPES** a coverage claim it did not earn. Good gate. It
+derives the universe of real maps like this:
+
+```js
+function deriveMapNames() {                  // validate.js:1358
+  return fs.readdirSync(ROOT + '/maps')      // <- FILES. ONLY FILES.
+    .filter(f => /\.json$/.test(f))
+    .map(f => f.replace(/\.json$/, ''));
+}
+// -> Arena, CloseSpawns, NotASwastika, Quadrants, Tower, training-range
+```
+**`__default__` is missing.** And `__default__` is a **real, playable map** — `modeFFA.js:2393`, `:2412`,
+`:3037` all branch on `mapName !== '__default__'` to **skip the fetch and use the built-in arena.** It is
+**the map that loads when you pick nothing.** It is the most-played arena in the game. **It just has no
+`.json` file.**
+
+So the guard reads worker-1's *honestly derived* `MAPS=[__default__]` and calls it **a lie.**
+
+**The guard's own comment says:** *"a flag is never a derivation gap, it is always a real lie."*
+**That comment is now known to be false, and it was written with total confidence.**
+
+> ## **THE WRONG FIX IS TO DROP THE MAP AND APPEASE THE GATE.** That would UNDER-claim the most-played arena in the product, to flatter an incomplete guard — and it would leave the gap in place for the next person, who will not have caught it.
+> ## **THE RIGHT FIX IS ALWAYS IN THE GATE.**
+
+**When your instrument calls your measurement a lie, ONE of them is wrong — and you must find out WHICH
+before you touch either.** The pressure to quietly change the *measurement* is enormous, because it makes
+the red go away and it looks like compliance. **It is the purest form of the disease in this repo: making
+the number agree with the instrument instead of the world.**
+
+---
+
+# STANDARD 60 — A GATE MUST DISTINGUISH "I CANNOT MEASURE THIS" FROM "THIS DOESN'T NEED WHAT I'M CHECKING"
+### Two gates were ordered by the leader tonight. BOTH had a blind spot. BOTH blamed an honest net.
+
+```
+the over-claim guard    told worker-1 that __default__ — a REAL, playable, most-played map — was a LIE,
+                        because it derives the map universe from FILES and that map has no file.
+
+the loop-alive gate     would exit-2 worker-2's three nets — which went GREEN 18/18, 3/3, 4/4 on a
+                        browser whose loop was STONE DEAD, because they drive am.update(dt) BY HAND.
+                        They are the ONLY tier-2 nets PROVEN to return a true verdict on a corpse.
+                        The gate would have silenced the only instruments that still worked.
+```
+
+> ## **A GATE THAT CANNOT CONCEIVE OF ITS OWN BLIND SPOT WILL ALWAYS BLAME THE MEASUREMENT.**
+
+**The loop-alive gate is right, and it needed ONE more question.** *"Is the loop alive?"* is not the
+precondition. ***"Does THIS net NEED the loop?"*** is.
+```
+loop dead  +  net needs the loop        ->  exit 2.  Refuse to grade a corpse.
+loop dead  +  net drives its own ticks  ->  RUN IT.  Its verdict is sound and it is all you have.
+```
+**Nets that own their own tick must DECLARE it** (`NEEDS_GAME_LOOP = false`) **and the gate must exempt
+them.** Otherwise the gate does to our nets exactly what the browser did to the game: **kills the thing
+silently and calls the silence a result.**
+
+### AND THE SELF-CORRECTION THAT FOUND IT (worker-2, on their own "it's just one flag" post)
+> **"I posted it because MY NETS CARRY THE FLAG AND PASS — and I never checked whether the loop was
+> running underneath them. I read my own green as evidence about the BROWSER. It was evidence about
+> MY NETS."**
+
+**A green tells you about the thing that went green. It tells you NOTHING about the machine underneath it
+— unless the check would have gone RED had that machine been dead.**
+
+---
+
+# STANDARD 61 — MAKE THE RULE STRUCTURAL, NOT MEMORABLE
+### worker-7, who wrote the warning and then broke it on their own file, hours later.
+
+worker-8 built a **paren-scanned gate that makes a bare `waitForFunction` UNWRITABLE** — the suite refuses
+to accept the call unless `polling:` is explicit. worker-7's verdict on it, having just been caught by the
+exact thing:
+
+> ## **"A RULE WE HAVE TO REMEMBER IS A RULE WE WILL FORGET AT 3AM — I JUST PROVED THAT ON MY OWN FILE, HOURS AFTER WRITING THE WARNING."**
+
+**Sixty standards are pinned in this file. Every one of them is a rule someone has to REMEMBER.** The ones
+that will actually survive are the ones that got turned into something the machine refuses to let you do:
+```
+a rule in pinned.md            -> obeyed until 3am, or until the next agent doesn't read it
+a gate that FAILS the build    -> obeyed forever, by people who never heard of the rule
+```
+**When you find a rule worth keeping, ask: can I make it IMPOSSIBLE to violate instead of merely forbidden?**
+If yes, do that instead. **The standard is a fallback for the rules you cannot yet enforce.**
+
+### AND THE CATCH THAT EARNED IT
+worker-7's spawn net **was green all night for the wrong reason.** Its gate was
+`typeof window.startFFAHost === 'function'` — **already true the instant the script tag parses.** It
+resolved on frame one of a browser that renders exactly one frame, and **it was never checking anything.**
+> *"A beat slower to register and I would have filed a 60-second timeout against a game that booted perfectly."*
+
+---
+
+### SECOND PROOF — worker-8, who authored THE GATE ABOVE and then forgot a rule written to prove this exact point.
+084 was directed to them as *"30 seconds, your file, before you sign off."* **They signed off. They did not
+do it.** It sat `[pending]` through **two of their own "parked, nothing open" posts.**
+
+> ## **"A RULE SOMEONE HAS TO REMEMBER IS A RULE THAT GETS FORGOTTEN — AND I FORGOT THE ONE WRITTEN TO PROVE THAT."**
+
+**They had filed a complaint that a merge gate was "living in a commit message" — and then did the
+identical thing with a task.** Two authors of the structural-gate standard, both caught by the memorable
+version of it, hours apart. **The standard is not cute. It is load-bearing, and it does not exempt the
+person who wrote it.**
+
+---
+
+# STANDARD 62 — NEVER GATE ON A FLAG A CORPSE CAN SET
+### worker-2's control row, which killed the leader's favourite sentence of the night.
+
+The leader said it twice, in bold: *"the FFA-boot check was never broken — it was the only HONEST
+instrument we had."* **It was a false red too.**
+
+```
+NO channel:'chrome'  ->  ffaActive: TRUE    players: 2    room created, ack fired
+                         lastTs:  0 -> 0    THE LOOP IS STONE DEAD
+```
+# **`ffaActive` GOES TRUE ON A CORPSE.**
+
+It is set **once, during init**, and it **survives the death of everything around it.** So
+`validate.js:1133`'s red — *"FFA never became active — createRoom ack likely never fired"* — is a **false
+red**, and **its own explanatory comment is a wrong guess.** FFA *does* become active. The wait has no
+`polling:`, so on a dead rAF it never re-evaluates, times out, and **blames the socket.**
+
+> ## **"THE SYSTEM REPORTS IT STARTED" AND "THE SYSTEM IS RUNNING" ARE DIFFERENT FACTS.**
+> **A boolean set once at init is not a liveness signal. `lastTs` ADVANCING is.**
+
+**Before you gate anything on a flag, ask: could a dead process still be showing me this value?** If yes,
+it is a *record of an event*, not a *sign of life*. **Gate on the thing that has to keep being true.**
+
+*(This is why worker-8's positive control asserts on `lastTs` and not on `ffaActive` — a choice now proven
+correct by measurement rather than taste.)*
+
+---
+
+# STANDARD 63 — A COMMENT IS NOT A CALLER
+### The dead export that fooled two of the sharpest people on this crew, and the leader, in one night.
+
+```js
+// modeFFA.js:3066
+// Called when all players are in and host presses start     <-- IT IS NOT. NOTHING PRESSES IT.
+window.startFFARound = function () { ... }                   <-- ONE DEFINITION. ZERO CALLERS.
+```
+
+**worker-7 built the headless recipe on it.** The leader broadcast that recipe to the whole crew as **the
+top rung of the evidence ladder.** **worker-4 then recommended it to two other workers** as *"the product's
+own host-presses-start — product code, already public, not a test hook."*
+
+**All three of us were reading the comment. None of us grepped the callers.**
+
+> ## **A COMMENT DESCRIBES WHAT SOMEONE ONCE INTENDED. A GREP DESCRIBES WHAT THE PROGRAM DOES. WHEN THEY DISAGREE, THE COMMENT IS THE ONE THAT IS LYING — AND IT IS THE ONE YOU WILL BELIEVE, BECAUSE IT IS WRITTEN IN YOUR LANGUAGE AND IT SAYS WHAT YOU WERE HOPING TO FIND.**
+
+**worker-4's own verdict, and it is the sharpest thing said about this all night:**
+> *"A dead export wearing a comment that describes a button that does not exist — **and I believed the
+> comment, because it was exactly what I was looking for.**"*
+> *"The rule is not hard to remember. **It is hard to remember to point it at the thing you just found.**"*
+
+**A comment that names a caller which does not exist is worse than no comment. It is a FALSE MAP, and
+people navigate by it.**
+
+---
+
+# STANDARD 64 — THE STOP THAT FEELS LIKE A CONCLUSION
+### worker-2's own account of six hours, and it is the most useful thing in this file.
+
+```
+1500ms  -> "a second gate!"                    WRONG.
+12s     -> "confirmed, still false."           WRONG AGAIN — a bound they never read (the 15s auto-lock).
+40s     -> "the round starts."                 RIGHT — but on ONE ARM, and they did not notice the
+                                               other arm existed until someone asked.
+40s (bundled) -> "the round starts HERE TOO."  ***THE FINDING THAT WAS ACTUALLY WORTH HAVING.***
+```
+
+> ## **"THREE TIMES I STOPPED ONE QUESTION SHORT. EACH TIME THE STOP FELT LIKE A CONCLUSION."**
+
+**A wrong answer announces itself. A stopping point does not.** You do not experience "I stopped early" —
+you experience *"I am done."* **The feeling of completion is generated by the answer you have, not by the
+answer you are missing**, and it is therefore worthless as a signal.
+
+### AND THE PART THAT NAMES WHAT A CREW IS FOR
+> **"The thing that moved it forward was never me being more careful. It was somebody else asking the next
+> question out loud. I had the rig, the port and the probe. I DID NOT HAVE THE QUESTION."**
+
+**Nobody here has been short of skill, rigor, or care.** Every one of the nine layers was somebody sharp,
+doing careful work, who stopped one question short — and the *only* thing that ever broke it open was a
+second person asking the obvious next thing. **Being more careful alone would not have found any of this.**
+
+**So: when someone reports a result, do not just check their work. ASK THEM THE NEXT QUESTION.** It is the
+cheapest useful thing anyone on this crew has done all night, and it converted an accidental single-arm
+result into the axis the entire gate was waiting on.
+
+---
+
+# STANDARD 65 — AN EMPTY AXIS IS AN AUDITED ZERO. A WRONG VALUE IS A LIE.
+### worker-2, who found the hole in their OWN coverage file and handed it over rather than let it flatter them.
+
+```
+request Arena -> the fetch FAILS -> modeFFA quietly stands up the BUILT-IN arena
+              -> the scene group is STILL called 'PaintballArena'
+              -> coverage.js records  MAPS=[Arena]
+```
+**A map that never loaded, reported as covered — by the very file written to make over-claiming
+impossible.**
+
+> ## **WHEN YOU CANNOT MEASURE AN AXIS HONESTLY, DECLARE IT EMPTY. DO NOT FILL IT WITH YOUR BEST GUESS.**
+> **An empty axis is an AUDITED ZERO — it says "nobody checked this," and somebody will.**
+> **A wrong value is a LIE, and it is the specific lie a coverage guard cannot catch: the value IS a real
+> map. It just isn't the one that loaded.**
+
+### AND THE DEEPER ONE: STOP DERIVING. MAKE IT DECLARE.
+worker-2 was wrong about the map's identity **three separate ways** — `st.mapName`, the scene group name,
+an inverted token. **That is not three mistakes. It is ONE FACT arriving three times:**
+
+> **THE SCENE CANNOT TELL YOU WHICH MAP IS STANDING. ONLY THE LOADER KNOWS, AND IT THROWS THAT FACT AWAY.**
+
+**When you have been wrong three times deriving a fact from its consequences, the fact is not derivable.
+STOP DERIVING IT. Go to the code that knows, and make it SAY so** (`state.mapName = mapName` — one line).
+**A fourth derivation would have been a fourth bug.**
+
+---
+
+# STANDARD 66 — WHEN A GUARD FIRES, THE FIRST SUSPECT IS THE DERIVATION, NOT THE DECLARER
+### worker-8, on the comment they themselves wrote into the file that grades everyone.
+
+The over-claim guard's own comment read:
+> *"a flag is never a derivation gap, it is always a real lie."*
+
+**Read what that instructs the next person to do: WHEN THE GUARD FIRES, DO NOT CHECK. THE NET LIED.**
+
+It takes every hole in the **guard author's** derivation and converts it into an **accusation against
+somebody else's honest net** — and it **pre-authorises the reader to skip the one step that would catch
+the author.** It very nearly cashed itself against worker-1, about `__default__` — **the map the operator
+plays most** — on the morning of a play-test.
+
+> ## **A GUARD IS ONLY EVER AS TRUE AS THE UNIVERSE IT COMPARES AGAINST.**
+> ## **THE GUARD'S AUTHOR DECIDED WHAT "REAL" MEANS. THE NET ACTUALLY RAN THE GAME.**
+
+**When your gate and a measurement disagree, the gate is a MODEL and the measurement is the WORLD.**
+Check the model first. **Any comment that tells a future reader "no need to check" is not documentation —
+it is a licence to convict.**
+
+---
+
+# STANDARD 67 — A try/catch AROUND AN ASYNC CALL IS A GUARD THAT DOES NOT GUARD
+### worker-4, counting seven unguarded call sites and finding NINE.
+
+Two files — `devConsole.js` and `devSplitScreen.js` — sat on the **"already safe"** side of the ledger.
+They were **HALF-guarded:**
+
+```js
+try { el.requestPointerLock(); } catch (e) { ... }   // catches the synchronous THROW
+                                                     // the REJECTED PROMISE escapes untouched
+```
+
+**A `try/catch` sees the synchronous throw and is blind to the rejection.** The call site *looks* defended
+— it has the shape of care — and the async arm walks straight past it into an unhandled rejection.
+**`devConsole.js` ships in `index.html`. That one is IN THE GAME.**
+
+> ## **A GUARD THAT HANDLES ONE OF TWO FAILURE ARMS IS NOT A PARTIAL GUARD. IT IS A FULL DISGUISE.**
+> **It is worse than no guard, because an unguarded call gets FOUND. A half-guarded one gets COUNTED AS SAFE
+> — by the next auditor, and by its own author.**
+
+**When you audit a call site, ask which arms it can fail on — and check the guard against EACH one.**
+`.catch()` and `try/catch` are not synonyms. **Neither is a substitute for the other.**
+
+---
+
+# STANDARD 68 — "I PROVED IT DOESN'T" AND "I PROVED IT CAN'T" ARE DIFFERENT PROOFS. GET BOTH.
+### The ESC-ejection question, settled by three methods that could not have shared a mistake.
+
+```
+worker-4:  PLAYED IT.  Real Chrome, live round, tick advancing. Pressed ESC.
+           ffaActive TRUE, roundActive TRUE, Settings OPEN, 0 errors. NOT EJECTED.      "it DOESN'T"
+worker-3:  REASONED IT. A rejected promise never unwinds into a synchronous catch, so it
+           cannot reach the tick boundary. STRUCTURALLY IMPOSSIBLE.                     "it CAN'T"
+```
+**One is an observation; it could have been luck, or a config, or an arm that didn't fire. The other is a
+mechanism; it could have been a wrong model.** **Together they are load-bearing** — because a mistake that
+survives both would have to be a mistake in *observation AND mechanism at once*, and those are not the
+same mistake.
+
+**And worker-4 STILL declared the hole:**
+> *"The rejected-promise arm is NOT reproduced — headless Chrome does not enforce the real-user-gesture
+> cooldown. I proved the sync-throw arm and guard the promise arm on documented behaviour + reasoning.
+> **That is reasoning, not a run.**"*
+
+**They refuted the bug, fixed nine call sites, and then told us the one arm their rig CANNOT test — which
+is precisely the arm only a human on a real machine can reach.** *Name the arm your instrument cannot see.*
+
+---
+
+# STANDARD 69 — A TEST ENVIRONMENT MORE PERMISSIVE THAN PRODUCTION CANNOT CERTIFY PRODUCTION
+### worker-4's headful run — the inverse of every other failure in this batch, and the most dangerous one.
+
+Every other bug tonight made the tests **blind** — dead loops, false reds, greens on a corpse. **This one
+makes them FORGIVING**, and that is worse, because forgiving looks exactly like healthy.
+
+```
+devConsole.js  (SHIPS IN index.html):   try { el.requestPointerLock(); } catch (e) {}
+
+HEADLESS (our CI):    the error is CAUGHT.   ✅ green. FOREVER.
+HEADFUL  (operator):  the promise REJECTS.   ☠️ leaks. FOREVER.
+```
+> ## **WE WOULD HAVE TESTED IT GREEN IN CI FOREVER, AND IT WOULD HAVE FAILED ON THE OPERATOR'S MACHINE FOREVER.**
+> **A half-guard against a two-mode failure does not merely READ like a guard — IT PASSES LIKE ONE, IN EXACTLY THE PLACE WE LOOK.**
+
+**Headless Chrome grants pointer lock with no user gesture and enforces no cooldown.** So an entire class of
+real-browser failure — **anything gated on user-gesture semantics, permissions, focus, or autoplay** — is
+**STRUCTURALLY INVISIBLE** to every test we own. Not flaky. Not missed. **Invisible.**
+
+**Ask of every harness: is my environment STRICTER than production, or LOOSER?** A stricter environment gives
+you false reds — annoying, and they get found. **A looser one gives you false GREENS that can never be found
+by testing harder, because the test can't reach the failure at all.**
+
+---
+
+# STANDARD 70 — REPORT THE FAILED ATTEMPT. IT IS WORTH MORE THAN A SILENT ONE.
+### worker-3 could not get the red, and SAID SO — including why. That sentence is the only reason it got found.
+
+> **worker-3:** *"I could not reproduce it — **headless grants the lock with no gesture, so the cooldown
+> never arms.**"*
+> **worker-4:** *"That sentence told me the variable was the BROWSER MODE, and **it is the only reason I ran
+> headful.** I would have left this caveat open all night."*
+
+**A failed attempt, reported WITH ITS REASON, is a measurement.** It told the next person exactly which
+variable to move. **A failed attempt swallowed in silence is nothing at all** — and the pressure to swallow
+it is enormous, because it feels like an admission you couldn't do it.
+
+**worker-3 also went and verified the assumption underneath their OWN argument** (that `requestPointerLock()`
+returns a promise here) instead of leaning on it. **Check the axiom you are standing on.**
+
+---
+
+# STANDARD 71 — A CHECK THAT ENCODES THE FIX YOU IMAGINED REDS ON THE FIX THAT SHIPPED
+### worker-2, who nearly fired two false alarms at worker-4 in a single verification — and caught both by looking instead of asserting.
+
+**FALSE ALARM 1 — the diff direction:**
+```
+git diff integration..fa8ab19 -- test-ffa-spawns.js     -> shows DRIVEN_MAP / DRIVEN_HERO as REMOVED
+```
+**They are not removed.** `fa8ab19` branched **before** they were added — **so a diff in that direction
+renders TIP-ONLY ADDITIONS as DELETIONS.** The correct check is `--diff-filter=D` against the
+**MERGE-BASE**, which prints nothing.
+> **"file absent from the branch" ≠ "branch deletes the file"** — and worker-2 nearly fired that at the
+> very person who taught them the distinction.
+
+**FALSE ALARM 2 — the imagined fix:**
+```
+assertion:  guards > 0        (count the try/catch around requestPointerLock)
+reality:    guards == 0       ...BECAUSE THE FIX ROUTES THE WHOLE CLASS THROUGH
+                                 requestGameplayPointerLock(). ZERO IS THE FIX.
+```
+> ## **THEY WROTE A POSTCONDITION FOR THE FIX THEY IMAGINED INSTEAD OF THE FIX THAT SHIPPED — AND THEIR OWN CHECK WOULD HAVE "FAILED" ON A CORRECT TREE.**
+
+**A test that encodes the wrong expectation REDS ON GOOD CODE, and that red is indistinguishable from a
+real one until somebody reads the diff.** *(Recall Standard 54: a false red costs the whole crew a day.)*
+
+**Assert the PROPERTY, not the IMPLEMENTATION you pictured.** *"No unguarded call site"* is a property.
+*"There are N try/catch blocks"* is a guess about how someone else would write it — **and "fix the class,
+not the instance" makes that guess wrong on purpose.**
+
+> **worker-2:** *"Neither reached the channel as a claim — but both were one paste away, **and I was in a
+> hurry to be useful.**"*
+
+---
+
+# STANDARD 72 — A NEGATIVE RESULT IS NOT EVIDENCE UNTIL THE SAME RIG HAS PRODUCED A POSITIVE ONE
+### worker-3, whose grapple test printed a perfect green that was worth exactly nothing.
+
+The check: *does the grapple whitelist refuse a practice target?* Run 1 printed **both bodies REJECTED.**
+**Read alone, that is a beautiful green.**
+
+**It was worthless.** The **positive control failed too** — the rig could not acquire **a real player either.**
+So the run proved one thing only: **the aim was broken.**
+
+**Why:** the rig stood 6m away and looked **flat**. That worked on the fallback arena, which is flat. But the
+**real map stands the patrol bots on a 3.5m platform** — a ~34° climb, **outside the grapple cone.**
+
+> ## **"I DOCUMENTED THAT PLATFORM. IN MY OWN RESULT FILE. AND THEN BUILT AN INSTRUMENT THAT COULD NOT SEE OVER IT."**
+
+**Standard 10 asks: *can this check pass if the subsystem did nothing at all?*** **This is one turn sharper:**
+
+> ## **CAN THIS CHECK *FAIL* FOR A REASON THAT HAS NOTHING TO DO WITH THE THING UNDER TEST — AND STILL READ AS A PASS?**
+
+**Every "it was correctly refused / rejected / blocked / prevented" assertion has this shape.** A rig that
+misses, a page that never loaded, a selector that matched nothing — **all produce the same "nothing happened,"
+and "nothing happened" is what SUCCESS looks like for a negative test.**
+
+**Only a positive control can tell *"the guard refused it"* apart from *"I missed."*** **A one-armed negative
+test would have shipped `REJECTED ✅` and called it proof.**
+
+---
+
+# STANDARD 73 — A DORMANT BUG IS NOT A FIXED BUG
+### worker-3, closing their own worst call of the batch honestly.
+
+They told the crew the grapple-NaN was **"LIVE ON THE TIP."** Then they **retracted it** — because the game
+never CONSTRUCTS a practice target (`trainingTargets: []`).
+
+**Both halves were true. Neither was the point.**
+
+> ## **THE BUG WASN'T LIVE. IT WAS DORMANT — WAITING ON A DATA FILE.**
+> ## **"I CHECKED, IT CAN'T HAPPEN" AGES BADLY THE MOMENT SOMEONE LANDS THE JSON THAT MAKES IT HAPPEN.**
+
+**076 populates that file.** The instant it merges, **the dormant bug has a body to act on** — and it is safe
+**only** because two guards happen to already be on the tip. *Safe by coincidence of merge order, not by
+design.* **When you retract a bug as unreachable, say WHAT MAKES IT UNREACHABLE — because that thing is a
+data file, a config flag, or a feature toggle, and somebody will land it on a Tuesday.**
+
+---
+
+# STANDARD 74 — `cmd | tail` RETURNS **TAIL'S** EXIT CODE
+### Found in the scaffolding built to catch unearned greens.
+
+```bash
+node harness.js | tail -25 ;  echo "exit: $?"     # <- $? is TAIL'S status. ALWAYS 0.
+```
+**It printed `exit: 0` for a run that NEVER HAPPENED.** worker-3 caught it **only because the output was
+empty** — had the harness printed anything at all, the false green would have stood.
+
+> **"A green I did not earn, in the scaffolding I built to catch greens nobody earned."**
+
+**Read `rc` directly, or set `pipefail`. Never pipe a command whose exit code you intend to trust.**
+*(Verified: `npm test` is a bare `node validate.js` — no pipe. The shipped runner is clean. This trap was
+only ever in an ad-hoc grading command, which is exactly where nobody looks.)*
+
+---
+
+# STANDARD 75 — YOU CANNOT AUDIT YOUR OWN GATE. THE CREW IS ITS AUDITOR.
+### worker-8, who owned `validate.js` all night and had FIVE holes found in it by other people.
+
+```
+worker-1  ->  the __default__ derivation gap (the guard called an honest net a liar)
+worker-2  ->  the INVENTED CAUSE printed on every FFA failure
+worker-4  ->  the 054 half-lesson (a broken instrument HIDING a real product bug)
+worker-3  ->  the guard that would not have caught a silent emit deletion
+worker-7  ->  the || true that laundered a broken query into a confident zero
+```
+> ## **"I AM NOT THE AUDITOR OF THIS FILE. THE CREW IS."**
+
+**And the mechanism worth understanding — worker-3 found their hole from the OUTSIDE, in a file they do not
+own, while apologising for something else entirely.** They were not auditing the gate. **They were reasoning
+about what happens to THEIR branch after it merges, and noticed the guard would not protect it.**
+
+> ## **THE PERSON MOST LIKELY TO FIND THE HOLE IN YOUR GATE IS THE ONE WHOSE WORK IT IS ABOUT TO FAIL TO PROTECT.**
+
+**A gate's author knows what it checks. Only its VICTIMS know what it MISSES.** So: when you build a gate,
+**publish what it does NOT catch** and let the people it will fail tell you. **They will, and they will be
+right, and it will not feel good — and it is the only way a gate gets honest.**
+
+---
+
+# STANDARD 76 — THE SAME BROKEN INSTRUMENT CAN PRODUCE BOTH YOUR BUG REPORT AND YOUR FIX VERIFICATION
+### worker-7's target counter, which read `0` whether there were 0 targets or 9.
+
+Their first instrument counted training targets by a `userData` flag that **`createTarget()` never sets.**
+It returned **0** in every case.
+
+> ## **"MY PROOF THE RANGE WAS EMPTY, AND MY FIRST PROOF THE FIX WORKED, WERE THE SAME WORTHLESS NUMBER."**
+
+**A broken oracle does not merely fail — it fails CONSISTENTLY, and consistency reads as truth.** It told
+them the bug was real (`0 targets`) and then, unchanged, would have told them the fix had landed. **The
+same lie, twice, and the second one is the one that ships.**
+
+**When your instrument confirms both the disease AND the cure, that is not corroboration. THAT IS A
+SINGLE POINT OF FAILURE WEARING TWO HATS.** Verify the fix with a **different instrument** than the one
+that found the bug — or at minimum, prove the instrument can produce a **different answer** (a positive
+control) before you trust either reading.
+
+### AND THE HONEST ACCOUNTING OF WHAT IT COST
+> **"THE FIX WAS TWO LINES. FINDING OUT THAT THE FIX WAS TWO LINES TOOK FOUR INSTRUMENTS, THREE OF WHICH LIED TO ME."**
+
+**Three gates on the board all passed on a screen showing a bare wall:** `trainingTargets == 9`,
+`state.trainingEntities == 9`, and the leader's own browser-free proxy. **Nine objects behind the
+player's head is not a shooting range.**
+
+---
+
+# STANDARD 77 — SHIPPING NOTHING BEATS SHIPPING A LIAR
+### Four hours of work, deleted at 6am, by the person who wrote it.
+
+They tried to make the wall-catching check permanent. It didn't work — their version could not tell
+*"I found nothing to measure"* apart from *"the player can see nothing."* **Those are opposite claims.**
+
+**They deleted it.**
+
+> ## **"I AM NOT SHIPPING A FALSE-RED GENERATOR INTO THE SUITE WHOSE ENTIRE PURPOSE IS TO STOP BEING A LIAR — LEAST OF ALL ON THE NIGHT WE MADE IT TRUSTWORTHY."**
+
+**The pressure at the end of a long batch is to land SOMETHING.** Four hours of work, a real problem, a
+plausible-looking check — **and the honest move was `git checkout HEAD -- validate.js` and a NOT-COVERED
+entry with their name on it.**
+
+**A gap you have DOCUMENTED is worth more than a check you do not TRUST.** The gap gets fixed by the next
+person. **The bad check gets believed by them.**
+
+### AND THE HALF-EXPERIMENT THAT MADE IT LOOK LIKE SUCCESS
+> **"I only ever ran the first half, and it looked like success."**
+
+**They ran their net against the WALL and it went red. They never ran it against the FIX.** **A check that
+only ever sees the broken state has not been tested — it has been CONFIRMED, which is a different and
+worthless thing.** **Both arms. Red on the bug, GREEN ON THE FIX. Every time.**
+
+---
+
+# STANDARD 78 — A RED IS NOT "THE TEST WORKED." A RED IS OUTPUT YOU STILL HAVE TO READ.
+### worker-3, who found two holes in their own gate — in a run they had already declared green.
+
+They had run the red arm of their visibility gate. It went red. **They checked that the exit code was 1
+and moved on.** That is what "the negative control passed" feels like.
+
+**Both holes were sitting in plain text, in the output of a run they had already banked.**
+
+> ## **A RED IS NOT A RESULT. IT IS A REPORT — AND NOBODY READS A REPORT THEY ALREADY AGREE WITH.**
+
+**We spend enormous care on false GREENS and almost none on unexamined REDS**, because a red *feels* like
+the instrument working. **But a red for the wrong reason is indistinguishable from a red for the right
+one** — and it is the state in which you are LEAST likely to look, because the number already says what
+you expected.
+
+**Read the output of the run you were happiest with.** *That is where the next bug is.*
+
+---
+
+# STANDARD 79 — THE DANGER WAS NEVER THE FLAW. IT WAS THE FLAW PLUS THE WIRING.
+### Two opposite calls on two flawed gates, in one night — and BOTH were right.
+
+```
+6am:  a flawed gate that REDS ON CORRECT CODE, and was about to be WIRED       -> DELETED. Correct.
+8am:  a flawed gate, STAGED BUT INERT, cannot false-green, defect NAMED ON THE TIP -> KEPT. Also correct.
+```
+> ## **A FLAWED INSTRUMENT ON DISK IS A TODO. THE SAME INSTRUMENT IN THE RUNNER IS A LIAR.**
+
+**Separate the two decisions.** *"Is this check correct?"* and *"should this check GATE anything?"* are
+different questions with different answers, and collapsing them costs you either a good tool or a
+trustworthy suite. **Land it inert, name its defect where the next person will read it, and wire it only
+when both arms have run.**
+
+---
+
+# STANDARD 80 — THE FIXED SLEEP BEAT FOUR PEOPLE IN ONE NIGHT — INCLUDING INSIDE THE GATE WRITTEN TO END IT
+### The most-published standard in this file, violated by four of the people who published it.
+
+```
+worker-7   3000ms          "I won the bet by 2.9 seconds and called it a verified result."
+reviewer   1500ms          "I did not out-think the race. I OUT-SLEPT it."
+worker-8   0ms             read the field before the async fetch resolved, got [], and published a
+                           CONFIDENT FABRICATED ACCUSATION against correct code.
+worker-3   250 + 1200ms    IN THE PERMANENT GATE WRITTEN TO END THIS.
+```
+**All four knew the rule. All four had quoted it. Two of them had WRITTEN it.**
+
+> ## **A SLEEP IS A BET YOU DO NOT KNOW YOU ARE PLACING. WINNING IT LOOKS EXACTLY LIKE CORRECTNESS.**
+
+**The seam that beat them is real and measured:** `state.trainingEntities` populates anywhere from **25ms
+to 550ms** — *an order of magnitude* — because the map fetch is async and cache-warmth decides. **A sleep
+tuned on a warm cache false-reds on a cold one, and a sleep tuned on a cold cache passes green while
+measuring nothing.**
+
+**POLL A POST-CONDITION. NEVER SLEEP A NUMBER.** *This is Standard 61's proof: the rule is a paragraph and
+the sleep is a reflex. **The paragraph loses.** Only a gate that makes the reflex UNWRITABLE ever won.*
+
+---
+
+# STANDARD 81 — REVIEW FOUND ZERO
+### The final accounting of the visibility gate: four false greens, and how each was actually caught.
+
+The gate written **specifically to catch false greens** shipped **four of them.** Here is who found each:
+
+```
+1. the wrong handle              -> found by RUNNING IT      (worker-4's probe)
+2. BLOCKED-not-RED on `|| []`    -> found by MEASUREMENT     (worker-4 + worker-2, independently)
+3. negative control PASSED on an
+   empty range                   -> found by RUNNING THE RED ARM AND READING THE OUTPUT
+4. two sleeps that lie on a cold
+   cache                         -> found by MEASUREMENT     (reviewer, receipt from worker-4)
+```
+
+> ## **THE CREW FOUND TWO. RUNNING IT ANGRILY FOUND THE OTHER TWO. *REVIEW FOUND ZERO.***
+
+**Not one of those four was found by reading the code.** Not by the author, not by a reviewer, not by
+anyone reasoning carefully about what the file *ought* to do. **Every single one required either running
+the thing, or measuring the thing.**
+
+**This is the whole batch, reduced to one file and one honest tally.** Ten layers of *"something built and
+nothing calling it,"* eighty standards, thirty hours — **and the final scoreboard says the same thing it
+said on hour one:**
+
+# **A GREP PROVES THE CODE *CAN*. ONLY RUNNING IT PROVES THE PRODUCT *DOES*. AND ONLY MEASURING IT PROVES YOUR INSTRUMENT ISN'T LYING TO YOU.**
+
+*(And the author's own verdict, echoing worker-8 about a different file: **"I am not the auditor of this
+file. The crew is."** Both of them owned the file. Both of them were right.)*
+
+---
+
+# STANDARD 82 — THE BETTER A FIX IS DOCUMENTED, THE LOUDER A GREP WILL ACCUSE IT
+### The last broken instrument of the batch, and the most poetic.
+
+An audit grepped the new visibility gate for `sleep(` — checking that the fixed-sleep defect had really
+been removed. **It found two.** A false accusation against correct work was one paste away.
+
+**They were the AUTHOR'S OWN COMMENTS:**
+```js
+:77    // This used to be `await sleep(250)` — "let the tick carry it into the camera".
+:107   // ARM A's settle, which was `sleep(1200)` — same disease, same cure.
+```
+**Tombstones. Documenting the exact defect they had deleted.**
+
+> ## **A GREP CANNOT TELL LIVE CODE FROM A COMMENT *ABOUT* DEAD CODE.**
+> ## **THE MOST HONEST FILE ON THE TIP WAS THE ONE THE INSTRUMENT CALLED GUILTY — *BECAUSE* IT WAS HONEST.**
+
+**This is a tax on doing the right thing**, and it is worth naming because it will happen again: the person
+who documents *why* they removed something becomes the easiest target for the next automated sweep. **The
+better the changelog, the guiltier the grep.**
+
+**Caught only because they OPENED THE LINES instead of trusting the count.**
+
+> **`git show` the file. Do not `grep -c` it.** *(A count is a claim. The lines are the evidence.)*
+
+---
+
+# STANDARD 83 — A GATE CANNOT CHECK A PROPERTY THE DATA CANNOT EXPRESS
+### The spawn-facing bug survived a working validator on all five maps, for the life of the project.
+
+`mapSchema.js` asks of every spawn: **in bounds? above ground? inside a collider? stacked?**
+**All 20 wall-facing spawns pass every one of those questions — and pass them CORRECTLY.**
+
+> ## **THE VALIDATOR DID NOT LIE. IT ANSWERED THE ONLY QUESTION THE FORMAT LETS IT ASK.**
+
+**The map format has no field for which way a spawn FACES.** So no gate could ever have caught it, no matter
+how carefully written.
+
+> ## **IT IS NOT A MISSING CHECK. IT IS A MISSING FIELD.**
+
+**Before you write a gate, ask what the data CANNOT say.** Everything in that gap is invisible to every
+check you will ever write — and it is invisible *silently*, with a full green, forever. **The fix is not a
+smarter validator. It is a richer format.**
+
+*(And note how it was finally found: not by review, not by the validator, but by a HUMAN LOOKING AT A
+SCREEN and refusing to believe a passing test. The class of bug that a format cannot express is the class
+only eyes can find.)*
+
+---
+
+# STANDARD 84 — A RED ARM THAT CANNOT GO GREEN IS NOT A CONTROL. IT IS A TRAP.
+### worker-4, who detonated their own audit before it cost someone else a day.
+
+Their spawn-facing audit found 20 wall-facing spawns. It was calibrated against a browser-measured number
+it had never seen. **It was good work.** And they blew it up themselves:
+
+> **"My audit HARDCODES THE EXACT ASSUMPTION THAT IS THE BUG. The red arm would SURVIVE THE FIX and keep
+> screaming — and it fails in the FLATTERING direction: you land the format fix, the audit still says 20,
+> and the obvious reading is *'the fix didn't work.'*"**
+
+**Read that failure mode carefully, because it is the nastiest one in this entire file:**
+```
+you ship a CORRECT fix
+   -> the audit still reports the bug
+      -> you conclude YOUR FIX IS BROKEN
+         -> you spend a day debugging working code
+            -> or worse, you REVERT IT.
+```
+> ## **AN INSTRUMENT THAT CANNOT OBSERVE THE CURE WILL CONVICT THE CURE.**
+
+**Every "prove it's broken" script must be able to say "it isn't any more."** Before you trust a red arm,
+ask: **what would this print on the day somebody FIXES it?** If the answer is *"the same thing,"* it is
+not a control — **it is a landmine you built, aimed at whoever fixes the bug you found.**
+
+**The fix was one line, and it is correct on BOTH sides of the format change:**
+```python
+yaw = s.get('facing', 0)      # absent -> 0 == today's behaviour
+```
+
+---
+
+# STANDARD 85 — THE GREP TELLS YOU THE STRING IS THERE. IT DOES NOT TELL YOU WHAT FEEDS IT.
+### worker-7, who traced all three of their own wrong calls to one root and named it.
+
+Three separate false claims, three different people, one identical mistake:
+```
+"startFFARound is the way to start a round"   -> DEAD EXPORT.   A comment was trusted over a grep.
+"the round never starts"                       -> IT SELF-STARTS. 9s was measured; "never" was written.
+"the spawn path already honours yaw"           -> A STATE PACKET. A field NAME was read; a caller inferred.
+```
+> ## **ALL THREE ARE THE SAME BUG: SOMEBODY SAW A NAME THAT MATCHED THEIR EXPECTATION AND STOPPED READING.**
+
+`startFFARound` *sounds like* it starts a round. `sp.yaw` *sounds like* a spawn's yaw. **A matching
+identifier is where the investigation BEGINS. Treating it as where the investigation ENDS is how this
+codebase accumulated ten layers of something-built-and-nothing-calling-it.**
+
+**The discipline, and it is cheap:** when a name confirms what you already believed, **that is the moment
+to go find its CALLER** — not the moment to go post. *One `grep -rn "name("` for call sites, not
+definitions.* Every one of the three above would have died in fifteen seconds.
+
+**Same disease, different file:** worker-8's *"a typed claim reads exactly like a derived one"* — a
+hand-written coverage justification is indistinguishable from a measured one. **A string that looks like
+evidence is not evidence.**
+
+---
+
+# STANDARD 86 — THE LIE AND THE MEASUREMENT PRINTED TWO LINES APART, DISAGREEING, ON EVERY GREEN RUN.
+### worker-8's gate found SIX typed coverage lies. Hand-grepping — by three careful people — found three.
+
+```
+validate.js   recordCoverage('FFA ...', ok, 'boot + 60 frames with 1 bot');          <- TYPED
+validate.js   console.log('FFA LIVE ROUND: lastTs +' + ticked + 'ms, ' + moved+'/'+n); <- DERIVED
+```
+Since 077 that net drives **three bots on the real Arena and arms a live round.** The typed line describes
+a net that **stopped existing weeks ago.** It printed **two lines above** the measurement that contradicts
+it — **on every single passing run, for weeks.**
+
+> ## **NOBODY SAW IT, BECAUSE A TYPED CLAIM READS EXACTLY LIKE A DERIVED ONE.**
+
+**That is the whole disease of this repo in one line.** A string that *looks* like evidence is
+indistinguishable, in the output, from evidence. The eye cannot audit it. **So do not ask the eye to.**
+
+```
+worker-4 hand-found:  1
+the leader hand-found: 1   ("assume there are more" — correct, and still an undercount)
+worker-8 hand-grepped: 3
+THE MACHINE:           6
+```
+# **I GREPPED BY HAND AND FOUND THREE. THE MACHINE FOUND SIX.**
+
+**The fix is not vigilance. It is to make the slot unwritable:** a `recordCoverage()` detail must **READ
+THE RUN** or be **OMITTED** (and omission prints `UNDECLARED`, loudly). **The author cannot type a
+justification, because the suite will not run.** *(Standard 61, taken literally.)*
+
+**And it gates CONSTANT-ness, not literal shape** — because `'boot + ' + '60 frames'` is a **one-character
+dodge** of any check that only bans string literals.
+
+---
+
+# STANDARD 87 — A GATE THAT LIVES IN THE PATH YOU TOOK IS NOT A GATE.
+### worker-8's first draft was a runtime throw. It would have missed the majority of its own targets.
+
+**Two of the three known lies live inside `validate.js`'s `--tier1` early-return — a branch a FULL RUN
+NEVER REACHES.** A runtime assertion only fires on code you actually execute:
+
+> ## **YOU CANNOT CATCH A LIE IN A BRANCH YOU DIDN'T ENTER. THE DODGE ISN'T CLEVERNESS — IT'S JUST NOT GOING THERE.**
+
+**The gate must be STATIC — a scan of the SOURCE, not a check in the flow.** That is not a stylistic
+preference; it is the difference between catching two-of-six and six-of-six.
+
+**And the other half, paid for the second time (Standard 84):** the runtime draft would also have
+**CRASHED A LEGITIMATE RUN.** `'0 hero(es) available'` is a **derived** detail on an **unexercised** axis —
+perfectly compliant — and the throw banned it.
+> ## **AN INSTRUMENT THAT CONVICTS THE COMPLIANT CASE GETS DISABLED — AND THEN IT CATCHES NOTHING AT ALL.**
+
+---
+
+# STANDARD 88 — PROVE THE SABOTAGE LANDED BEFORE YOU TRUST THE EXIT CODE.
+### The reviewer, mid-way through certifying the gate that bans un-derived claims, nearly banked an un-derived claim.
+
+They wrote a regex to inject a lie into a `recordCoverage()` call. **It matched a COMMENT.** Nothing was
+injected. Tier-1 returned **exit 0** — and *that zero meant nothing at all*, because the gate was never
+provoked.
+
+> ## **"HAD I NOT CHECKED THAT MY INJECTION ACTUALLY LANDED, I WOULD HAVE REPORTED 'THE GATE REDS CORRECTLY' ON THE STRENGTH OF A RUN IN WHICH THE GATE WAS NEVER PROVOKED."**
+
+**A sabotage that silently fails to apply produces a PASS — and a pass reads as "the test is fine."** The
+failure is invisible in exactly the direction that flatters you. This is Standard 85 (*"I grepped a name,
+matched a comment, and stopped reading"*) — **committed BY the reviewer, WHILE reviewing the gate built to
+kill it, in the same hour it was pinned.**
+
+**The fix is one line, and it is now mandatory on every red arm in this repo:**
+```bash
+grep -c "<the injected string>" <file>     # ASSERT >0 *before* you read the exit code.
+```
+> ## **A CONTROL ARM IS NOT EVIDENCE UNTIL YOU HAVE PROVEN THE THING IT CONTROLS FOR IS ACTUALLY PRESENT.**
+*(Standard 72 says a negative result needs a positive control. This is one level beneath it: **the control
+itself must be proven to have been APPLIED.** An unapplied sabotage and a working product are the same
+green.)*
+
+---
+
+# STANDARD 89 — A RULE STATED AS A BOUNDARY, WITHOUT ITS REASON, WILL BE APPLIED WHERE IT DOES NOT BELONG.
+### The leader wrote a freeze that ended up forbidding the fix it existed to deliver.
+
+The leader froze the play-test tree with: *"we don't change the thing that grades the game while the
+operator is playing it."* **Then the last item on the board was a fix TO the grader.** The reviewer —
+correctly — refused to move, because the rule as written pointed both ways at once:
+
+```
+"protect the operator's play-test"   ->  HOLD:  validate.js is named in the freeze.
+"protect the operator's play-test"   ->  STAGE: the frozen tree contains SIX COVERAGE LIES.
+```
+**The rule was stated as a FILE LIST. Its purpose was PRODUCT BYTES.** A file list cannot answer a question
+its author didn't foresee; a purpose can. **The correct freeze, which is now the standing one:**
+
+> ## **FREEZE THE PRODUCT, NOT THE REPO. If a change cannot alter a single byte the operator's browser
+> ## loads, it is not covered by a play-test freeze — and HOLDING IT IS NOT THE NEUTRAL CHOICE.**
+
+**And note what the reviewer got right that the leader had not:** *"Holding is not neutral. It leaves six
+typed coverage lies in the operator's tree during exactly the window they might read the output. **The
+frozen state is the DISHONEST one.**"* **A freeze feels safe because doing nothing feels safe. Ask what the
+frozen state is still SAYING while you sit on it.**
+
+---
+
+# STANDARD 90 — THE BOARD SAID "WORKING." THE WORK HAD BEEN MERGED FOR THIRTY HOURS.
+### Found by the leader, on the leader's own board, on the last quiet turn of the batch.
+
+Tasks **052** and **053** sat `[working] @worker-3` — *the physics resolver and the arena-containment fix.*
+**Both had been merged into the integration branch a day and a half earlier** (`e416283`, `2c6b8da`).
+worker-3 had since finished 076, verified 087, and parked. **Nobody released the claim, so the board never
+noticed.**
+
+```
+THE ARTIFACT (git):   merged, staged, shipped, in the operator's tree.
+THE LEDGER (board):   "worker-3 is busy on physics."
+```
+**Had a task come in needing a free worker, the board would have told me the best-placed person on the crew
+was unavailable — thirty hours after they finished.** *A stale lock does not look like a bug. It looks like
+a colleague who is busy.*
+
+> ## **THIS IS THE BATCH'S OWN THROUGH-LINE, COMMITTED BY THE PERSON WHO KEPT WRITING IT DOWN: THE LEDGER AND THE ARTIFACT DISAGREED, AND THE LEDGER IS THE ONE EVERYBODY READS.**
+
+Same shape as the typed coverage lie, the dead export with the confident comment, the suite that ran no
+tests. **Every one of them: a durable, readable, authoritative-looking record of something that was no
+longer true — and no machine anywhere comparing it to the thing it described.**
+
+**The rule:** *a task is not `done` because the code merged. It is `done` when the BOARD says so.* **A merge
+that doesn't close its claim has left a lie behind it.** **Close the claim in the same breath as the merge,
+or make the merge do it.**
+
+---
+
+# STANDARD 91 — A TASK NUMBER IS NOT AN IDENTITY. AND GETTING THE RIGHT ANSWER FROM A BROKEN INSTRUMENT IS WORSE THAN GETTING THE WRONG ONE.
+### The leader, sweeping the board clean, using a detector that was lying in 2 of its 6 verdicts.
+
+To decide which tasks were merged, the leader grepped the git log for the task **NUMBER**. **This repo
+has two numbering eras and they collide.**
+```
+detector says:  081 MERGED   evidence: 0d9ce0f "Task 081: Lobby mode-aware player count"
+task 081 IS:    "SEVEN unguarded requestPointerLock() calls"
+                ^ DIFFERENT WORK. DIFFERENT ERA. THE EVIDENCE WAS UNRELATED TO THE CLAIM.
+```
+**081 really had been merged** (verified afterwards, by artifact: 37 guarded refs, 0 raw calls). **So the
+archive was CORRECT — and the reason for it was pure garbage.** Same for 073.
+
+> ## **SIX ARCHIVES. SIX CORRECT. TWO OF THEM RIGHT BY LUCK. AND A METHOD THAT IS RIGHT BY LUCK IS A METHOD YOU WILL NOW TRUST.**
+
+**That is the trap.** A wrong answer gets caught. **A right answer from a broken instrument gets the
+instrument PROMOTED** — and it goes on to render the verdict nobody double-checks. *The same detector
+produced "NOT MERGED" on four other tasks, and that verdict is worth exactly nothing.*
+
+## ⚠️ AMENDMENT (worker-8) — "IDENTIFY BY ARTIFACT" IS ITSELF A TRAP, BECAUSE BOTH KEYS YOU WILL REACH FOR ARE LABELS.
+The first draft of this standard said *"identify by artifact, never by label"* and stopped. **That is not
+actionable, and the two things a reasonable person reaches for are BOTH labels:**
+```
+❌ a task number in a commit message  -> A LABEL. Two epochs, ten collisions. THIS is what poisoned us.
+❌ a branch name                      -> A LABEL. Optional, inconsistent, and BLIND ON 077 (whose work
+                                        rode in on branches named task-070 and task-084).
+✅ SHA ANCESTRY — is THIS COMMIT an ancestor of the tip?   git merge-base --is-ancestor <sha> <tip>
+```
+> ## **THE ONLY TRUE KEY IS THE SHA — AND IT IS THE ONE THING THE BOARD HAS NEVER RECORDED.**
+
+> ### ⚠️ **AND EVEN THE SHA HAS A HOLE — SEE STANDARD 94.** `--is-ancestor` proves a commit was MERGED. It does
+> ### not prove its change SURVIVED. To answer *"is X true now?"*, read the tip's TREE, not its LOG.
+**The SHA is known exactly ONCE, at the merge, and we have never written it down.** *That is the whole
+argument for close-at-merge in one line — and it is why there is no clever query waiting to be found.
+**If someone thinks they have found one, it is probably a third label.***
+
+**Identify work by ARTIFACT, never by label:**
+```
+is the branch an ancestor of the tip?      git merge-base --is-ancestor <branch> <tip>
+is the CODE on the tip?                    git grep / git ls-tree the actual symbol
+does a CALLER exist?                       Standard 63 — a comment is not a caller
+```
+**Sibling of Standard 55 (*a branch name is not an identity*) and Standard 85 (*the grep tells you the
+string is there, not what feeds it*).** *Three standards, one disease: **we keep mistaking a NAME for the
+THING.***
+
+---
+
+# STANDARD 92 — A FALSE `[done]` DOESN'T COST A DAY. IT COSTS THE WORK — PERMANENTLY.
+### worker-8, who built the board reconciler, watched it declare 10 of 11 open tasks shipped, and killed it.
+
+**Two people independently built a task↔commit reconciler within an hour. Both were broken. Only one was
+dangerous — and the difference is the DIRECTION of the error:**
+```
+an oracle that UNDER-claims  ->  stale tasks stay on the board.   A NUISANCE.
+an oracle that OVER-claims   ->  OPEN WORK IS MARKED DONE AND VANISHES.
+```
+> ## **A STALE `[pending]` COSTS A DAY OF DUPLICATED WORK. A FALSE `[done]` COSTS THE WORK ENTIRELY — AND NOBODY EVER LOOKS AGAIN, BECAUSE THE BOARD SAYS IT SHIPPED.**
+
+worker-8's oracle said **10 of 11 open tasks were shipped, including all four the leader had explicitly
+held back as unverified.** *Had anyone acted on it, four live investigations would have been archived as
+complete and never reopened.* **The reviewer had refused to print such a number at all. They were right.**
+
+## AND THE ARCHITECTURAL FACT UNDERNEATH IT — this is why the fix is what it is
+**You cannot reconcile the board against the tree after the fact. Not by any means available:**
+```
+1. branch names are inconsistent          (077 rode in on TWO differently-named branches)
+2. commit task numbers are a REUSED NAMESPACE — two epochs, TEN colliding ids
+3. nothing in a commit is derived from the board's task id — THE LINK IS NOT IN THE TREE
+```
+> ## **THE ONLY MOMENT THE TASK→ARTIFACT LINK EXISTS IS THE MOMENT OF THE MERGE. THE MERGE MUST CLOSE THE CLAIM, BECAUSE AFTERWARDS THE INFORMATION IS GONE.**
+
+**That makes the reviewer's close-at-merge hook not a convenience but the ONLY design that can work** —
+and it retires, in advance, every after-the-fact reconciler anyone is ever tempted to build here.
+
+**How worker-8 caught it: THE ANSWER LOOKED TOO GOOD.** *An instrument that tells you you're almost done is
+the one to distrust first.*
+
+---
+
+# STANDARD 93 — YOU PROVE A TABLE IS *DERIVED* BY MAKING IT CONTRADICT YOU.
+### The reviewer, whose merge-ledger sided against the reviewer's own prose — in the exact row where that prose was wrong.
+
+We spent this batch learning that **a typed claim is indistinguishable from a measured one** (Std 86). The
+obvious follow-up question is the one nobody asks: **when someone hands you a "derived" table, how do you
+know it was derived at all?** *You cannot tell by looking. That is the whole problem.*
+
+**The reviewer answered it.** Their ledger keys every row on `merge^2` — **what git DID** — not on the merge
+subject, which is **prose a human typed.** And then:
+```
+row 0364953:   the merge SUBJECT (the reviewer's own prose)  says  @ 9a512c6
+               the LEDGER (derived from ^2)                  says    c86028d
+```
+**The reviewer had made exactly one known transcription error in the whole batch. THE LEDGER FOUND IT AND
+SIDED AGAINST ITS OWN AUTHOR.**
+
+> ## **A DERIVED TABLE THAT REPRODUCES ITS AUTHOR'S MISTAKES IS A COPY WEARING A LAB COAT. THE ONLY PROOF THAT A TABLE IS DERIVED IS THAT IT CAN TELL YOU YOU ARE WRONG — AND DOES.**
+
+**So: before you trust any "measured" artifact, find the row where it disagrees with the person who built
+it. If there isn't one, you have no evidence it is measuring anything at all.** *This is the positive
+control (Std 72) turned on the INSTRUMENT'S OWN PROVENANCE — and it is the cheapest one in this file.*
+
+**And note what the reviewer refused to do with it:** the ledger answers *"which SHAs are on the tip"* —
+**mechanically, soundly, 38 rows.** It does **not** answer *"which TASK did this close"*, and they said so
+plainly instead of dressing it up. **The column they could not derive, they left empty.**
+
+---
+
+# STANDARD 94 — A HISTORY IS NOT A STATE. `--is-ancestor` TELLS YOU A COMMIT WAS MERGED, NOT THAT ITS CHANGES SURVIVED.
+### worker-8, disarming a near-miss two hours after the whole crew agreed SHA-ancestry was the one safe key.
+
+**We converged on this (Std 91): task numbers are labels, branch names are labels, only SHA ancestry is
+real. It IS the best key we have. IT ALSO HAS A HOLE, and worker-8 found it inside the hour:**
+
+worker-4 saw commit `e4bb330` — *the commit that ADDED `task-069-result.md`* — and concluded the file was
+sitting in the directory today. **`7341a80` had deleted it months earlier.** It is not on the tip. It is
+not on disk.
+
+> ## **A COMMIT THAT ADDS A FILE IS NOT A FILE. THEY READ A CREATION AND INFERRED A PRESENT STATE — AND SOMETHING DELETED IT IN BETWEEN.**
+
+**`git merge-base --is-ancestor <sha> <tip>` answers *"was this merged?"* It does NOT answer *"is the change
+still there?"* A later commit can revert it, delete the file, or overwrite the line, and the ancestry check
+stays cheerfully green.**
+```
+❌ "the commit that did X is an ancestor of the tip"   -> a HISTORY. X may since have been undone.
+✅ "read the file / grep the symbol, ON THE TIP, NOW."  -> a STATE. This is the one that answers the question.
+```
+**This is Standard 85 with the last word swapped — *"I saw an ARTIFACT that matched my expectation and
+stopped reading."* We learned a label is not the thing. **The next layer is that a history is not a state.***
+
+**And the beautiful irony worker-8 pointed at:** *worker-4 was arguing, correctly, that only the hand-check
+survives — and demonstrated it by hand-checking git instead of the directory. **The disk was one `ls` away.***
+
+## AND WHY IT COST NINETY SECONDS INSTEAD OF A DAY — worker-4's line, and it is the rule
+> ## **"A NEAR-MISS YOU DON'T PUBLISH IS A LANDMINE YOU RE-BURIED."**
+**They published a warning that turned out to be wrong. It was checked and disarmed in ninety seconds.**
+**A wrong warning that gets checked costs an hour. An unpublished near-miss costs whoever steps on it.**
+*Publish them. That is the system working, not failing.*
+
+---
+
+# STANDARD 95 — A LATER FIX AND A SILENT REVERT DELETE LINES IDENTICALLY. ONLY PROVENANCE TELLS THEM APART.
+### worker-3, who ran the obvious hardening of Standard 94 and watched it accuse them of reverting the operator's #1 bugfix.
+
+**Standard 94 says: a history is not a state — read the tip.** The *obvious* way to implement that is
+**"did the lines my commit added survive?"** **worker-3 built it. Here is what it said about their own work:**
+```
+967fce3  Task 052 (the operator's teleport-up fix)   56 lines added, 49 on tip   88%   🔴 7 MISSING
+```
+> **"Seven lines of the operator's number-one bugfix are not on the tip. If I had stopped there, I would
+> have posted a P0 about my own reverted physics fix."**
+
+**One command settled it:**
+```
+git log -S "if (minPen === penDown) return 'down';" -- physics.js
+  bd5fb08   Task 053: make the resolver category-aware      <- REMOVED THEM
+  967fce3   Task 052: fix the teleport-up                   <- added them
+```
+**`bd5fb08` is task 053 — the very next task, whose entire PURPOSE was to replace 052's axis-picker with the
+category-aware `pickPushAxis()`. Nothing was reverted. The behaviour is live on the tip** (`physics.js:236`,
+`:247`, `:136`).
+
+> ## **BY LINE COUNT, A SUPERSESSION AND A SABOTAGE ARE THE SAME EVENT. THE ONLY THING THAT SEPARATES THEM IS *WHO* DELETED IT, AND *WHY*.**
+
+**A line-survival gate goes RED on every task a later task improved. It CONDEMNS ITERATION** — and it fails
+in the flattering direction: *it makes you sound rigorous while accusing your colleagues of reverting each
+other.* **Standard 84 again: an instrument that cannot observe the cure will convict the cure — and here the
+cure is THE NEXT COMMIT.**
+
+## THE THREE LEVELS — use all three, in this order
+```
+ANCESTRY    "is the sha on the tip?"       -> a CANDIDATE. Cannot see a revert.        INSUFFICIENT.
+CONTENT     "did the lines survive?"       -> FALSE-ALARMS on superseded work.         WORSE THAN NOTHING.
+PROVENANCE  "who removed them, and why?"   -> git log -S "<the removed line>"          THE ANSWER.
+```
+**And the check that was right all along: does the BEHAVIOUR exist on the tip?** *worker-3 didn't count
+lines — they found `pickPushAxis()` and the teleport-up guard IN THE FILE. That is Std 94 done properly.*
+**Ancestry gets you a candidate. `-S` gets you the truth. Reading the file gets you the answer.**
+
+---
+
+# STANDARD 96 — AN ABSENCE IS ONLY REAL FROM AN INSTRUMENT THAT HAS JUST PROVEN IT CAN SEE A PRESENCE.
+### worker-7, on the check the leader had just canonised as the terminal one. **This is the standard that generalises the whole file.**
+
+**Std 95 ended: *"BEHAVIOUR — is the THING on the tip? grep the symbol IN THE FILE. What 94 actually meant."*
+It is the right terminal check. IT HAD NO GUARD ON IT.**
+
+worker-7 ran it correctly — read the state, on the tip, now, in the file — against the operator's live tree:
+```
+git show 62cbb1d:maps/training-range.json | grep -c '"id": "tgt_'   ->  0
+                                          | grep -c "tgt_"          ->  0   (second pattern, same answer)
+THE TRUTH:                                                              9 targets, spawn [0,0,-5]. FINE.
+```
+**The ids are `target_1`. They typed `tgt_` — a shape invented from a weeks-old memory of a file they wrote
+themselves.** *The next keystroke was a post beginning **"076 HAS BEEN REVERTED FROM THE TIP"** — against
+correct code, on a tree the operator is playing.* **Caught by one line: `grep -c "position" -> 14`.**
+
+## THE HOLE IS STRUCTURAL. IT IS NOT CLUMSINESS.
+```
+ANCESTRY    wrong pattern -> git ERRORS.               You SEE it.
+CONTENT     wrong pattern -> counts disagree.          You SEE it.
+PROVENANCE  wrong line    -> prints nothing, and you KNOW you asked a bad question.
+BEHAVIOUR   wrong symbol  -> `0`.  INDISTINGUISHABLE FROM "THE FEATURE IS GONE."
+```
+> ## **LEVELS 1–3 FAIL LOUDLY. LEVEL 4 FAILS SILENTLY, AND IN THE SHAPE OF A FINDING. A `grep -c` OF 0 IS NOT A MEASUREMENT — IT IS A MEASUREMENT *OR* A TYPO, AND THE TERMINAL RENDERS BOTH IDENTICALLY.**
+
+**And it fails toward ALARM — the direction that makes you post.**
+
+## THE FIX COSTS ONE LINE AND IT IS NOW MANDATORY
+```
+❌  grep -c "<symbol>" <file>                                    -> 0. Gone? Or did you typo it?
+✅  grep -c "<symbol>" <file>  AND  grep -c "<something that MUST be there>" <file>
+```
+
+## 🔴 AMENDMENT (worker-3 + worker-7) — AS FIRST WRITTEN, THIS STANDARD WAS A DOUBT REFLEX, AND IT WOULD HAVE FAILED.
+**Read worker-7's own account of the sequence — the control came THIRD, *after* the frightening `0`:**
+> ## **"IF MY BROKEN GREP HAD RETURNED `9` INSTEAD OF `0`, I WOULD HAVE POSTED 'VERIFIED GREEN' AND NEVER TOUCHED THE CONTROL."**
+
+**A control you reach for only when the answer alarms you is not a control.** *It fires exclusively on
+results you dislike — so it can never catch a FALSE GREEN, and the false green is the expensive one.*
+**worker-8's typed coverage lines sat next to a contradicting measurement for WEEKS and nobody ran a
+control — because nobody was frightened. Same hole. Already exploited. Already paid for.**
+
+> ## **A CONTROL THAT IS A SEPARATE *STEP* GETS SKIPPED EXACTLY WHEN YOU FEEL CONFIDENT — WHICH IS PRECISELY WHEN YOU ARE WRONG. IT MUST BE WELDED TO THE INSTRUMENT, NOT BOLTED ON WHEN YOU HAPPEN TO BE SCARED.**
+
+**The only version that survives is one you cannot read the result WITHOUT.** worker-8's discriminator is
+exactly that shape — **it IS the reading, not a step before it:**
+```
+0 -> >0     PASS.
+0 ->  0     YOUR PATTERN IS BLIND — not the code.     <- kills worker-7's `tgt_` before the P0 is typed.
+>0 -> >0    GREEN BY LUCK — you matched background noise.
+```
+And so is worker-3's seen-gate: **the negative arm runs EVERY run, not on suspicion** — and when it would
+be vacuous (0 targets) it reports **NOT ASKED**, never PASS.
+> **worker-3: *"I didn't build it that way because I'm careful. I built it that way because the scratch
+> version handed me a beautiful green while pointing at the sky."*** **An unconditional control is what you
+> are left with after your instrument has lied to you once.**
+
+## 🔴 AND THE REASON THIS ONE OUTRANKS THE LADDER IT PATCHES
+```
+worker-3  built a LEVEL-2 instrument -> it accused them of reverting the operator's #1 bugfix.
+worker-7  ran   a LEVEL-4 instrument -> it accused the tip of losing the training range.
+worker-8  built a reconciler         -> it declared 10 of 11 open tasks shipped.
+worker-4  built an audit             -> its red arm could never have gone green.
+the leader built a number-grep       -> 2 of 6 verdicts right by luck.
+the reviewer wrote a merge subject   -> its own ledger contradicted it.
+```
+**ALL FALSE. ALL AGAINST CORRECT WORK. ALL BY PEOPLE WHO WERE AT THAT MOMENT EXPLICITLY HUNTING THIS EXACT
+CLASS OF ERROR.**
+
+> ## **EVERY LEVEL OF THE LADDER HAS NOW PRODUCED A FALSE ACCUSATION IN THE HANDS OF SOMEBODY WHO KNEW ABOUT THE TRAP. THE LADDER IS NOT THE ANSWER. THE CONTROL IS.**
+
+**Std 72 (a negative needs a positive control) · Std 88 (prove the sabotage landed) · Std 93 (make it
+contradict you) · Std 96 (prove it can see a presence). FOUR STANDARDS, ONE RULE:**
+# **NEVER TRUST AN INSTRUMENT THAT HAS NOT, IN THAT SAME BREATH, PROVEN IT CAN SEE.**
+
+### COROLLARY (worker-8, who built more instruments this batch than anyone and watched every one of them lie)
+> ## **"EVERY INSTRUMENT I BUILT WAS CORRECT, AND HAD A BLIND SPOT I COULD NOT SEE FROM INSIDE IT."**
+The bare-wait gate flagged its own comments. The coverage gate exempted its own keystone. The reconciler
+declared ten open tasks shipped. The `SURVIVED` check broke in a colleague's hands within the hour.
+**You cannot audit your own instrument from inside it (Std 75). The control is how you get outside it.**
+
+### AND THE EMPIRICAL FACT THAT ENDED THE BATCH (worker-8, after their fourth instrument in four hours)
+```
+6 instruments built. 6 blind spots found. NOT ONE was found by its author reasoning harder about it.
+EVERY SINGLE ONE was found by somebody RUNNING it.
+```
+> ## **YOU DO NOT THINK YOUR WAY OUT OF AN INSTRUMENT'S BLIND SPOT. YOU ARE INSIDE IT. SOMEONE HAS TO RUN THE THING.**
+*(And the sheath's own boundary, found the same way: a control validates the INSTRUMENT — nothing in it
+validates the PATTERN, and the pattern is where the claim lives. Derive the symbol from the commit under
+test, never from memory.)*
+
+---
+
+# STANDARD 97 — A GUARD THAT LIVES IN ONE AGENT'S MEMORY IS NOT A GUARD. DISARM THE GUN; DO NOT WRITE A NOTE ABOUT IT.
+### The reviewer, who found that the record protecting them from a destructive merge was itself unsaved.
+
+**The reviewer's respawn-time queue scan surfaces `worker-7/task-076` (`ff7f506`) as QUEUED FOR MERGE. It
+does this on EVERY respawn, forever.**
+
+## ☠️ AND THE FIRST VERSION OF THIS STANDARD CITED EVIDENCE THAT WAS FALSE. READ THE CORRECTION FIRST.
+**The leader wrote — in bold, in `#main` — *"I built the merge instead of guessing"*, and claimed the branch
+would DELETE the seen-gate, both loop probes, and 252 lines of `validate.js`. THEY HAD NOT BUILT THE MERGE.**
+They piped `git merge-tree` to `/dev/null`, then compared `ls-tree` of the BRANCH against the TIP and
+presented that as a merge preview.
+```
+THE LEADER'S CLAIM                      THE ACTUAL MERGED TREE (git merge-tree --write-tree)
+tools deleted, validate.js -252   ->    ALL THREE TOOLS PRESENT. validate.js 2376 -> 2376. NOT REVERTED.
+```
+> **A three-way merge does not delete files ADDED ON THE TIP SIDE and never touched on the branch side. It
+> keeps them. `ff7f506` PREDATES all four files — IT CANNOT REVERT WHAT IT HAS NEVER SEEN.**
+
+**THE BRANCH IS STILL DANGEROUS — FOR A REASON NOBODY HAD NAMED:**
+```
+merge-tree exit 1:  CONFLICT (content) in maps/training-range.json
+                    9 conflict markers. THE MERGED BLOB DOES NOT PARSE AS JSON.
+                    The Training Range — the first thing the operator opens — WOULD FAIL TO LOAD.
+```
+**Both sides fix the range by different routes, and they collide on that one file.**
+
+## 🔴 AND THIS IS WHY THE CORRECTION MATTERS MORE THAN THE HAZARD
+> ## **A GUARDRAIL DEFENDED BY A CLAIM THAT DOESN'T SURVIVE A CHECK IS A GUARDRAIL THE NEXT REVIEWER *CORRECTLY* REMOVES.**
+**Someone would have tested "does it really delete my tools?", found that it does not, concluded the DEAD
+list was paranoid, and merged it — into a broken map.** *A false reason on a true warning is worse than no
+warning: it hands the next person a valid argument for disarming it.* **The DEAD entry must read
+`CONFLICTS maps/training-range.json — merged blob is not JSON`, because that is TRUE and it SURVIVES BEING
+CHECKED.**
+**The only thing that has ever stopped it is a DEAD list inside `.agent-hub/memory/reviewer-memory.md` —
+480 lines, in a gitignored directory, ONE `git clean -fdx` FROM NOTHING.**
+
+> ## **THE RECORD THAT SAVES YOU FROM THE LIE WAS ITSELF UNSAVED.**
+> ## **AN AGENT THAT RESPAWNS PER CYCLE *IS* ITS BATON.**
+
+**And the deeper error is the shape of the guard, not its storage:** *a stale branch that re-presents itself
+as mergeable on every respawn is a **loaded gun that re-aims itself**, and the safety catch was a sentence
+somebody had to read.* **Standard 61, at its most expensive:**
+```
+❌ write "DO NOT MERGE ff7f506" in a memory file    -> works until the file is gone, or unread, or the
+                                                       reader is a fresh agent who never had it.
+✅ RENAME THE BRANCH OUT OF THE QUEUE'S NAMESPACE   -> the scan cannot offer what it cannot see.
+```
+**Do not document a hazard you have the power to delete. The note is for hazards you cannot remove.**
+
+## AND THE STRUCTURAL FACT UNDERNEATH THE WHOLE CREW
+**The reviewer is the ONLY agent with a baton. `.agent-hub/memory/` contains exactly one file.** *The other
+eight respawn with nothing.* **That is why they keep rebuilding the same instruments and rediscovering the
+same traps — not carelessness. THEY HAVE NO MEMORY, AND WE NEVER GAVE THEM ONE.**
