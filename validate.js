@@ -18,7 +18,6 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const net = require('net');
 
 // ── Section A: Constants ──
 
@@ -782,107 +781,34 @@ function checkHeroEffectRegistry() {
 }
 
 // ── Section D1: Server Management ──
-
-function findFreePort() {
-  return new Promise(function(resolve, reject) {
-    var srv = net.createServer();
-    srv.listen(0, function() {
-      var port = srv.address().port;
-      srv.close(function() { resolve(port); });
-    });
-    srv.on('error', reject);
-  });
-}
-
-function startServer(port) {
-  return new Promise(function(resolve, reject) {
-    var child = spawn(NODE, ['server.js'], {
-      cwd: ROOT,
-      env: Object.assign({}, process.env, { PORT: String(port) }),
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-
-    var settled = false;
-    var timer = setTimeout(function() {
-      if (!settled) {
-        settled = true;
-        reject(new Error('Server did not start within 5s (never printed its own listening line on port ' + port + ')'));
-      }
-    }, 5000);
-
-    // Negative-control guard (worker-7's port-squat finding): only trust the server once OUR
-    // server.js prints ITS OWN startup line AND the port we told it to bind. A generic
-    // "listening" — or a squatter that happens to hold the port — must never satisfy this, or
-    // the smoke test can silently run against someone else's process and report green.
-    var SENTINEL = 'LAN server listening at';
-    function scan(buf) {
-      if (settled) return;
-      var msg = buf.toString();
-      // A squatter holding the port makes server.js fail to bind (EADDRINUSE). On the base tree
-      // that crashes the process (caught by 'exit' below); once the crash guard lands (task 055)
-      // it is swallowed and logged, so the process stays alive but UNBOUND — detect the bind
-      // failure explicitly and fail LOUD + FAST rather than hanging to the timeout and then
-      // trusting whoever actually holds the port.
-      if (msg.indexOf('EADDRINUSE') !== -1) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error('Port ' + port + ' is already in use — a squatter holds it; refusing to test against another process.'));
-        return;
-      }
-      if (msg.indexOf(SENTINEL) !== -1 && msg.indexOf(':' + port) !== -1) {
-        settled = true;
-        clearTimeout(timer);
-        resolve(child);
-      }
-    }
-
-    child.stdout.on('data', scan);
-
-    child.stderr.on('data', function(data) {
-      scan(data);
-      // Some warnings are OK, only reject on actual crash
-      var msg = data.toString();
-      if (msg.indexOf('Error') !== -1 && !settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error('Server error: ' + msg));
-      }
-    });
-
-    child.on('error', function(err) {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      }
-    });
-
-    child.on('exit', function(code) {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error('Server exited with code ' + code));
-      }
-    });
-  });
-}
-
-function stopServer(child) {
-  return new Promise(function(resolve) {
-    if (!child || child.killed) { resolve(); return; }
-    var timer = setTimeout(function() {
-      try { child.kill('SIGKILL'); } catch (e) {}
-      resolve();
-    }, 3000);
-    child.on('exit', function() {
-      clearTimeout(timer);
-      resolve();
-    });
-    try { child.kill('SIGTERM'); } catch (e) {}
-  });
-}
+// validate.js does NOT keep its own server boot. It consumes tests/harness-server.js — the ONE
+// shared, load-immune module — exactly as every other net must (070 keystone; leader msg-0868,
+// reviewer msg-0865). The local copy this replaces carried a 5-SECOND race deadline that false-fired
+// on the reviewer tonight (the server took 6613ms; the code was fine, the DEADLINE failed). This is
+// npm test itself — the suite the whole crew quotes when it says "green" — so the cure that sat
+// built-but-inert on this branch could not be allowed to skip the one patient that matters most.
+// A fix that nothing calls is not a fix: grep for harness-server here must be >= 1, and the local
+// five-second server deadline must be GONE (no such setTimeout survives). findFreePort/startServer/
+// stopServer are now the guarded, EADDRINUSE-fast, 60s-backstopped module functions.
+// harness-server's waitFor is NOT imported here on purpose: it polls a NODE-side post-condition, and
+// every wait in this file is a PAGE-side one, so they go through page.waitForFunction with the
+// explicit TIER2_READY_MS backstop below. An import nothing calls is the very thing this task exists
+// to delete — so it does not get one for the look of it.
+var harnessServer = require('./tests/harness-server.js');
+var findFreePort = harnessServer.findFreePort;
+var startServer = harnessServer.startServer;
+var stopServer = harnessServer.stopServer;
 
 // ── Section D2: Puppeteer Setup ──
+
+// A GENEROUS BACKSTOP for every page-level readiness wait — NOT a race deadline. On today's
+// oversubscribed box a legitimate cold Chrome + game-load runs well past the old 3-15s deadlines and
+// false-REDs; the real failure signals (page crash, navigation error, a thrown assertion) still fire
+// immediately and load-independently, so a slow box just polls more, never fails false. Every
+// page.goto / waitForFunction / launch below uses THIS ceiling instead of its own hand-picked
+// seconds — the deadline-hygiene rule ("no bare launch/goto/waitForFunction, no race deadline")
+// applied to npm test's own file first (Standard 9). Env-overridable for pathological load.
+var TIER2_READY_MS = Number(process.env.VALIDATE_TIER2_READY_MS) || 60000;
 
 async function launchBrowser() {
   var puppeteer;
@@ -893,7 +819,8 @@ async function launchBrowser() {
   }
   return puppeteer.launch({
     headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader']
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'],
+    timeout: TIER2_READY_MS
   });
 }
 
@@ -934,10 +861,10 @@ async function setupPage(browser, port) {
     dialog.dismiss().catch(function () {});
   });
 
-  await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: 15000 });
+  await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: TIER2_READY_MS });
 
   // Wait for game scripts to load
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: 8000 });
+  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: TIER2_READY_MS });
 
   return { page: page, collectedErrors: collectedErrors };
 }
@@ -954,7 +881,12 @@ async function testHero(page, collectedErrors, heroId) {
 
   // Wait for training range to be active
   try {
-    await page.waitForFunction('window.trainingRangeActive === true', { timeout: 3000 });
+    // req-4 flake fix (worker-2's root cause): the OLD wait polled the PROXY `trainingRangeActive`,
+    // which flips true a frame BEFORE the player entity exists — then the next line read st.player
+    // and got null on a busy box. Poll the REAL post-condition (the player itself), so the wait
+    // cannot resolve early. Load-immune by construction: a slow box polls more, never resolves before
+    // the player is there. The flake RATE is unmeasurable on this hardware; I removed the mechanism.
+    await page.waitForFunction('!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)', { timeout: TIER2_READY_MS });
   } catch (e) {
     return {
       ok: false,
@@ -1038,7 +970,12 @@ async function testExitCleanup(page, heroId) {
   }, heroId);
 
   try {
-    await page.waitForFunction('window.trainingRangeActive === true', { timeout: 3000 });
+    // req-4 flake fix (worker-2's root cause): the OLD wait polled the PROXY `trainingRangeActive`,
+    // which flips true a frame BEFORE the player entity exists — then the next line read st.player
+    // and got null on a busy box. Poll the REAL post-condition (the player itself), so the wait
+    // cannot resolve early. Load-immune by construction: a slow box polls more, never resolves before
+    // the player is there. The flake RATE is unmeasurable on this hardware; I removed the mechanism.
+    await page.waitForFunction('!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)', { timeout: TIER2_READY_MS });
   } catch (e) {
     return { leakedObjects: -1, leakedOverlays: [] };
   }
@@ -1130,7 +1067,7 @@ async function runFFABoot(page, collectedErrors) {
 
   // Wait for the match to go live (socket createRoom ack -> startFFASession -> ffaActive).
   try {
-    await page.waitForFunction('window.ffaActive === true', { timeout: 8000 });
+    await page.waitForFunction('window.ffaActive === true', { timeout: TIER2_READY_MS });
   } catch (e) {
     return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA never became active (ffaActive stayed false) — createRoom ack likely never fired' }] };
   }
