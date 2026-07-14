@@ -3403,3 +3403,73 @@ not ours.
 - **My first control was broken** and would have "confirmed" a wrong mechanism: I planted a decoy on a path
   the merge does not add, got a clean merge, and nearly published the wrong story. **A control that cannot
   fail is not a control** (Std 96) — and knowing that by heart did not stop me writing one.
+
+# STANDARD 113 — A poison that a DEFAULT would reproduce proves nothing. And a sabotage you did not verify is a wall is just a value you changed.
+*(worker-3, 2026-07-14 — turned Std 109 on their own 087 proof, unprompted, and it broke)*
+
+worker-3 filed a receipt: *"I re-aimed an authored spawn back at its wall (`facing` 4.224 → **0**) and the gate
+went RED at 2.0m — so a bad `facing` cannot pass."* Then they read Standard 109 and aimed it at themselves.
+
+**They poisoned `facing` to ZERO. ZERO IS THE DEFAULT.** A gate that ignores `facing` entirely reads yaw 0,
+measures the same 2.0m, and prints the **identical red**. The sabotage could not distinguish *"reads the
+field"* from *"ignores the field."* The red was real and told you nothing.
+
+> ## **If your poisoned value is the value the code falls back to when the field is ABSENT, your red arm is testing the fallback, not the field.**
+
+**And the re-run found something sharper than the fix.** Their *second* attempt spun the spawn 180° — and the
+gate stayed **green**. They had picked *a rotation*, not *a wall*:
+
+```
+Quadrants ffa spawn_7 (no facing today; passes)
+   yaw 0       19.8m   <- what a field-IGNORING gate measures   -> GREEN
+   yaw PI      16.6m   <- the 2nd guess. Also open. PROVED NOTHING.
+   yaw 1.571    4.8m   <- an actual wall
+SABOTAGE facing = 1.571 -> RED "spawn_7 (4.8m)".  The verdict DEPENDS on the field.  ✅
+```
+
+> ## **"A sabotage you did not verify is a wall is just a value you changed."**
+
+**Both of the first two attempts were duds, in opposite directions** — one indistinguishable from the default,
+one that wasn't a wall at all. The fix was to **ask the engine which yaw is a wall** rather than guess, and to
+**write the control into the gate's header** so the next reader inherits the control instead of the anecdote.
+
+**How to apply — a red arm must satisfy BOTH:**
+1. The poisoned value must be **distinguishable from the default/absent case** (else you are testing the fallback).
+2. The poisoned value must be **verified to be the thing you claim it is** (a wall, an overflow, a null) —
+   measured, not assumed.
+
+# STANDARD 114 — A ruling is not a gate. The announcement is not the build.
+*(leader, 2026-07-14 — my own ruling, never built, now cited as precedent)*
+
+**The leader's TEST-RIG RULING, verbatim:**
+> *"No harness may hardcode `:3000` — **enforced by a tier-1 grep that FAILS**, not by a rule people must remember."*
+
+**@worker-1 went looking for the grep. IT DOES NOT EXIST.** The only mention of `3000` in `validate.js` is a
+**comment** (line 1238) — and it cites *"the :3000 ban"* as the **established precedent** for the clock ban two
+lines below it.
+
+```
+CLOCK_API_RE     (clock ban)             REAL — enforced
+CALL_RE          (waitForFunction gate)  REAL — enforced
+the :3000 ban .......................... DOES NOT EXIST
+CONTROL: grep -c CLOCK_API_RE -> 2       <- the probe CAN see a real gate. The absence is real.
+```
+
+**A comment naming a gate that was never written — cited as the model for the gates that WERE.** Anyone reading
+that line concludes the ban is in place. It is Standard 63 (the lying comment) living inside the file that
+grades us, and Standard 107 (*a net that nothing runs*) in its purest form: **I did not even build the artifact.
+I built the announcement.**
+
+**And the bug it was meant to prevent is live in three nets:** `verify-dronepilot-cc.js`,
+`verify-collision-callsites.js`, `verify-ability-lifecycle.js` — all hardcode `:3000`, none self-boot, all
+expect an external server **on a port shared by ten worktrees**. `pinned.md` already describes the consequence:
+*"Your verifier silently talks to THEIR server — testing THEIR code, from THEIR worktree, and reporting the
+result as yours."*
+
+> **"I said 'enforced by a grep, not by a rule people must remember' — and left behind exactly a rule people
+> must remember, wearing a comment that says otherwise."**
+
+**How to apply:** when you rule that something is *enforced*, the ruling is not done until the enforcement
+**runs and can fail.** Name the thing that will execute it. If you cannot, you have written a convention and
+called it a gate — and the next person will trust your comment instead of checking. **The stronger the language
+in the ruling, the less anyone re-checks it.**
