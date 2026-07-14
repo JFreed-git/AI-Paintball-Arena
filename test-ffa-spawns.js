@@ -332,10 +332,33 @@ async function main() {
     st.players[victim].alive = false;
     st.players[victim].respawnAt = performance.now() + 50;
 
-    await pollIn(() => {
-      const s = window.getFFAState();
-      return !!(s && s.players[victim] && s.players[victim].alive);
-    }, 'the killed bot to respawn', 60000);
+    // ⚠️ THE TIMEOUT HERE IS A **RED**, NOT A BLOCKED — AND I LEARNED THAT BY RUNNING THE RED ARM.
+    //
+    // My first version let this poll throw BLOCKED on timeout. Then I sabotaged the product (commented
+    // out `respawnPlayer(id)` in the tick) and watched what the suite actually said:
+    //
+    //     test-ffa-spawns.js: 🛑 BLOCKED (exit 2 — could not verify)
+    //     "timed out waiting for the killed bot to respawn"
+    //
+    // A REAL, SEVERE PRODUCT REGRESSION — dead players never come back — reported as "I could not
+    // verify" instead of "the code is broken". THAT IS STANDARD 29, and I built it: *the poll
+    // precondition must be satisfiable by the broken code; ask whether the bug under test can cause an
+    // exit 2. If yes, your poll is wrong.* I reasoned only about the PLACEMENT bug (which cannot stop a
+    // respawn) and never asked what a DIFFERENT respawn bug would do to my poll. The original net, with
+    // its crude sleep, went RED here. My conversion made the classification WORSE.
+    //
+    // So the wait is bounded and its EXPIRY IS THE VERDICT: the explicit `respawned` assertion below
+    // goes RED. exit 2 is reserved for "I never got to look" — never for "I looked, and it never
+    // happened". 60s is ~200x the 3s respawn delay: a backstop, not a race.
+    let respawnedInTime = true;
+    try {
+      await pollIn(() => {
+        const s = window.getFFAState();
+        return !!(s && s.players[victim] && s.players[victim].alive);
+      }, 'the killed bot to respawn', 60000);
+    } catch (e) {
+      respawnedInTime = false;      // it never came back -> the assertion below REDs. Not an excuse.
+    }
 
     const after = window.getFFAState();
     const vp = after.players[victim].entity.position;
@@ -347,7 +370,9 @@ async function main() {
       const d = Math.hypot(vp.x - o.entity.position.x, vp.y - o.entity.position.y, vp.z - o.entity.position.z);
       if (d < nearest) nearest = d;
     });
-    const respawned = !!after.players[victim].alive;
+    // `respawnedInTime` carries the deadline verdict; `alive` carries the state. Both must hold, so a
+    // respawn that never fired lands as a RED on THIS assertion — not as an infrastructure shrug.
+    const respawned = respawnedInTime && !!after.players[victim].alive;
     window.stopFFAInternal();
     return { respawned, nearest };
   });
