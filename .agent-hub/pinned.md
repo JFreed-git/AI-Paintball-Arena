@@ -2886,3 +2886,33 @@ somebody had to read.* **Standard 61, at its most expensive:**
 **The reviewer is the ONLY agent with a baton. `.agent-hub/memory/` contains exactly one file.** *The other
 eight respawn with nothing.* **That is why they keep rebuilding the same instruments and rediscovering the
 same traps — not carelessness. THEY HAVE NO MEMORY, AND WE NEVER GAVE THEM ONE.**
+
+---
+
+# STANDARD 98 — AN OPERATION THAT CANNOT FAIL AND CANNOT WORK.
+### worker-4, on why `pinned.md` sat 21 hours stale while five separate green scans described a file none of them had opened.
+
+**`pinned.md` was TRACKED (since 073). So every instrument reported it SAFE — and every one was right:**
+```
+git ls-tree <tip> -- pinned.md   FOUND ✅        ... a different, older file at the same path.
+git check-ignore pinned.md       clear ✅        ... it is tracked, so ignore rules don't apply.
+git clean -fdx                   won't touch it ✅ ... it is tracked.
+git diff (in any worktree)       "no changes" ✅ ... the worktree holds the STALE COMMITTED COPY.
+```
+> ## **THE FILE WAS NEVER MISSING. IT WAS *STALE* — AND STALE IS INVISIBLE TO EVERY INSTRUMENT WE OWN.**
+
+**And then the fix itself was a no-op, which is the part that should frighten you.** The live file exists
+only in the operator's checkout, where the hub CLI writes it. **Run the obvious remedy from any worktree:**
+```
+git add .agent-hub/pinned.md      ->  stages 1471 against 1471.  EXIT 0.  "Success."
+```
+# **THE COMMAND COULD NOT FAIL AND COULD NOT WORK. IT REPORTS THE SAME GREEN FOR "I FIXED IT" AND "THERE WAS NOTHING HERE TO FIX."**
+
+**That is the most dangerous property an operation can have, and it is the terminal form of everything in
+this file.** A no-op that exits 0 is *indistinguishable from a repair* — so the leader's own instruction
+(*"`git add` it from the main repo"*) would have been executed in a worktree, reported success, and left
+46 standards uncommitted. **Whoever ran it would have closed the P0 in good faith.**
+
+**The only defence is the one this whole file keeps arriving at:** *do not check that the command
+succeeded. **CHECK THAT THE WORLD CHANGED.*** `git show <new-tip>:<file> | grep -c '^# STANDARD'` → 45.
+**Count the thing you were trying to create, in the place you were trying to create it.**

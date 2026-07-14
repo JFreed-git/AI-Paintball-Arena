@@ -55,9 +55,16 @@ probe() { # $1=path  -> echoes "STALE"/"OK"
 # the scan. So: really perturb a really-tracked live file, demand probe() reports STALE, then
 # restore it FROM THE BRANCH BLOB and ASSERT the restore landed. (Write-and-undo on a file whose
 # exact bytes are in git. No `git stash`, ever -- refs/stash is one stack shared by 13 worktrees.)
-CTRL_SRC=".agent-hub/pinned.md"
-git show "$BRANCH:$CTRL_SRC" >/dev/null 2>&1 || { echo "BLOCKED: control file not on $BRANCH"; exit 2; }
-[ "$(probe "$CTRL_SRC")" = "OK" ] || { echo "BLOCKED: control file is ALREADY stale — cannot use it as a control."; exit 2; }
+# Pick the control DYNAMICALLY. A hardcoded control file (pinned.md) meant the gate went BLOCKED
+# exactly when it had something to report -- the live pinned.md grows every time the leader pins a
+# standard, so the one file guaranteed to be stale was the one I had chosen to prove I could see
+# staleness. A control must be a file that currently MATCHES; any of the ~200 tracked ones will do.
+CTRL_SRC=""
+while read -r c; do
+  [ -f "$c" ] || continue
+  if [ "$(probe "$c")" = "OK" ]; then CTRL_SRC="$c"; break; fi
+done < <(git ls-tree -r --name-only "$BRANCH" -- .agent-hub)
+[ -n "$CTRL_SRC" ] || { echo "BLOCKED: not one tracked record matches its live file — no clean control exists."; exit 2; }
 BEFORE=$(shasum "$CTRL_SRC" | cut -d' ' -f1)
 printf '\nCANARY-LINE-NOT-IN-THE-BLOB\n' >> "$CTRL_SRC"          # <-- real drift, on the real file
 [ "$(probe "$CTRL_SRC")" = "STALE" ] && CTRL_HIT=1
@@ -65,7 +72,7 @@ git show "$BRANCH:$CTRL_SRC" > "$CTRL_SRC"                        # restore from
 AFTER=$(shasum "$CTRL_SRC" | cut -d' ' -f1)
 [ "$BEFORE" = "$AFTER" ] || { echo "BLOCKED: ☠️ RESTORE DID NOT LAND — $CTRL_SRC is modified. FIX IT BY HAND."; exit 2; }
 [ "$CTRL_HIT" -eq 1 ] || { echo "BLOCKED: ☠️ positive control did not fire — the scan is BLIND to drift."; exit 2; }
-echo "positive control: 🔴 fired on real drift in a real tracked file, and the restore was asserted."
+echo "positive control: 🔴 fired on real drift in \"$CTRL_SRC\" — and the restore was asserted."
 echo
 
 # ---- THE SCAN -------------------------------------------------------------------------------
@@ -87,9 +94,13 @@ done < <(git ls-tree -r --name-only "$BRANCH" -- .agent-hub)
 echo
 echo "stale authored records: $STALE   append-only drift: $DRIFT   missing live: $GONE"
 if [ "$STALE" -gt 0 ]; then
-  echo "STALE: the committed record is NOT the record. Copy the live file into the integration"
-  echo "       worktree and commit. `git status` in a worktree CANNOT see this — it compares the"
-  echo "       committed copy to itself and reports clean."
+  # NOTE the single quotes. The first version of these three lines used a DOUBLE-quoted string
+  # containing `git status` in backticks -- and the shell EXECUTED it, splicing a live status
+  # dump into the middle of the sentence. In a gate whose whole subject is instruments that lie.
+  # Prose never goes in double quotes. Ever.
+  echo 'STALE: the committed record is NOT the record. Copy the live file into the integration'
+  echo '       worktree and commit. `git status` in a worktree CANNOT see this — it compares'
+  echo '       the committed copy to itself and reports clean.'
   exit 1
 fi
 echo "PASS: every authored record on $BRANCH matches the live file."
