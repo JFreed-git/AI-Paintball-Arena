@@ -1256,25 +1256,28 @@ function runCommittedSuite(relPath, category, context) {
     return { ok: false, summary: 'KILLED (' + res.signal + ')' };
   }
   if (res.status !== 0) {
-    // Exit-code convention (worker-7): a net exits 2 for an INFRASTRUCTURE/deadline failure (a
-    // load-slowed boot, a timeout) and 1 for a REAL assertion red. Both fail npm test — never a
-    // silent skip — but they are NOT the same evidence: an exit-2 is "the box choked, the net could
-    // not reach a verdict", not "the net caught a bug." Reporting them identically is how a
-    // machine-load false-red gets mistaken for a real one, which is the whole disease. So we keep
-    // them distinct: on this oversubscribed hardware an exit-2 means suspect the machine, not the code.
-    var isInfra = (res.status === 2);
+    // Exit-code convention (worker-7): a net exits 2 for a deadline/precondition failure (it could
+    // not even reach its assertions) and 1 for a REAL assertion red. Both FAIL npm test — never a
+    // silent skip. But BLOCKED (exit 2) is the LOUDEST result here, not the quietest (leader's
+    // ruling): the exit-2 lane is selectively attractive to the WORST bugs. A bug severe enough to
+    // stop the game before any assertion — the frame-one `update3DHealthBar` crash that started this
+    // batch is exactly this class — never reaches a red; it lands in BLOCKED, right next to "the box
+    // was busy", and you CANNOT tell which from here. So BLOCKED reads as an emergency, not an
+    // excuse: CANNOT SHIP, CANNOT SEE. The moment it softens into "known infra flake, ignore", every
+    // catastrophic bug acquires a hiding place — so there is deliberately no such list, ever.
+    var isBlocked = (res.status === 2);
     addError({
-      category: isInfra ? 'net-infrastructure' : category,
-      message: relPath + (isInfra
-        ? ' could not complete: exit 2 (infrastructure/deadline — NOT a caught bug)'
+      category: isBlocked ? 'BLOCKED-cannot-verify' : category,
+      message: relPath + (isBlocked
+        ? ' — 🛑 BLOCKED (exit 2): the harness COULD NOT VERIFY. This FAILS the run.'
         : ' FAILED (exit ' + res.status + ')'),
       context: context,
       code: tailLines(out, 14),
-      hint: isInfra
-        ? 'Exit 2 is the net signalling a deadline/infra failure (e.g. a load-slowed boot), distinct from a real red. It still fails npm test, but it is NOT evidence the net caught a regression — on a busy box, suspect the machine.'
+      hint: isBlocked
+        ? 'CANNOT SHIP, CANNOT SEE. exit 2 = the net never reached its assertions (a deadline, or a broken precondition). That is NOT "the box choked, ignore it" — a bug that stops the game booting BLOCKS instead of REDs, so this may be the most severe class of bug we have, indistinguishable from load from here. Investigate every BLOCKED as if it were the frame-one crash. Never green, never a skip, never a "re-run later" list.'
         : 'The net reported a real failure — its own output is above. Fix the engine it pins, not the test.'
     });
-    return { ok: false, summary: isInfra ? 'exit 2 (infra)' : 'exit ' + res.status };
+    return { ok: false, summary: isBlocked ? '🛑 BLOCKED (exit 2 — could not verify)' : 'exit ' + res.status };
   }
   return { ok: true, summary: lastNonEmptyLine(res.stdout) };
 }
