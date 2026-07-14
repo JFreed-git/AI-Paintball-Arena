@@ -44,7 +44,10 @@ function loadPuppeteer() {
   try {
     const page = await browser.newPage();
     await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: 15000 });
-    await page.waitForFunction('typeof window.TrainingBot === "function" && typeof window.AIOpponent === "function" && typeof window.Player === "function"', { timeout: 8000 });
+    // polling: explicit. Puppeteer's DEFAULT is 'raf' — and on a browser whose game loop is dead
+    // rAF never fires, so the predicate is never RE-EVALUATED and this hangs to its timeout,
+    // producing a false red that looks exactly like a broken game.
+    await page.waitForFunction('typeof window.TrainingBot === "function" && typeof window.AIOpponent === "function" && typeof window.Player === "function"', { timeout: 8000, polling: 100 });
 
     results = await page.evaluate(() => {
       const out = {};

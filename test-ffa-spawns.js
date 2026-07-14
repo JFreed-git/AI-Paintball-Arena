@@ -107,7 +107,8 @@ process.on('exit', () => { if (serverChild) { try { serverChild.kill('SIGKILL');
 
 async function boot(page) {
   await page.goto(SERVER_URL, { waitUntil: 'networkidle2' });
-  await page.waitForFunction(() => typeof window.startFFAHost === 'function');
+  // polling: explicit — puppeteer's default 'raf' polling never re-evaluates on a dead game loop.
+  await page.waitForFunction(() => typeof window.startFFAHost === 'function', { polling: 100 });
   // Served-identity guard: refuse to run against a tree that predates the engine predicate.
   // Self-boot already makes the tree ours by construction, but this still catches a build
   // that somehow lacks the engine predicate, loudly, instead of producing spawn numbers
