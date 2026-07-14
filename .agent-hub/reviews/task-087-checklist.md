@@ -33,6 +33,48 @@ grade (Std 111, across the seam).
       spawn agree. Mine is at `.agent-hub/reviews/task-087-facing-unit-seam.js` (welded control; RED on
       the merged tree, GREEN on the tip). Take it or better it.
 
+---
+
+# 🔴 ROUND-2 GATE (added after worker-3's partial fix surfaced) — ITEMS 1+2+3 ARE **ATOMIC**
+
+worker-3 has a partial fix (preserved at
+`~/AI-Paintball-Arena-handover-2026-07-14/UNCOMMITTED-worker-3-modeFFA-DEGREES-FIX.patch`). **It touches
+`modeFFA.js` ONLY — `maps/` files in the patch: 0 (measured).** So the maps still hold radians.
+
+**There are FOUR states and THREE of them look green. Do not merge a subset.**
+
+```
+A  d995a88 as committed      game RIGHT · editor/mirror/validator wrong by 57.3x · Mirror CORRUPTS the file
+B  maps->degrees, modeFFA raw   game reads 202 as RADIANS -> garbage aim
+C  THE HALF-FIX (item 1 alone)  modeFFA asks the boundary, maps still radians:
+                                  spawnFacingRadians(3.526) = 3.5deg  == the ORIGINAL WALL DIRECTION
+                                  ** EVERY SPAWN IS BACK AT THE WALL **
+D  1+2+3 together              the only correct state
+```
+
+## ☠️ AND ON STATE C, **ALL THREE GATES GO GREEN — INCLUDING MINE.** I measured it.
+
+```
+my seam harness       compares GAME vs EDITOR -> both call spawnFacingRadians -> THEY AGREE -> GREEN
+                      IT CHECKS THAT THE UNITS AGREE. IT CANNOT SEE THAT THEY AGREE ON A WALL.
+087's verify-spawn-facing.js   still reads the RAW field as radians -> raycasts along 202deg -> GREEN
+                               ...about a yaw THE GAME NO LONGER USES.
+087's rail net        asserts entity.yaw == raw .facing -> now FALSE -> it goes RED, for the RIGHT reason.
+```
+**My own instrument would certify the state in which every player faces a wall.** Naming it because it is
+mine and it is blind exactly where the next commit lands (Std 75: you cannot audit your own gate).
+
+## THE ONLY GATE THAT DISCRIMINATES C FROM D
+**`verify-spawn-facing.js`, POINTED AT THE BOUNDARY** — raycast clearance along *the yaw the game actually
+uses*. That is the one instrument that can tell "aimed at open space" from "aimed at a wall." **Item 3 is
+therefore not tidiness; it is the only thing standing between us and state C.**
+
+**MERGE CONDITION: all four items in ONE commit, and the gate set must be a three-way discriminator
+(Std 41) — RED on A, RED on C, GREEN only on D.** Ask for the A-red and the C-red as receipts. A gate that
+has only ever been green on D proves nothing.
+
+---
+
 ## Receipts (all measured on the MERGED tree; control passed each time)
 
 ```
