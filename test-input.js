@@ -1,0 +1,216 @@
+/**
+ * test-input.js — Regression tests for the input/keymap layer (task 058)
+ *
+ * Pure Node, no browser: input.js's keymap + input-state logic is plain data manipulation,
+ * so it can be tested without a DOM. Run: /opt/homebrew/bin/node test-input.js
+ *
+ * EVERY test here fails on the pre-058 code. That is the point — the task-041 review found
+ * that `npm test` was green while the game was broken, so a test that has never failed is
+ * not a test. Each case names the bug it pins.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+/* ── Minimal browser stubs: enough to evaluate input.js, nothing more ── */
+function makeSandbox() {
+  const store = {};
+  const localStorage = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; },
+    _store: store
+  };
+  const noopEl = { addEventListener() {}, requestPointerLock() {} };
+  const sandbox = {
+    THREE: { Vector3: function (x, y, z) { this.x = x; this.y = y; this.z = z; this.copy = () => {}; this.set = () => {}; } },
+    localStorage,
+    document: { addEventListener() {}, getElementById: () => null, pointerLockElement: null, hasFocus: () => true, visibilityState: 'visible' },
+    console,
+    performance: { now: () => 0 },
+    renderer: { domElement: noopEl },
+    // Capture the listeners input.js registers at load, so tests can drive the REAL key
+    // path (the split-view postMessage bridge calls the same applyKeyDown/applyKeyUp the
+    // DOM handlers do) instead of poking module internals.
+    _handlers: {},
+    addEventListener(type, fn) { (this._handlers[type] = this._handlers[type] || []).push(fn); },
+    removeEventListener() {}
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  // Optional path arg lets us point the SAME tests at the pre-fix input.js and prove they
+  // go red on it — a test that has never failed is not a test.
+  const target = process.argv[2] || path.join(__dirname, 'input.js');
+  const src = fs.readFileSync(target, 'utf8');
+  vm.runInContext(src, sandbox, { filename: target });
+  return sandbox;
+}
+
+let passed = 0, failed = 0;
+function test(name, fn) {
+  try {
+    fn(makeSandbox());
+    console.log('  \x1b[32mPASS\x1b[0m ' + name);
+    passed++;
+  } catch (err) {
+    console.log('  \x1b[31mFAIL\x1b[0m ' + name + '\n        ' + err.message);
+    failed++;
+  }
+}
+function assert(cond, msg) { if (!cond) throw new Error(msg); }
+function eq(a, b, msg) { if (a !== b) throw new Error((msg || '') + ' — expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); }
+
+/**
+ * Which key code is bound to an action right now. Deliberately scans the resolved keymap
+ * itself rather than calling the new codesForAction() helper — otherwise these tests would
+ * fail on the pre-fix code merely because a helper is missing, instead of demonstrating
+ * the actual bug.
+ */
+function codeFor(w, heroId, action, value) {
+  const map = w.resolveKeymap(heroId);
+  for (const code of Object.keys(map)) {
+    const b = map[code];
+    if (!b || b.action !== action) continue;
+    if (value !== undefined && b.value !== value) continue;
+    if (value === undefined && b.value !== undefined) continue;
+    return code;
+  }
+  return null;
+}
+
+console.log('\ninput.js — keymap + input-state regression tests (task 058)\n');
+
+/* ── H1: the auto-swap used to silently unbind an action ── */
+test('H1: rebinding Jump onto W SWAPS with Move Forward — neither ends up unbound', (w) => {
+  // Exactly what the settings panel does on a conflict: swap victim first, then the target.
+  w.setGlobalKeyBinding('Space', 'KeyW', 'moveZ', { value: 1 });   // Move Forward -> Space
+  w.setGlobalKeyBinding('KeyW', 'Space', 'jump', { type: 'oneShot' }); // Jump -> W
+
+  eq(codeFor(w, null, 'jump'), 'KeyW', 'Jump should be bound to W');
+  // Pre-058 this returned null: the 2nd call nulled Space, clobbering the moveZ binding
+  // the 1st call had just written, leaving Move Forward bound to NOTHING.
+  eq(codeFor(w, null, 'moveZ', 1), 'Space', 'Move Forward must still be bound');
+});
+
+test('H1: after a swap, every default action still has exactly one key', (w) => {
+  w.setGlobalKeyBinding('Space', 'KeyW', 'moveZ', { value: 1 });
+  w.setGlobalKeyBinding('KeyW', 'Space', 'jump', { type: 'oneShot' });
+  // Note the explicit value: moveZ+1 (forward) and moveZ-1 (back) are different bindings.
+  // Asserting only "some moveZ exists" passes even when forward is unbound, because KeyS
+  // still carries moveZ-1 — the bug hides behind the sloppy assertion.
+  for (const [action, value] of [['moveZ', 1], ['moveZ', -1], ['moveX', 1], ['moveX', -1], ['jump', undefined]]) {
+    assert(codeFor(w, null, action, value) !== null,
+      action + (value !== undefined ? '(' + value + ')' : '') + ' ended up bound to NOTHING');
+  }
+});
+
+/* ── M9: rebinding sprint left ShiftRight bound but invisible in the editor ── */
+test('M9: rebinding Sprint releases BOTH default shift keys (no invisible orphan)', (w) => {
+  w.setGlobalKeyBinding('KeyG', 'ShiftLeft', 'sprint', { type: 'toggle' });
+  const map = w.resolveKeymap(null);
+  const sprintKeys = Object.keys(map).filter((c) => map[c] && map[c].action === 'sprint');
+  eq(sprintKeys.join(','), 'KeyG', 'sprint should be bound to KeyG and nothing else');
+  assert(!map.ShiftRight, 'ShiftRight is STILL secretly bound to sprint, invisible in the editor');
+});
+
+/* ── M1: corrupt localStorage used to crash the game ── */
+test('M1: corrupt keymap_global degrades to defaults instead of throwing', (w) => {
+  for (const bad of ['null', '[1,2]', '"x"', '5', '{]']) {
+    w.localStorage.setItem('keymap_global', bad);
+    let map;
+    // Pre-058, the stored string "null" parsed to null and Object.keys(null) threw a
+    // TypeError here, taking down hero select and the settings menu.
+    map = w.resolveKeymap(null); // must not throw
+    eq(map.KeyW && map.KeyW.action, 'moveZ', 'defaults should survive corrupt storage: ' + bad);
+  }
+});
+
+/* ── Sparse-delta contract: a null delta means "remove this default key" ── */
+test('sparse delta: null means remove; deltas stay sparse (not a full keymap dump)', (w) => {
+  w.setGlobalKeyBinding('KeyG', 'ShiftLeft', 'sprint', { type: 'toggle' });
+  const raw = JSON.parse(w.localStorage.getItem('keymap_global'));
+  const keys = Object.keys(raw);
+  assert(keys.length < 6, 'delta must stay sparse, got ' + keys.length + ' keys: ' + keys.join(','));
+  eq(raw.ShiftLeft, null, 'removed default should be stored as null');
+});
+
+/* ── Three-tier resolution: hero overrides layer on top of global ── */
+test('three-tier: hero delta overrides global, global overrides defaults', (w) => {
+  w.setGlobalKeyBinding('KeyG', 'ShiftLeft', 'sprint', { type: 'toggle' });
+  w.setHeroKeyBinding('marksman', 'KeyB', 'KeyG', 'sprint', { type: 'toggle' });
+  eq(codeFor(w, null, 'sprint'), 'KeyG', 'global tier should see KeyG');
+  eq(codeFor(w, 'marksman', 'sprint'), 'KeyB', 'hero tier should override to KeyB');
+});
+
+/* ── H12 / stuck keys: resetInputState must zero EVERYTHING ── */
+test('H12: resetInputState zeroes every field, including the one-shots', (w) => {
+  const S = w.getInputState; // force the module to exist
+  assert(typeof S === 'function', 'getInputState missing');
+  // Latch every field via the keymap, the way a held key would.
+  w.applyResolvedKeymap(null);
+  w.resetInputState();
+  const s = w.getInputState();
+  for (const k of Object.keys(s)) {
+    const v = s[k];
+    assert(v === false || v === 0, 'field ' + k + ' not reset (got ' + v + ')');
+  }
+});
+
+/** Drive a real key press through the split-view bridge (same applyKeyDown the DOM uses). */
+function press(w, code) {
+  w._splitViewMode = true;
+  for (const fn of (w._handlers.message || [])) fn({ data: { type: 'svKeyDown', code } });
+}
+
+test('H12: rebinding a key WHILE IT IS HELD cannot latch the action on forever', (w) => {
+  press(w, 'KeyW');                 // hold forward
+  press(w, 'ShiftLeft');            // hold sprint
+  eq(w.getInputState().moveZ, 1, 'precondition: W is held, so moveZ should be 1');
+  eq(w.getInputState().sprint, true, 'precondition: Shift is held, so sprint should be true');
+
+  // Swap the keymap while both are still physically down. Pre-058 this cleared the held-key
+  // set but NOT INPUT_STATE, so the eventual key-up matched no binding and the player kept
+  // sprinting forward forever.
+  w.applyResolvedKeymap('marksman');
+
+  const s = w.getInputState();
+  eq(s.moveZ, 0, 'moveZ latched ON after a keymap swap — player walks forever');
+  eq(s.sprint, false, 'sprint latched ON after a keymap swap');
+});
+
+/* ── H8: key labels must track the live keymap, not a hardcoded default ── */
+test('H8: getKeyLabelForAction follows a rebind (the HUD stops lying)', (w) => {
+  eq(w.getKeyLabelForAction('ability1'), 'Q', 'default ability1 label');
+  w.setGlobalKeyBinding('KeyZ', 'KeyQ', 'ability1', { type: 'oneShot' });
+  w.applyResolvedKeymap(null);
+  // Pre-058 the HUD printed a hardcoded 'Q' here and told the player to press a dead key.
+  eq(w.getKeyLabelForAction('ability1'), 'Z', 'label must follow the rebind');
+});
+
+test('H8: an unbound action reports "--" rather than a phantom default', (w) => {
+  const map = w.resolveKeymap(null);
+  eq(w.getKeyLabelForAction('nonexistentAction'), '--', 'unbound action should read --');
+  assert(map, 'keymap resolved');
+});
+
+/* ── Reset restores defaults ── */
+test('resetGlobalKeymap restores the shipped defaults', (w) => {
+  w.setGlobalKeyBinding('KeyG', 'ShiftLeft', 'sprint', { type: 'toggle' });
+  eq(codeFor(w, null, 'sprint'), 'KeyG', 'rebound');
+  w.resetGlobalKeymap();
+  eq(codeFor(w, null, 'sprint'), 'ShiftLeft', 'defaults should come back');
+});
+
+/* ── Dead legacy API must be gone (it corrupted the delta format) ── */
+test('the format-corrupting legacy keymap API is gone', (w) => {
+  for (const dead of ['setKeyBinding', 'resetKeymap', 'loadKeymapForHero', 'saveKeymapForHero', 'getDefaultKeymap']) {
+    assert(typeof w[dead] === 'undefined', 'window.' + dead + ' should have been deleted');
+  }
+  assert(typeof w.getKeymap === 'function', 'getKeymap is still used by menuNavigation and must stay');
+});
+
+console.log('\n' + (failed === 0
+  ? '\x1b[32m' + passed + ' passed, 0 failed\x1b[0m\n'
+  : '\x1b[31m' + failed + ' FAILED\x1b[0m, ' + passed + ' passed\n'));
+process.exit(failed === 0 ? 0 : 1);

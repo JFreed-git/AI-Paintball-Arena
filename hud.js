@@ -167,7 +167,19 @@
 
   // ========== Ability HUD ==========
 
-  var KEY_LABELS = { ability1: 'Q', ability2: 'E', ability3: 'F', ability4: 'C', secondaryDown: 'RMB' };
+  // Fallback only — used when input.js hasn't loaded (e.g. the dev hero editor previews
+  // the HUD standalone). The LIVE label comes from the keymap via getKeyLabelForAction,
+  // so a rebound ability shows its real key instead of a stale hardcoded default.
+  var KEY_LABEL_FALLBACK = { ability1: 'Q', ability2: 'E', ability3: 'F', ability4: 'C', secondaryDown: 'RMB' };
+
+  function keyLabelFor(action) {
+    if (typeof window.getKeyLabelForAction === 'function') {
+      var label = window.getKeyLabelForAction(action);
+      if (label && label !== '--') return label;
+      if (label === '--') return label; // genuinely unbound — say so, don't lie
+    }
+    return KEY_LABEL_FALLBACK[action] || action;
+  }
 
   /**
    * Update ability cooldown HUD slots.
@@ -213,7 +225,7 @@
       var keyLabel = el.querySelector('.key-label');
       var cdOverlay = el.querySelector('.cooldown-overlay');
 
-      keyLabel.textContent = KEY_LABELS[state.key] || state.key;
+      if (keyLabel) keyLabel.textContent = keyLabelFor(state.key);
 
       // Set icon from registry (look up by icon override, then by ability id)
       var iconKey = state.icon || state.id;

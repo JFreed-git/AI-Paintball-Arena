@@ -368,9 +368,48 @@
 
   var _adsActive = false;
   var _adsHeld = false;       // tracks raw button state for immediate crosshair swap
-  var _adsFOV = 75;
   var _adsTransitionSpeed = 12;
-  var _defaultFOV = 75;
+
+  /* ── Base FOV ──
+   * _defaultFOV used to be hardcoded to 75 and was never told about the player's Field
+   * of View setting. ADS force-writes camera.fov toward it every frame and resetScopeADS()
+   * slams camera.fov = _defaultFOV from seven call sites (mode start, round start, death,
+   * respawn, hero switch) — so setting FOV to 100 snapped you straight back to 75 and the
+   * slider did nothing. camera.fov now has ONE owner: menuNavigation writes the player's
+   * setting through setDefaultFOV(), and ADS only ever applies a zoom on top of it.
+   */
+  var FOV_MIN = 50, FOV_MAX = 110, FOV_FALLBACK = 75;
+
+  function readSavedFOV() {
+    try {
+      var raw = localStorage.getItem('fov');
+      var n = parseFloat(raw);
+      if (isFinite(n)) return Math.min(FOV_MAX, Math.max(FOV_MIN, n));
+    } catch (e) {}
+    return FOV_FALLBACK;
+  }
+
+  var _defaultFOV = readSavedFOV();
+  var _adsFOV = _defaultFOV;
+
+  /** The player's base FOV. Called by menuNavigation when the setting loads or changes. */
+  function setDefaultFOV(fov) {
+    var n = parseFloat(fov);
+    if (!isFinite(n)) return;
+    n = Math.min(FOV_MAX, Math.max(FOV_MIN, n));
+    var wasAtDefault = Math.abs(_adsFOV - _defaultFOV) < 0.001;
+    _defaultFOV = n;
+    // Not mid-zoom => follow the new base immediately, so the slider is live.
+    if (!_adsHeld && wasAtDefault) {
+      _adsFOV = n;
+      if (window.camera && window.camera.isPerspectiveCamera) {
+        window.camera.fov = n;
+        window.camera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  function getDefaultFOV() { return _defaultFOV; }
 
   function lerpTo(current, target, speed, dt) {
     var diff = target - current;
@@ -420,8 +459,9 @@
       _adsActive = false;
     }
 
-    // Apply FOV to camera
-    if (window.camera) {
+    // Apply FOV to camera — only when it actually changed, so the tick isn't stomping
+    // camera.fov 60x/sec (which is what made an external FOV change impossible to hold).
+    if (window.camera && window.camera.fov !== _adsFOV) {
       window.camera.fov = _adsFOV;
       window.camera.updateProjectionMatrix();
     }
@@ -562,6 +602,8 @@
   window.updateScopeADS = updateScopeADS;
   window.resetScopeADS = resetScopeADS;
   window.getADSSensMultiplier = getADSSensMultiplier;
+  window.setDefaultFOV = setDefaultFOV;
+  window.getDefaultFOV = getDefaultFOV;
 
   // Crosshair customization API
   window.CROSSHAIR_DEFAULTS = CROSSHAIR_DEFAULTS;

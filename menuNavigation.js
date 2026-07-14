@@ -86,11 +86,14 @@ function bindUI() {
     fovInput.value = String(Math.round(fov));
     fovValue.textContent = String(Math.round(fov));
 
-    // Apply to camera
+    // Apply to camera. setDefaultFOV tells crosshair.js (which owns ADS zoom) what the
+    // player's BASE fov is — without it, ADS/resetScopeADS snaps the camera back to a
+    // hardcoded 75 on every round start and this setting silently does nothing.
     if (typeof camera !== 'undefined' && camera && camera.isPerspectiveCamera) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
+    if (typeof window.setDefaultFOV === 'function') window.setDefaultFOV(fov);
 
     fovInput.addEventListener('input', () => {
       const newFov = Math.min(110, Math.max(50, parseFloat(fovInput.value) || 75));
@@ -99,6 +102,7 @@ function bindUI() {
         camera.fov = newFov;
         camera.updateProjectionMatrix();
       }
+      if (typeof window.setDefaultFOV === 'function') window.setDefaultFOV(newFov);
       try { localStorage.setItem('fov', String(newFov)); } catch (e) { console.warn('menuNavigation: failed to save fov to localStorage', e); }
     });
   }
