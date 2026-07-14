@@ -625,6 +625,43 @@
         }
       }
 
+      // ── A TEAM WITH NO SPAWNS OF ITS OWN LANDS ON THE ENEMY'S BACK LINE ──────
+      //
+      // Traced from the artifact, not guessed. modeFFA.spawnCandidates(team):
+      //
+      //     // A team with no spawns of its own falls back to the full set rather than to (0,0,0).
+      //     return teamSpawns.length ? teamSpawns : state.spawnsFFA.slice();
+      //
+      // That fallback is CORRECT — it is what stopped the old (0,0,0) wall-spawn. But it
+      // means a team-mode map that authors spawns for team 1 and NONE for team 2 does not
+      // fail: team 2 is quietly handed the FULL SET, which is team 1's back line. Every
+      // enemy player materialises inside the other team's start, at round one.
+      //
+      // When each team HAS spawns, the filter is correct BY CONSTRUCTION — a player can
+      // never be given an enemy spawn, because enemy spawns are not in their candidate
+      // list. So this is the ONLY way the team filter can put someone on the wrong side,
+      // and nothing checked it. It is a property of the DATA, so tier-1 can gate it: no
+      // browser, no match, sub-second.
+      if (mode === 'tdm' || mode === 'ctf') {
+        var teamsSeen = Object.create(null);
+        var anyTeamed = false;
+        for (var ti = 0; ti < list.length; ti++) {
+          var tv = list[ti] && list[ti].team;
+          if (tv) { anyTeamed = true; teamsSeen[tv] = (teamsSeen[tv] || 0) + 1; }
+        }
+        // All-team-0 is legal: every spawn is open to anyone, so no team can be stranded.
+        if (anyTeamed) {
+          [1, 2].forEach(function (t) {
+            if (!teamsSeen[t]) {
+              err('spawns.team.unbacked', 'Mode ' + mode + ' authors spawns for team(s) ' +
+                Object.keys(teamsSeen).join(', ') + ' but NONE for team ' + t +
+                ' — modeFFA falls back to the full spawn set, so team ' + t +
+                ' would spawn on the enemy\'s spawn line', { mode: mode });
+            }
+          });
+        }
+      }
+
       // Seating capacity.
       if (declaredMax != null && list.length < declaredMax) {
         err('spawns.below_declared_max', 'Mode ' + mode + ' has ' + list.length + ' spawn(s) but the map ' +
