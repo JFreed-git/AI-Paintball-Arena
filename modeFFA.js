@@ -3117,8 +3117,10 @@
     setCrosshairSpread(0);
     updateHUDForLocalPlayer();
 
-    if (renderer && renderer.domElement && renderer.domElement.requestPointerLock) {
-      renderer.domElement.requestPointerLock();
+    // Single acquirer: re-checks isGameplayInputLive() AND swallows the refusal a browser
+    // throws when the lock is re-requested too soon after a user Escape (task 081).
+    if (typeof window.requestGameplayPointerLock === 'function') {
+      window.requestGameplayPointerLock();
     }
 
     // Sync camera to host spawn
@@ -3280,8 +3282,10 @@
       setCrosshairSpread(0);
       updateHUDForLocalPlayer();
 
-      if (renderer && renderer.domElement && renderer.domElement.requestPointerLock) {
-        renderer.domElement.requestPointerLock();
+      // Single acquirer: re-checks isGameplayInputLive() AND swallows the refusal a browser
+      // throws when the lock is re-requested too soon after a user Escape (task 081).
+      if (typeof window.requestGameplayPointerLock === 'function') {
+        window.requestGameplayPointerLock();
       }
 
       localPlayer.syncCameraFromPlayer();
@@ -3516,8 +3520,10 @@
     sharedSetMeleeOnlyHUD(!!localPlayer.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
     updateHUDForLocalPlayer();
 
-    if (renderer && renderer.domElement && renderer.domElement.requestPointerLock) {
-      renderer.domElement.requestPointerLock();
+    // Single acquirer: re-checks isGameplayInputLive() AND swallows the refusal a browser
+    // throws when the lock is re-requested too soon after a user Escape (task 081).
+    if (typeof window.requestGameplayPointerLock === 'function') {
+      window.requestGameplayPointerLock();
     }
 
     // Sync camera to spawn

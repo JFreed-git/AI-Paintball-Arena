@@ -277,11 +277,10 @@
       if (result && typeof result.catch === 'function') {
         result.catch(function (err) {
           console.warn('devSplitScreen: pointer lock denied on overlay, trying body:', err);
-          // Fallback: try document.body
-          try {
-            document.body.requestPointerLock();
-          } catch (e2) {
-            console.warn('devSplitScreen: pointer lock failed on body:', e2);
+          // Fallback: try document.body. This fallback was itself HALF-GUARDED — its try/catch
+          // caught a synchronous throw and let a REJECTED PROMISE escape (task 081).
+          if (typeof window.safeRequestPointerLock === 'function') {
+            window.safeRequestPointerLock(document.body);
           }
         });
       }

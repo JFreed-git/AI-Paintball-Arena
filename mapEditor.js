@@ -2380,7 +2380,12 @@
     editorCamera.rotation.order = 'YXZ';
     editorCamera.rotation.set(playerPitch, playerYaw, 0);
     playerKeys = { w: false, a: false, s: false, d: false, shift: false };
-    editorRenderer.domElement.requestPointerLock();
+    // Safety only, NOT the gameplay gate: requestGameplayPointerLock() would REFUSE here
+    // (isGameplayInputLive() is false while the editor is active) and would lock the wrong
+    // canvas. The editor decides whether to lock; input.js only stops a refusal from throwing.
+    if (typeof window.safeRequestPointerLock === 'function') {
+      window.safeRequestPointerLock(editorRenderer.domElement);
+    }
     toolbar.style.display = 'none';
     propsPanel.classList.add('hidden');
     settingsPanel.classList.add('hidden');
@@ -2752,7 +2757,10 @@
 
     if (e.button === 2) {
       flyMode = true;
-      editorRenderer.domElement.requestPointerLock();
+      // Safety only — the editor owns the decision, input.js owns the refusal (task 081).
+      if (typeof window.safeRequestPointerLock === 'function') {
+        window.safeRequestPointerLock(editorRenderer.domElement);
+      }
       return;
     }
     if (e.button !== 0) return;

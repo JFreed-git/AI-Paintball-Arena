@@ -110,7 +110,11 @@
     consoleEl.classList.add('hidden');
     // Re-engage pointer lock if in game
     if ((window.ffaActive || window.trainingRangeActive || window._splitScreenActive) && renderer && renderer.domElement) {
-      try { renderer.domElement.requestPointerLock(); } catch (e) { console.warn('devConsole: requestPointerLock failed', e); }
+      // HALF-GUARDED before task 081: the try/catch caught the SYNCHRONOUS throw and let the
+      // REJECTED PROMISE escape as an unhandled rejection. Two failure modes, one guard.
+      if (typeof window.safeRequestPointerLock === 'function') {
+        window.safeRequestPointerLock(renderer.domElement);
+      }
     }
   }
 

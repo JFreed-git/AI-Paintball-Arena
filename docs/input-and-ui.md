@@ -56,6 +56,33 @@ match running it does nothing.
 unlock event — verified in a real browser. The two paths are unified anyway, so the
 behaviour no longer depends on that ordering holding.)
 
+**ESC does not eject you from the match — measured, not assumed.** The original review flagged
+"ESC may eject the player rather than open Settings" as *unproven, cannot be settled statically*.
+It was settled by playing it: a real Escape into a **live FFA round** (real Chrome, tick advancing,
+`roundActive: true`) leaves `ffaActive` and `roundActive` true and opens Settings. **Refuted.**
+
+### Asking for the pointer lock
+
+`requestPointerLock()` fails **two different ways**, and both have to be swallowed or a refused
+lock becomes an uncaught error inside whatever tick asked for it:
+
+- a **synchronous throw** — `WrongDocumentError` on a detached/headless document, `SecurityError`
+  without a user gesture;
+- a **rejected promise** — newer Chrome, e.g. re-requesting too soon after a user pressed Escape.
+
+So **nothing may call `el.requestPointerLock()` directly.** Two owners, and the split matters:
+
+| Use | Call | What it decides |
+|-----|------|-----------------|
+| Gameplay re-lock | `window.requestGameplayPointerLock()` | *Should* we lock (asks `isGameplayInputLive()`) **and** locks safely |
+| Anywhere else (map editor, overlays) | `window.safeRequestPointerLock(el)` | **Only** safety. The caller owns the decision |
+
+The map editor must use the second: `isGameplayInputLive()` is false while the editor is active,
+so routing it through the gameplay acquirer would refuse the lock *and* target the wrong canvas.
+
+A `try/catch` alone is **not** a guard here — it catches the throw and lets the rejected promise
+escape. That half-guard shipped in `devConsole.js`, which loads in the game, not just the workbench.
+
 ### Field of View has one owner
 
 `camera.fov` is the player's setting, owned by `menuNavigation.js`, which pushes it to

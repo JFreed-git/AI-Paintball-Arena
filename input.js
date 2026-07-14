@@ -6,12 +6,17 @@
  *            1. isGameplayInputLive() — the single answer to "should input drive the
  *               player right now?". Overlays consult it; they do not invent their own flag.
  *            2. resetInputState()     — the single way to flush held input.
- *            3. requestGameplayPointerLock() — the single pointer-lock acquirer.
+ *            3. requestGameplayPointerLock() — the single pointer-lock acquirer for GAMEPLAY.
+ *            4. safeRequestPointerLock(el)  — the single SAFE way to ask for a lock on ANY
+ *               element, in any context (editor, overlays). It does not decide whether the
+ *               lock is appropriate; it only stops a refusal from escaping. Nothing in this
+ *               repo may call el.requestPointerLock() directly — a refusal is an uncaught
+ *               error inside whatever tick asked for it (task 081).
  *          Keybindings are data-driven via a three-tier layered keymap (see below).
  *
  * EXPORTS (window):
  *   Input gate:   isGameplayInputLive, resetInputState, setGameplayInputBlocked,
- *                 requestGameplayPointerLock
+ *                 requestGameplayPointerLock, safeRequestPointerLock
  *   Input state:  getInputState, resetCameraToDefaults
  *   Key labels:   codeToLabel, codesForAction, getKeyLabelForAction
  *   Keymap:       getKeymap, resolveKeymap, applyResolvedKeymap,
@@ -203,23 +208,38 @@ window.getInputState = getInputState;
  * Also swallows the rejection browsers throw when a lock is requested too soon after
  * a user-initiated Escape exit.
  */
+/**
+ * The ONE safe way to ask for a pointer lock, on ANY element, in ANY context — gameplay, the
+ * settings overlay, the map editor. It answers exactly one question: "ask for the lock without
+ * letting a refusal escape." It deliberately does NOT decide whether the lock is appropriate;
+ * that is the caller's business (see requestGameplayPointerLock for the gameplay answer).
+ *
+ * requestPointerLock can fail two DIFFERENT ways and both have to be swallowed, or a refused
+ * lock becomes an uncaught error that kills whatever tick called it:
+ *   - SYNCHRONOUS throw (WrongDocumentError in a detached/headless document, SecurityError
+ *     without a user gesture) — observed in headless Chrome;
+ *   - a REJECTED PROMISE (newer Chrome, e.g. requesting too soon after a user Escape).
+ * Failing to lock is never fatal: clicking the canvas re-acquires it.
+ *
+ * This exists because the guard used to live only inside the gameplay acquirer, and seven raw
+ * `el.requestPointerLock()` calls — three of them in modeFFA, the mode people actually play —
+ * were left holding an unguarded promise. The comment naming that exact failure mode was sitting
+ * ten lines above them the whole time. Guard the CLASS, not the instance you happened to hit.
+ */
+function safeRequestPointerLock(el) {
+  if (!el || typeof el.requestPointerLock !== 'function') return;
+  if (document.pointerLockElement === el) return; // already locked
+  try {
+    var p = el.requestPointerLock();
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  } catch (e) { /* refused — not fatal */ }
+}
+
 function requestGameplayPointerLock() {
   if (window._splitViewMode) return;      // parent overlay owns the lock
   if (!isGameplayInputLive()) return;     // no match, or an overlay is up
   var canvas = (typeof renderer !== 'undefined' && renderer) ? renderer.domElement : null;
-  if (!canvas || !canvas.requestPointerLock) return;
-  if (document.pointerLockElement === canvas) return; // already locked
-
-  // requestPointerLock can fail two DIFFERENT ways and both have to be swallowed here, or
-  // a refused lock becomes an uncaught error that kills whatever tick called us:
-  //   - SYNCHRONOUS throw (WrongDocumentError in a detached/headless document,
-  //     SecurityError without a user gesture) — observed in headless Chrome;
-  //   - a REJECTED PROMISE (newer Chrome, e.g. requesting too soon after a user Escape).
-  // Failing to lock is never fatal: clicking the canvas re-acquires it.
-  try {
-    var p = canvas.requestPointerLock();
-    if (p && typeof p.catch === 'function') p.catch(function () {});
-  } catch (e) { /* refused — not fatal */ }
+  safeRequestPointerLock(canvas);
 }
 
 function bindPlayerControls(renderer) {
@@ -628,6 +648,7 @@ window.isGameplayInputLive = isGameplayInputLive;
 window.resetInputState = resetInputState;
 window.setGameplayInputBlocked = setGameplayInputBlocked;
 window.requestGameplayPointerLock = requestGameplayPointerLock;
+window.safeRequestPointerLock = safeRequestPointerLock;
 
 // Exported as keyCodeToLabel, NOT codeToLabel: menuNavigation.js squats the latter as a
 // bare global, so `window.codeToLabel = ...` here would be silently overwritten when that
