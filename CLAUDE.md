@@ -11,8 +11,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Start dev workbench:** `/opt/homebrew/bin/npm run dev` (launches Electron desktop app — no server needed)
 - **Production build:** `/opt/homebrew/bin/node build.js` (concatenates + minifies to `bundle.min.js`; server auto-detects and serves it)
 - **Install dependencies:** `/opt/homebrew/bin/npm install` (express, socket.io, electron)
-- **Run tests:** `/opt/homebrew/bin/npm test` (runs `validate.js` — static analysis + Puppeteer headless smoke tests; ~8s)
+- **Run tests:** `/opt/homebrew/bin/npm test` — **read the next two lines before you trust its green.**
 - **Static checks only:** `/opt/homebrew/bin/node validate.js --tier1` (JSON schemas, script order, cross-module refs; <1s, no browser)
+
+> ### ⚠️ What `npm test` actually covers — and what it does not
+>
+> `npm test` runs **`validate.js` and nothing else**: tier-1 static checks, then a Puppeteer smoke
+> test that boots the Training Range once per hero, boots a solo FFA host with one AI bot, and
+> checks exit cleanup. **Its pass/fail signal is "did the page throw an uncaught error"** — it does
+> not assert that a shot was fired, that a bot moved, or that a player landed where it should.
+>
+> **There are 14 committed test suites in this repo. `npm test` runs NONE of them.**
+> `test-input.js`, `test-modes.js`, `test-ffa-{spawns,lifecycle}.js`, `test-ai-{bots,nav}.js`,
+> `tests/physics-*.test.js` (4), `tools/verify-*.js` (4) — all real, all passing, **all unwired.**
+> Run them directly (`node test-input.js`); each exits non-zero on failure.
+>
+> **Not covered by anything, as of this writing:** pointer lock, ADS/FOV, the HUD, LAN with a
+> second machine, TDM, and the `noRespawns` win condition.
+>
+> This warning exists because the line it replaced said `npm test` ran "static analysis + Puppeteer
+> smoke tests" and stopped there — and a reader reasonably inferred coverage that did not exist,
+> while the game threw an exception on frame one. **A green means only what it measured.** If you
+> wire the suites up, update this block; do not delete it.
 - No linter — vanilla JS loaded directly via `<script>` tags in index.html
 
 ## Architecture
@@ -31,10 +51,32 @@ All JS files use IIFEs `(function() { ... })()` for scope isolation. Public APIs
 
 **Tick ordering:** Each game mode's tick must update ALL entity physics and call `_syncMeshPosition()` BEFORE `handlePlayerShooting()`/`sharedFireWeapon()` and `updateProjectiles(dt)`. After all updates, call `if (window.devShowHitboxes && window.updateHitboxVisuals) window.updateHitboxVisuals();`. See `docs/physics-and-arenas.md` for full details.
 
+## Engineering Standards — read before you trust a green
+
+Every rule below was paid for by a bug that shipped in *this* codebase. Full record, with the bug
+behind each one, in [`docs/engineering-standards.md`](docs/engineering-standards.md).
+
+1. **A green means only what it measured.** Ask what question your green actually answers.
+2. **A helper is not a fix until something CALLS it.** Grep for callers — of the old contract too.
+3. **Never write the past tense of a check you have not run.**
+4. **A missing or unrunnable test is a HARD FAILURE.** `exit 2` (BLOCKED) is the loudest result, never a skip.
+5. **No fixed sleeps, no inherited library defaults.** Poll the post-condition; a clock may never reach a verdict.
+6. **Prove non-vacuity by showing the RED.** A check that has never failed is one you know nothing about.
+7. **State your NOT COVERED.** A green with no inventory is a green you cannot audit.
+8. **Call the engine; never copy its constants.** A copy doesn't have to drift to be wrong — it can be born incomplete.
+9. **"Untestable" is a claim.** It needs evidence like any other. So does "the box was just busy."
+10. **A clean merge is not a correct merge.** Two right branches in different files can merge green and break the game.
+11. **A declaration must be EMITTED BY THE RUN, never typed.** Only a derived number can go *down*; a typed one keeps claiming coverage the run stopped producing.
+
+**Building any check — a test, a grep, an audit?** It needs two controls: feed it something you know
+is **true** (if it can't see that, it's blind, and its silence proves nothing), and something you know
+is **false** (if it reports that, it's over-sensitive, and it will hand you a confident wrong answer).
+
 ## Reference Docs
 
 | Doc | Read when working on... |
 |-----|------------------------|
+| [`docs/engineering-standards.md`](docs/engineering-standards.md) | **Read first.** Why a green here may mean nothing, and the ten rules that stop it. Full evidence in `.agent-hub/pinned.md` |
 | [`docs/file-structure.md`](docs/file-structure.md) | File table, script load orders (index.html and dev.html), module dependencies |
 | [`docs/heroes-and-combat.md`](docs/heroes-and-combat.md) | Heroes, hitbox segments, body parts, weapons, projectiles, damage, abilities, mana system |
 | [`docs/game-modes.md`](docs/game-modes.md) | FFA multiplayer mode, training range, round flow, scoreboard, lobby/game setup |
