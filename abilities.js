@@ -100,10 +100,22 @@
     for (var eid in this._activeEffects) {
       var effect = _effectRegistry[eid];
       if (effect && effect.onEnd) {
-        // interrupted = true. Every path into here (death, round reset, hero swap) is a
-        // TEARDOWN, not a successful completion. An effect whose onEnd carries a gameplay
-        // side effect (teleporting the player, firing a beam, restoring ammo) must NOT
-        // perform it here — see the `interrupted` contract on registerEffect.
+        // interrupted = true. Every path into here is a TEARDOWN, not a successful completion.
+        // An effect whose onEnd carries a gameplay side effect (teleporting the player, firing
+        // a beam, restoring ammo) must NOT perform it here — see the `interrupted` contract on
+        // registerEffect.
+        //
+        // There are FOUR such paths, and every one converges on this single function. That
+        // convergence is what makes the contract hold everywhere, rather than only where it
+        // happens to have been tested:
+        //   death       update()'s dead-player guard                    -> here
+        //   round end   Player.resetForRound -> am.reset()              -> here
+        //   hero swap   applyHeroToPlayer    -> am.clearAbilities()     -> here
+        //   disconnect  removePlayer -> Player.destroy -> clearAbilities-> here
+        //
+        // This comment used to name three of them. It omitted DISCONNECT — which is the one
+        // path with no test on it, and therefore the one that most needed writing down. A
+        // comment that undercounts its own callers is how a path goes missing.
         effect.onEnd(this._player, this._activeEffects[eid].params, true);
       }
     }
