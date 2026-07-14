@@ -1349,12 +1349,13 @@
   function updateBodyPartPreview() {
     if (!_bodyPartGroup) return;
 
-    // Clear old meshes
+    // Clear old meshes. Traverse rather than disposing only the direct child:
+    // the camera marker is a wrapper mesh with a nested group (body + lens), and
+    // a shallow dispose leaks those nested geometries/materials on every edit.
     while (_bodyPartGroup.children.length > 0) {
       var old = _bodyPartGroup.children[0];
       _bodyPartGroup.remove(old);
-      if (old.geometry) old.geometry.dispose();
-      if (old.material) old.material.dispose();
+      if (old.traverse) old.traverse(function (c) { if (c.geometry) c.geometry.dispose(); if (c.material) c.material.dispose(); });
     }
     _bodyPartPreviewMeshes = [];
 

@@ -99,6 +99,27 @@ function ensureDir(dir) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
+// Resolve a caller-supplied binary filename to an absolute path that is
+// guaranteed to sit directly inside `dir`, or return null to reject it.
+// Unlike sanitize() (which slugs JSON key names), binary files carry real
+// extensions, so we validate the basename + extension and resolve-verify the
+// path rather than string-matching — a filename like '..', '../server.js', an
+// absolute path, or a URL-encoded '..%2f' segment escapes path.join otherwise.
+function safeFilePath(dir, filename, allowedExt) {
+  if (typeof filename !== 'string' || filename.length === 0) return null;
+  // Must be a bare filename: no path separators, no traversal.
+  if (filename !== path.basename(filename)) return null;
+  if (filename === '.' || filename === '..') return null;
+  if (!allowedExt.test(filename)) return null;
+  var resolved = path.resolve(dir, filename);
+  // Defense in depth: the file must live directly in `dir`, nowhere else.
+  if (path.dirname(resolved) !== path.resolve(dir)) return null;
+  return resolved;
+}
+
+var SOUND_FILE_EXT = /\.(wav|mp3)$/i;
+var WEAPON_MODEL_FILE_EXT = /\.(glb|gltf)$/i;
+
 function listJSON(subdir) {
   var dir = path.join(BASE, subdir);
   ensureDir(dir);
@@ -187,14 +208,18 @@ contextBridge.exposeInMainWorld('devAPI', {
   writeSoundFile:    function (filename, base64Data) {
     var dir = path.join(BASE, 'sounds', 'files');
     ensureDir(dir);
+    var filePath = safeFilePath(dir, filename, SOUND_FILE_EXT);
+    if (!filePath) return { error: 'Invalid filename' };
     try {
       var buf = Buffer.from(base64Data, 'base64');
-      fs.writeFileSync(path.join(dir, filename), buf);
+      fs.writeFileSync(filePath, buf);
       return { ok: true };
     } catch (e) { return { error: e.message }; }
   },
   deleteSoundFile:   function (filename) {
-    var filePath = path.join(BASE, 'sounds', 'files', filename);
+    var dir = path.join(BASE, 'sounds', 'files');
+    var filePath = safeFilePath(dir, filename, SOUND_FILE_EXT);
+    if (!filePath) return { error: 'Invalid filename' };
     if (!fs.existsSync(filePath)) return { error: 'Not found' };
     try { fs.unlinkSync(filePath); return { ok: true }; } catch (e) { return { error: e.message }; }
   },
@@ -204,7 +229,9 @@ contextBridge.exposeInMainWorld('devAPI', {
     return fs.readdirSync(dir);
   },
   readWeaponModelFile: function (filename) {
-    var filePath = path.join(BASE, 'weapon-models', 'files', filename);
+    var dir = path.join(BASE, 'weapon-models', 'files');
+    var filePath = safeFilePath(dir, filename, WEAPON_MODEL_FILE_EXT);
+    if (!filePath) return { error: 'Invalid filename' };
     if (!fs.existsSync(filePath)) return { error: 'Not found' };
     try {
       var buf = fs.readFileSync(filePath);
@@ -215,14 +242,18 @@ contextBridge.exposeInMainWorld('devAPI', {
   writeWeaponModelFile: function (filename, base64Data) {
     var dir = path.join(BASE, 'weapon-models', 'files');
     ensureDir(dir);
+    var filePath = safeFilePath(dir, filename, WEAPON_MODEL_FILE_EXT);
+    if (!filePath) return { error: 'Invalid filename' };
     try {
       var buf = Buffer.from(base64Data, 'base64');
-      fs.writeFileSync(path.join(dir, filename), buf);
+      fs.writeFileSync(filePath, buf);
       return { ok: true };
     } catch (e) { return { error: e.message }; }
   },
   deleteWeaponModelFile: function (filename) {
-    var filePath = path.join(BASE, 'weapon-models', 'files', filename);
+    var dir = path.join(BASE, 'weapon-models', 'files');
+    var filePath = safeFilePath(dir, filename, WEAPON_MODEL_FILE_EXT);
+    if (!filePath) return { error: 'Invalid filename' };
     if (!fs.existsSync(filePath)) return { error: 'Not found' };
     try { fs.unlinkSync(filePath); return { ok: true }; } catch (e) { return { error: e.message }; }
   },
