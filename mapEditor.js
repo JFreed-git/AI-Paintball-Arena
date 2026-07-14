@@ -442,6 +442,89 @@
 
   window.stopMapEditor = stopEditor;
 
+  // ── __editorProbe — a READ-ONLY window into the editor, for tests ──
+  //
+  // This file is ~3,500 lines of the operator's authoring tool and, until this was
+  // added, NO test had ever executed one of them. Tasks 090 and 091 both had to be
+  // verified by READING the code, because there was nothing to run.
+  //
+  // It is deliberately read-only, and that is the whole design:
+  //
+  //   A test seam that can CHANGE editor state would let a test "pass" without ever
+  //   touching the code a user touches. The gap being closed here is literally
+  //   "nobody has grabbed the rotate handle with a mouse" — so the tests dispatch
+  //   REAL mouse events at real screen coordinates, through the real handlers, and
+  //   this probe exists only to answer WHERE to aim them and WHAT happened after.
+  //
+  //   Every mutation still goes through onMouseDown/onMouseMove/onMouseUp. Nothing
+  //   here can move a spawn, so nothing here can fake a green.
+  //
+  // If you are tempted to add a setter, add a driver test instead.
+  function _probeSpawn(i) {
+    var e = spawnEntries[i];
+    return (e && e.mesh && e.data) ? e : null;
+  }
+
+  // Project a world point to canvas pixel coordinates, so a test can click it.
+  function _toScreen(worldVec) {
+    if (!editorCamera || !editorRenderer) return null;
+    var v = worldVec.clone().project(editorCamera);
+    var rect = editorRenderer.domElement.getBoundingClientRect();
+    return {
+      x: rect.left + (v.x + 1) / 2 * rect.width,
+      y: rect.top + (-v.y + 1) / 2 * rect.height,
+      // Behind the camera or outside the frustum: a test that clicks here would be
+      // clicking nothing, and a silent miss reads exactly like a broken feature.
+      onScreen: v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1
+    };
+  }
+
+  window.__editorProbe = {
+    active: function () { return !!window.editorActive; },
+    spawnCount: function () { return spawnEntries.length; },
+    undoDepth: function () { return undoStack.length; },
+    spawnMode: function () { return _currentSpawnMode; },
+
+    // The spawn's own data, copied — a caller cannot reach in and edit the live object.
+    spawnData: function (i) {
+      var e = _probeSpawn(i);
+      return e ? JSON.parse(JSON.stringify(e.data)) : null;
+    },
+
+    // Where the spawn's RING is on screen (grab here to MOVE it).
+    spawnScreenPos: function (i) {
+      var e = _probeSpawn(i);
+      if (!e) return null;
+      return _toScreen(e.mesh.position);
+    },
+
+    // Where the white ball at the arrow's tip is (grab here to TURN it).
+    // This is the coordinate the "point it with the mouse" test aims at.
+    spawnHandleScreenPos: function (i) {
+      var e = _probeSpawn(i);
+      if (!e) return null;
+      var handle = null;
+      e.mesh.traverse(function (c) {
+        if (c.userData && c.userData.spawnRotateHandle) handle = c;
+      });
+      if (!handle) return null;
+      var world = new THREE.Vector3();
+      handle.getWorldPosition(world);
+      return _toScreen(world);
+    },
+
+    // The rendered facing, read off the MESH rather than the data — so a test can
+    // catch the arrow disagreeing with the number it claims to show.
+    spawnMeshYawDeg: function (i) {
+      var e = _probeSpawn(i);
+      if (!e) return null;
+      var d = e.mesh.rotation.y * 180 / Math.PI;
+      d = d % 360;
+      if (d < 0) d += 360;
+      return d;
+    }
+  };
+
   window.startMapEditor = function (optMapName) {
     if (editorActive) return;
 
