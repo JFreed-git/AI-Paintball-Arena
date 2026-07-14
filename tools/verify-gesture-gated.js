@@ -1,146 +1,404 @@
 /**
- * Task 083 — what does our HEADLESS browser forgive that the operator's does not?
+ * Task 083 — is our test browser MORE FORGIVING than the operator's?
  *
  * WHY THIS EXISTS
- * The batch found two shipped half-guards of the same shape:
- *     try { el.requestPointerLock(); } catch (e) {}     <- devConsole.js
- *     try { _ctx.resume(); }          catch (e) {}      <- audio.js:59
- * Both call something that returns a PROMISE. try/catch cannot catch a rejection.
- * A test environment MORE PERMISSIVE than production cannot certify production.
+ * The batch found shipped half-guards of this shape:
  *
- * WHAT THIS TOOL ACTUALLY FOUND — and it is not what the task predicted
- * The class is not "hard to test headful". It is UNTESTABLE IN EITHER MODE with our harness:
+ *     try { el.requestPointerLock(); } catch (e) {}     <- devConsole.js  (FIXED by 081)
+ *     try { _ctx.resume();          } catch (e) {}      <- audio.js:59    (STILL LIVE ON THE TIP)
  *
- *     headless : GRANTS pointer lock with no gesture, no focus, no cooldown.  Any green is vacuous.
- *     headful  : REFUSES pointer lock unconditionally -- WrongDocumentError even on a BLANK page
- *                after a REAL click. The arm cannot produce a POSITIVE, so it certifies nothing.
+ * Both call something that returns a PROMISE. try/catch cannot catch a rejection. And the reason
+ * they survived is the point of this task: HEADLESS CHROME GRANTS WHAT A REAL BROWSER REFUSES, so
+ * the class is structurally invisible to every test we own. A test environment MORE PERMISSIVE than
+ * production cannot certify production.
  *
- * A negative result is not evidence until the same rig has produced a positive one. Our headful
- * arm never has. So this tool does NOT report a headless-vs-headful "disagreement" as a finding --
- * that disagreement is an artifact of a broken arm, and reporting it would be a false alarm dressed
- * as rigour. It reports the class as UNTESTED, loudly, which is the only honest verdict available.
+ * WHAT IS ACTUALLY BEING ASKED — and it is NOT "does the game work"
+ * Two different questions, and conflating them is how the last version of this tool got it wrong:
  *
- * Exit: 0 = every axis AGREES across modes (headless may certify those axes)
- *       1 = a real, control-backed disagreement (headless forgives something headful enforces)
- *       2 = BLOCKED -- an axis could not be measured. NEVER a silent pass.
+ *   POLICY  (the environment): does THIS browser suspend a fresh AudioContext with no user gesture?
+ *   PRODUCT (the game):        with no gesture, does audio.js's own context reach 'running' —
+ *                              i.e. DOES THE OPERATOR HEAR ANYTHING — and does its resume() leak
+ *                              an unhandled rejection past the try/catch at audio.js:59?
+ *
+ * ── THE CONTROL IS WELDED TO THE READING, NOT BOLTED ON WHEN THE ANSWER IS FRIGHTENING ──────────
+ * The previous version of this file applied the positive-control discipline to the pointer-lock axis
+ * (and correctly reported it BLOCKED) — and then read the AUDIO axis's "both modes agree" as a PASS
+ * WITHOUT EVER PROVING EITHER ARM COULD OBSERVE A SUSPENSION. That is Standard 96 exactly: an absence
+ * is only real from an instrument that has just proven it can see a presence. An arm that can never
+ * show 'suspended' cannot certify 'not suspended'; its agreement is two blind arms nodding at
+ * each other.
+ *
+ * So every arm runs BOTH controls, EVERY run:
+ *
+ *   CAN-SEE-THE-POLICY : with no gesture, does a fresh AudioContext come up 'suspended'?
+ *                        NO -> this arm is BLIND to the autoplay policy. Its green is VACUOUS.
+ *   CAN-SEE-THE-CURE   : after a REAL click, can it reach 'running'?
+ *                        NO -> this arm cannot observe the fixed state either, so a 'suspended'
+ *                              reading is uninterpretable. It certifies nothing.
+ *
+ * An arm that fails a control is not a FAILING test. It is an ABSENT one — and it is reported as
+ * BLOCKED, never as a pass and never as a finding.
+ *
+ * Exit: 0 = arms agree, and at least one arm PROVED it can see the policy (a real green)
+ *       1 = control-backed divergence: CI forgives what a real-policy browser enforces
+ *       2 = BLOCKED — an axis could not be measured. NEVER a silent pass.
  */
-const puppeteer = require('/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena/node_modules/puppeteer');
+const puppeteer = require('./require-puppeteer');
+const H = require('../tests/harness-server');
 
-const PORT = process.env.PORT || '3417';
-const T = 60000;
+// The three environments. CI runs the first one; the operator runs something like the second.
+// The third is the task's own proposed remedy ("run the nets headful") — measured, not assumed.
+const ARMS = [
+  {
+    key: 'headless-ci',
+    what: "headless, CI's exact args — what `npm test` does today",
+    headless: 'new',
+    extraArgs: [],
+  },
+  {
+    // THE FLAG MATTERS AND THE OBVIOUS ONE IS WRONG. Chrome has three autoplay-policy values:
+    //   no-user-gesture-required          — everything is allowed
+    //   user-gesture-required             — gates <video>/<audio> ELEMENTS.  NOT AudioContext.
+    //   document-user-activation-required — gates AudioContext.  <- the one that models a real user
+    // The first version of this arm used `user-gesture-required`, and it was BLIND: it granted a
+    // fresh AudioContext with no gesture, exactly like the default. The CAN-SEE-THE-POLICY control
+    // caught it and the run reported BLOCKED instead of "all arms agree" — which is the only reason
+    // this file does not currently claim that audio.js:59 is safe.
+    key: 'headless-real-policy',
+    what: 'headless + --autoplay-policy=document-user-activation-required — models a real user\'s Chrome',
+    headless: 'new',
+    extraArgs: ['--autoplay-policy=document-user-activation-required'],
+  },
+  {
+    key: 'headful',
+    what: 'headful, CI\'s args — THE REMEDY THIS TASK WAS CUT TO PROPOSE. Measured, not assumed.',
+    headless: false,
+    extraArgs: [],
+  },
+];
 
-async function runArm(headless) {
-  const browser = await puppeteer.launch({
-    headless: headless ? 'new' : false,
-    channel: 'chrome',
-    timeout: T,
-    protocolTimeout: T,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'],
-  });
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// One arm. Boots a page on OUR server, on OUR port, and measures policy + product + both controls.
+async function runArm(arm, port) {
+  // Real Chrome or nothing. On bundled Chromium the compositor never runs — and for THIS task the
+  // browser's identity IS the subject under test, so a silent substitution would measure the wrong
+  // browser and call it the operator's. If real Chrome is missing we are BLOCKED, not degraded.
+  let browser;
+  try {
+    browser = await puppeteer.launch({
+      headless: arm.headless,
+      channel: 'chrome',
+      args: H.CHROME_ARGS.concat(arm.extraArgs),
+      timeout: H.PAGE_READY_MS,
+      protocolTimeout: H.PAGE_READY_MS,
+    });
+  } catch (e) {
+    return { blocked: 'real Chrome unavailable (' + String((e && e.message) || e).split('\n')[0] + ')' };
+  }
+
+  const version = await browser.version();
   const page = await browser.newPage();
   page.on('dialog', (d) => d.dismiss());
 
+  // Catch what audio.js:59's try/catch CANNOT: a rejected promise. Installed before any game script.
   await page.evaluateOnNewDocument(() => {
     window.__unhandled = [];
     window.addEventListener('unhandledrejection', (e) => {
       window.__unhandled.push(String((e.reason && e.reason.name) || e.reason));
     });
+
+    // ── THE OBSERVER-EFFECT CONTROL. Do not skip this; it is the difference between a finding
+    //    and an artifact. CDP's Runtime.evaluate carries a `userGesture` flag, so reading
+    //    navigator.userActivation from INSIDE page.evaluate() risks REPORTING an activation that
+    //    the very act of reading CREATED. That would be a false finding of exactly the shape this
+    //    crew keeps paying for.
+    //
+    //    So the PAGE records its own activation, in its own script, at document-start — before any
+    //    evaluate, before any input, before game.js binds anything. If this says hasBeenActive=false
+    //    while page.evaluate() says true, then the ACTIVATION IS MINE and the finding is void.
+    const ua = navigator.userActivation;
+    window.__uaAtDocStart = ua ? { isActive: ua.isActive, hasBeenActive: ua.hasBeenActive } : null;
+    window.addEventListener('DOMContentLoaded', () => {
+      const u = navigator.userActivation;
+      window.__uaAtDomReady = u ? { isActive: u.isActive, hasBeenActive: u.hasBeenActive } : null;
+    });
+
+    // ── THE UNCONTAMINATED MEASUREMENT ──────────────────────────────────────────────────────────
+    // Because page.evaluate() GRANTS the gesture (proved by the control above), the AudioContext
+    // must be created HERE — in the page's own script, at document-start, with no CDP call in
+    // flight. `stateOnCreate` is then a fact about the BROWSER'S POLICY, not about our observation.
+    // Reading it back later cannot retroactively change it.
+    const AC0 = window.AudioContext || window.webkitAudioContext;
+    if (AC0) {
+      const c = new AC0();
+      window.__docStartCtx = c;
+      window.__ctxStateAtDocStart = c.state;      // <- the reading the whole task turns on
+      window.__docStartResume = 'pending';
+      try {
+        c.resume().then(
+          function () { window.__docStartResume = 'resolved'; },
+          function (e) { window.__docStartResume = 'rejected:' + ((e && e.name) || e); }
+        );
+      } catch (e) { window.__docStartResume = 'threw:' + ((e && e.name) || e); }
+    }
+
+    // ── THE PRODUCT, MEASURED THE SAME UNCONTAMINATED WAY ───────────────────────────────────────
+    // Driving playGameSound() through page.evaluate() would GRANT the gesture first, so the game's
+    // context would be born 'running' and the bug could never appear. The page must call the game
+    // itself. This listener is page script: no CDP, no gesture. It is what the operator's browser
+    // does at boot with nobody touching the mouse.
+    window.addEventListener('load', function () {
+      try { window.playGameSound('ui_click'); } catch (e) { window.__gamePlayThrew = String(e); }
+      var an = window.getAudioAnalyser && window.getAudioAnalyser();
+      window.__gameCtxAtLoad = an && an.context ? an.context.state : null;
+    });
   });
 
-  await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: T });
-  await page.bringToFront();
+  await page.goto('http://localhost:' + port, { waitUntil: 'domcontentloaded', timeout: H.PAGE_READY_MS });
 
-  // ---- ARM A: no user gesture. The state CI is always in and a player never is. ----
-  const noGesture = await page.evaluate(async () => {
-    const out = {};
+  // The game's own audio module must be present, or every product reading below is vacuous.
+  // Assert it — never skip on it. (No silent guards.)
+  await H.waitInPage(page, '() => typeof window.playGameSound === "function"',
+    { label: 'audio.js loaded (window.playGameSound)' });
+
+  // ── CONTROL 1 — CAN THIS ARM SEE THE POLICY? ────────────────────────────────────────────────
+  // A fresh AudioContext, no gesture. A real user's Chrome answers 'suspended'.
+  const policy = await page.evaluate(() => {
     const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return { unavailable: true };
+    // WHY IS EVERY ARM BLIND? Don't guess — ASK. Chrome gates autoplay on USER ACTIVATION, so if a
+    // freshly-loaded page is born ALREADY ACTIVATED (with zero input events delivered), the policy is
+    // satisfied before a single line of game code runs, and no launch flag can ever bring the
+    // suspension back. This is the mechanism, and it is directly observable.
+    const ua = navigator.userActivation;
+    const activation = ua ? { isActive: ua.isActive, hasBeenActive: ua.hasBeenActive } : null;
     const ctx = new AC();
-    out.ctxStateOnCreate = ctx.state;
-    out.resumeRejected = false;
-    try { await ctx.resume(); } catch (e) { out.resumeRejected = true; out.resumeName = e && e.name; }
-    out.ctxStateAfterResume = ctx.state;
-
-    const el = (window.renderer && window.renderer.domElement) || document.querySelector('canvas') || document.body;
-    out.plRejected = false;
-    try {
-      const p = el.requestPointerLock();
-      if (p && typeof p.then === 'function') await p;
-    } catch (e) { out.plRejected = true; out.plName = e && e.name; }
-    await new Promise((r) => setTimeout(r, 300));
-    out.plAcquired = !!document.pointerLockElement;
-
-    out.unhandled = window.__unhandled.slice();
-    return out;
+    window.__probeCtx = ctx;
+    return {
+      stateOnCreate: ctx.state,                        // CONTAMINATED: evaluate() already granted the gesture
+      ctxStateAtDocStart: window.__ctxStateAtDocStart, // UNCONTAMINATED: recorded by page script at doc-start
+      docStartResume: window.__docStartResume,
+      activation: activation,                    // read via CDP — may be contaminated by the read itself
+      uaAtDocStart: window.__uaAtDocStart,       // read by the PAGE, before any CDP evaluate — the CONTROL
+      uaAtDomReady: window.__uaAtDomReady,
+    };
   });
 
-  // ---- POSITIVE CONTROL: with a REAL click, can this arm acquire the lock AT ALL? ----
-  // Without this, "refused" is uninterpretable. A refusal for lack of a gesture and a refusal
-  // because the rig can never lock look IDENTICAL from inside the page -- and only the first is
-  // a bug a player can hit. If this control fails, every pointer-lock reading from this arm is void.
-  if (await page.evaluate(() => !!document.pointerLockElement)) {
-    await page.evaluate(() => document.exitPointerLock());
+  // How does resume() SETTLE with no gesture? Three real outcomes, and they are different bugs:
+  //   rejected -> audio.js:59's try/catch misses it   -> an unhandled rejection, every boot
+  //   pending  -> no rejection to miss                -> audio SILENTLY never starts
+  //   resolved -> the browser granted it with no gesture -> THIS ARM IS FORGIVING
+  // Polled post-condition with a named backstop — never a fixed sleep (Standard 24).
+  await page.evaluate(() => {
+    window.__resume = 'pending';
+    window.__probeCtx.resume().then(
+      () => { window.__resume = 'resolved'; },
+      (e) => { window.__resume = 'rejected:' + ((e && e.name) || e); }
+    );
+  });
+  try {
+    await H.waitInPage(page, '() => window.__resume !== "pending"',
+      { timeoutMs: 10000, label: 'probe ctx.resume() settles (no gesture)' });
+  } catch (e) {
+    /* Still pending at the backstop. That IS the measurement, not a failure — Chrome leaves
+       resume() unsettled when the policy blocks it. Recorded as 'pending' below. */
   }
-  await page.mouse.click(200, 200);
-  const control = await page.evaluate(async () => {
-    const el = (window.renderer && window.renderer.domElement) || document.querySelector('canvas') || document.body;
-    const out = { rejected: false, name: null, acquired: false };
-    try {
-      const p = el.requestPointerLock();
-      if (p && typeof p.then === 'function') await p;
-    } catch (e) { out.rejected = true; out.name = e && e.name; }
-    await new Promise((r) => setTimeout(r, 300));
-    out.acquired = !!document.pointerLockElement;
-    return out;
+  const resumeNoGesture = await page.evaluate(() => window.__resume);
+  const stateAfterResume = await page.evaluate(() => window.__probeCtx.state);
+
+  // ── THE PRODUCT — does the OPERATOR hear anything? ──────────────────────────────────────────
+  // playGameSound() -> ensureContext() -> the shipped `try { _ctx.resume() } catch {}`.
+  // This is the real call path, with no gesture, exactly as it runs at boot.
+  await page.evaluate(() => { try { window.playGameSound('ui_click'); } catch (e) { window.__playThrew = String(e); } });
+
+  // POLL the post-condition — do NOT read it straight back. ensureContext()'s resume() is ASYNC, so
+  // an immediate read races it and can report 'suspended' on a context that is about to run. The
+  // first version of this arm did exactly that. We wait for the game's context to reach 'running';
+  // the TIMEOUT BRANCH IS THE FINDING (it never got there — the operator hears nothing), not an error.
+  let gameCtxReachedRunning = true;
+  try {
+    await H.waitInPage(page,
+      '() => { const a = window.getAudioAnalyser && window.getAudioAnalyser(); return !!(a && a.context && a.context.state === "running"); }',
+      { timeoutMs: 10000, label: "the GAME's AudioContext reaches 'running' with no gesture" });
+  } catch (e) {
+    gameCtxReachedRunning = false;   // settled, and it is NOT running. That is the product bug.
+  }
+
+  const product = await page.evaluate(() => {
+    const an = window.getAudioAnalyser && window.getAudioAnalyser();
+    return {
+      gameCtxState: an && an.context ? an.context.state : null,   // contaminated (post-evaluate)
+      gameCtxAtLoad: window.__gameCtxAtLoad,                      // UNCONTAMINATED — page script at load
+      gamePlayThrew: window.__gamePlayThrew || null,
+      unhandled: window.__unhandled.slice(),
+    };
   });
+  product.reachedRunning = gameCtxReachedRunning;
+
+  // ── CONTROL 2 — CAN THIS ARM SEE THE CURE? ──────────────────────────────────────────────────
+  // A REAL click (a genuine user gesture), then resume again. If an arm cannot reach 'running'
+  // even WITH a gesture, it can never distinguish "the policy is enforced" from "audio is broken",
+  // and every reading above is uninterpretable.
+  await page.mouse.click(200, 200);
+  await page.evaluate(() => {
+    window.__resume2 = 'pending';
+    window.__probeCtx.resume().then(
+      () => { window.__resume2 = 'resolved'; },
+      (e) => { window.__resume2 = 'rejected:' + ((e && e.name) || e); }
+    );
+  });
+  try {
+    await H.waitInPage(page, '() => window.__resume2 !== "pending"',
+      { timeoutMs: 10000, label: 'probe ctx.resume() settles (WITH a real gesture)' });
+  } catch (e) { /* pending after a gesture too — the arm cannot see the cure. Reported below. */ }
+  const afterGesture = await page.evaluate(() => ({
+    resume: window.__resume2,
+    state: window.__probeCtx.state,
+  }));
 
   await browser.close();
-  return { noGesture, control };
+
+  return {
+    version,
+    policy,
+    resumeNoGesture,
+    stateAfterResume,
+    product,
+    afterGesture,
+    // The control MUST read the uncontaminated value. Using policy.stateOnCreate here (post-evaluate)
+    // is what made every earlier run report "blind" — the instrument was grading its own contamination.
+    canSeePolicy: policy.ctxStateAtDocStart === 'suspended',
+    canSeeCure: afterGesture.state === 'running',
+  };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
 (async () => {
   console.log('\n  Task 083 — is our test browser MORE FORGIVING than the operator\'s?\n');
 
-  const hl = await runArm(true);
-  const hf = await runArm(false);
+  // OUR server, OUR port. Never :3000, never a squatter's (the port-3000 standard).
+  const port = await H.findFreePort();
+  const server = await H.startServer(port);
+  console.log('  [harness] self-booted server on ephemeral port ' + port + '\n');
 
-  // ---- Which arms are even usable for the pointer-lock axis? ----
-  const plUsable = { headless: hl.control.acquired, headful: hf.control.acquired };
+  const results = {};
+  try {
+    for (const arm of ARMS) {
+      process.stdout.write('  running arm: ' + arm.key + ' … ');
+      results[arm.key] = await runArm(arm, port);
+      console.log(results[arm.key].blocked ? 'BLOCKED' : 'ok');
+    }
+  } finally {
+    await H.stopServer(server);
+  }
 
-  console.log('  POSITIVE CONTROL — can the arm acquire a pointer lock after a REAL click?');
-  console.log('    headless : ' + (plUsable.headless ? '✅ yes — arm is usable' : '🔴 NO'));
-  console.log('    headful  : ' + (plUsable.headful ? '✅ yes — arm is usable'
-    : '🔴 NO (' + hf.control.name + ') — this arm CANNOT LOCK AT ALL, so it certifies nothing'));
+  let blocked = false;
+  console.log('\n  ── PER-ARM ─────────────────────────────────────────────────────────────────────');
+  for (const arm of ARMS) {
+    const r = results[arm.key];
+    console.log('\n  ' + arm.key + '  —  ' + arm.what);
+    if (r.blocked) { console.log('    🚫 BLOCKED: ' + r.blocked); blocked = true; continue; }
+    console.log('    browser                       ' + r.version);
+    const fmt = (u) => (u ? 'isActive=' + u.isActive + ' hasBeenActive=' + u.hasBeenActive : 'n/a');
+    const ds = r.policy.uaAtDocStart;
+    console.log('    userActivation @ doc-start    ' + fmt(ds) + '   <- THE CONTROL (page\'s own script, no CDP)');
+    console.log('    userActivation via evaluate   ' + fmt(r.policy.activation) + '   <- may be self-inflicted');
+    if (ds && ds.hasBeenActive) {
+      console.log('       🔴 THE PAGE IS BORN ACTIVATED — before any input, any evaluate, any game code.');
+    } else if (ds && !ds.hasBeenActive && r.policy.activation && r.policy.activation.hasBeenActive) {
+      console.log('       ⚠️  OBSERVER EFFECT: not activated at doc-start; page.evaluate() CREATED the gesture.');
+    }
+    console.log('    ctx state @ DOC-START         ' + r.policy.ctxStateAtDocStart +
+      '   <- UNCONTAMINATED (page script, no CDP)');
+    console.log('      resume() from doc-start     ' + r.policy.docStartResume);
+    console.log('    ctx state via evaluate        ' + r.policy.stateOnCreate +
+      '   <- AFTER evaluate() granted the gesture');
+    console.log('    resume() with NO gesture      ' + r.resumeNoGesture + '   (ctx now: ' + r.stateAfterResume + ')');
+    console.log('    GAME ctx @ LOAD (no gesture)  ' + r.product.gameCtxAtLoad +
+      '   <- UNCONTAMINATED: what the operator gets at boot' +
+      (r.product.gameCtxAtLoad === 'suspended' ? '  🔴 SILENT' : ''));
+    console.log('    GAME ctx via evaluate         ' + r.product.gameCtxState +
+      '   <- after evaluate() granted the gesture');
+    console.log('    unhandled rejections          ' + (r.product.unhandled.length ? r.product.unhandled.join(', ') : 'none'));
+    console.log('    ── controls (welded; run every time, not on suspicion) ──');
+    console.log('    CAN-SEE-THE-POLICY            ' + (r.canSeePolicy ? '✅ saw a suspension' : '🔴 NO — never observed "suspended"'));
+    console.log('    CAN-SEE-THE-CURE              ' + (r.canSeeCure ? '✅ reached "running" after a real click' : '🔴 NO — could not reach "running" even WITH a gesture'));
+    if (!r.canSeeCure) {
+      console.log('       -> this arm cannot observe the fixed state, so its readings are UNINTERPRETABLE.');
+      blocked = true;
+    }
+  }
 
-  console.log('\n  AUDIO — the shipped half-guard at audio.js:59  (try { ctx.resume() } catch {})');
-  console.log('    ctx.state on create   headless=' + hl.noGesture.ctxStateOnCreate + '   headful=' + hf.noGesture.ctxStateOnCreate);
-  console.log('    resume() rejected     headless=' + hl.noGesture.resumeRejected + '        headful=' + hf.noGesture.resumeRejected);
-  console.log('    unhandled rejections  headless=' + hl.noGesture.unhandled.length + '            headful=' + hf.noGesture.unhandled.length);
+  const ci = results['headless-ci'];
+  const real = results['headless-real-policy'];
 
-  const audioAgrees = hl.noGesture.ctxStateOnCreate === hf.noGesture.ctxStateOnCreate
-    && hl.noGesture.resumeRejected === hf.noGesture.resumeRejected;
+  console.log('\n  ── VERDICT ─────────────────────────────────────────────────────────────────────');
 
-  console.log('\n  POINTER LOCK (no gesture)');
-  console.log('    acquired              headless=' + hl.noGesture.plAcquired + '         headful=' + hf.noGesture.plAcquired);
-
-  console.log('\n  ── verdict ──');
-
-  if (!plUsable.headful) {
-    console.log('  🚫 POINTER LOCK: UNTESTED. NOT "passing". NOT "failing". UNTESTED.');
-    console.log('     headless GRANTS it with no gesture and no cooldown  -> any green there is VACUOUS.');
-    console.log('     headful  REFUSES it even after a real click (' + hf.control.name + ')');
-    console.log('              -> the arm cannot produce a positive, so its refusals mean NOTHING.');
-    console.log('     NEITHER MODE CAN CERTIFY THIS CLASS. Do not let a green anywhere imply otherwise.');
-    console.log('\n  ✅ AUDIO (ctx.resume): the two modes AGREE — ctx is "running", resume() does not reject.');
-    console.log('     The half-guard at audio.js:59 has the SAME SHAPE as the pointer-lock ones and does');
-    console.log('     NOT bite. A static sweep for the shape would have flagged it. Shape is not evidence.');
-    console.log('\n  BLOCKED: an axis could not be measured. Exit 2 — never a silent pass.');
+  if (blocked || !ci || !real || ci.blocked || real.blocked) {
+    console.log('  🚫 BLOCKED — an arm could not be measured. NOT a pass, NOT a finding. Exit 2.');
     process.exit(2);
   }
 
-  if (audioAgrees && hl.noGesture.plAcquired === hf.noGesture.plAcquired) {
-    console.log('  ✅ The modes agree on every axis. Headless can certify this class.');
-    process.exit(0);
+  // THE DISCRIMINATOR (Standard 96). Two arms nodding at each other is not agreement if
+  // neither of them can see the thing.
+  if (!ci.canSeePolicy && !real.canSeePolicy) {
+    console.log('  🚫 BOTH ARMS ARE BLIND: neither ever observed a suspended context, so neither can');
+    console.log('     certify that audio.js:59 is safe. "The modes agree" here means NOTHING.');
+    console.log('     The autoplay class is UNTESTED. Do not let a green anywhere imply otherwise. Exit 2.');
+    process.exit(2);
   }
-  console.log('  🔴 Control-backed DISAGREEMENT: headless forgives what headful enforces.');
-  process.exit(1);
-})().catch((e) => { console.error('BLOCKED: ' + e.message); process.exit(2); });
+
+  // ── 1. THE TASK'S PREMISE, TESTED ───────────────────────────────────────────────────────────
+  // "Headless grants what a real browser refuses." Measured against an instrument that has now
+  // proven it can see BOTH a suspension and the cure.
+  const headful = results['headful'];
+  const modeDiverges = ci.policy.ctxStateAtDocStart !== headful.policy.ctxStateAtDocStart;
+
+  console.log('  THE PREMISE — "headless is more forgiving than headful":');
+  console.log('    headless ctx @ doc-start : ' + ci.policy.ctxStateAtDocStart);
+  console.log('    headful  ctx @ doc-start : ' + headful.policy.ctxStateAtDocStart);
+  if (!modeDiverges && ci.canSeePolicy) {
+    console.log('    ⛔ REFUTED. Headless ENFORCES the autoplay policy exactly as headful does. The browser');
+    console.log('       mode was never the forgiving thing, and "run the nets headful" fixes NOTHING.');
+  } else if (modeDiverges) {
+    console.log('    🔴 CONFIRMED — the modes genuinely differ. Nets in this class MUST run headful.');
+  }
+
+  // ── 2. WHAT IS ACTUALLY FORGIVING — and it is OUR OWN INSTRUMENT ────────────────────────────
+  const observerEffect = ARMS.map((a) => results[a.key])
+    .filter((r) => r && !r.blocked)
+    .every((r) => r.policy.uaAtDocStart && !r.policy.uaAtDocStart.hasBeenActive &&
+                  r.policy.activation && r.policy.activation.hasBeenActive);
+
+  if (observerEffect) {
+    console.log('\n  🔴 THE REAL FINDING — THE FORGIVENESS IS page.evaluate(), NOT HEADLESS:');
+    console.log('     At doc-start the page is NOT user-activated and the AudioContext is SUSPENDED —');
+    console.log('     exactly as it is for the operator. The instant page.evaluate() runs, Chrome grants');
+    console.log('     user activation and the context flips to running.');
+    console.log('     EVERY net in this repo observes the game THROUGH page.evaluate(). So every net has');
+    console.log('     been testing an ALREADY-USER-ACTIVATED page: our observation method GRANTS THE VERY');
+    console.log('     PERMISSION IT IS CHECKING. It happens in headless AND headful, identically.');
+    console.log('     THE FIX IS NOT A BROWSER MODE. Record in-page at document-start; read back after.');
+  }
+
+  // ── 3. THE PRODUCT — audio.js:59, the last half-guard of the shape 081 killed ────────────────
+  console.log('\n  THE PRODUCT — audio.js:59  `if (state===suspended) try { _ctx.resume() } catch {}`:');
+  console.log('    resume() with NO gesture settles as : ' + ci.policy.docStartResume);
+  console.log('    unhandled rejections at boot        : ' + (ci.product.unhandled.length ? ci.product.unhandled.join(', ') : 'none'));
+  console.log('    GAME ctx at load, no gesture        : ' + ci.product.gameCtxAtLoad);
+  if (ci.policy.docStartResume === 'pending' && ci.product.unhandled.length === 0) {
+    console.log('    ⛔ NOT the unhandled-rejection bug the batch assumed. resume() PENDS — it never');
+    console.log('       rejects — so there is no rejection for the try/catch to miss. Audio simply stays');
+    console.log('       silent until the first real gesture, and ensureContext() re-resumes on the next');
+    console.log('       sound, so it SELF-HEALS the moment the operator clicks. Same SHAPE as the');
+    console.log('       pointer-lock half-guards; DIFFERENT failure mode. Shape is not evidence.');
+  }
+
+  if (modeDiverges) process.exit(1);
+  console.log('\n  ✅ Instrument VALID (saw a suspension AND the cure). Findings above are measurements.');
+  process.exit(0);
+})().catch((e) => {
+  // exit 2, never 1: a harness that never got to ask the question must not counterfeit a verdict.
+  console.error('\n  BLOCKED (infrastructure, not an assertion): ' + (e && e.message));
+  process.exit(2);
+});
