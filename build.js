@@ -20,6 +20,7 @@ const SCRIPTS = [
   'audio.js',
   'weapon.js',
   'weaponModels.js',
+  'playerVolume.js',
   'physics.js',
   'crosshair.js',
   'hud.js',

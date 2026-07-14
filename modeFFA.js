@@ -18,7 +18,9 @@
   window.ffaActive = false;
   window.getFFAState = function () { return state; };
 
-  var PLAYER_RADIUS = 0.5;
+  // Body radius comes from playerVolume.js — the single definition. Do not re-declare it
+  // here; a private copy is how mapSchema ended up certifying spawns inside walls.
+  var PLAYER_RADIUS = (window.PlayerVolume && window.PlayerVolume.PLAYER_RADIUS) || 0.5;
   var WALK_SPEED = 4.5;
   var SPRINT_SPEED = 8.5;
   var SNAPSHOT_RATE = 33;       // ms between snapshots (~30Hz)
@@ -195,24 +197,31 @@
   // than there are ways to ask for one, so this is the only seam that needs to be right.
 
   var SPAWN_MIN_SEPARATION = 2.5;  // metres between two players at spawn
-  var SPAWN_CLEARANCE = 0.45;      // body radius to keep clear of world geometry
-  var SPAWN_BODY_HEIGHT = 1.8;     // column height tested against colliders
 
-  // Is this point clear of world geometry? arena.colliders is Array<THREE.Box3>.
+  /**
+   * Is this point clear of world geometry?
+   *
+   * ASKS THE ENGINE. This used to re-derive "solid" from its own clearance constants, which
+   * is the same bug mapSchema.js had (it declared PLAYER_RADIUS 0.3 — the map editor's
+   * fly-camera radius — while the real body is 0.5, and so certified spawns that the engine
+   * then resolved inside a wall). A private copy of physics agrees with itself and drifts
+   * from the game.
+   *
+   * PlayerVolume.isPointSolidForPlayer() puts a probe body at the point and runs the real
+   * resolveCollisions3D(): if the engine pushes it out, the point is solid. That inherits
+   * every collider type the engine supports — boxes, CYLINDERS, OBBs — for free. (The old
+   * hand-rolled AABB test silently ignored cylinder colliders entirely, which Tower.json
+   * uses.) See playerVolume.js.
+   */
   function isSpawnPointClear(pos) {
     if (!state || !state.arena || !state.arena.colliders) return true;
-    var cols = state.arena.colliders;
-    for (var i = 0; i < cols.length; i++) {
-      var b = cols[i];
-      if (!b || !b.min || !b.max) continue;
-      // The player is a column, not a point: test the body volume, inflated by its radius.
-      if (pos.x > b.min.x - SPAWN_CLEARANCE && pos.x < b.max.x + SPAWN_CLEARANCE &&
-          pos.z > b.min.z - SPAWN_CLEARANCE && pos.z < b.max.z + SPAWN_CLEARANCE &&
-          pos.y < b.max.y && (pos.y + SPAWN_BODY_HEIGHT) > b.min.y) {
-        return false;
-      }
+    if (!window.PlayerVolume) {
+      console.warn('FFA: playerVolume.js not loaded — cannot validate spawn points.');
+      return true;
     }
-    return true;
+    return !window.PlayerVolume.isPointSolidForPlayer(pos, state.arena.colliders, {
+      radius: PLAYER_RADIUS
+    });
   }
 
   function isTooCloseToAny(pos, occupied) {
@@ -254,19 +263,36 @@
   // one. This is a fallback, not a silent one — the caller has already screamed. Stacking
   // players is the bug; replacing it with a different silent behaviour would just hide it.
   function findClearPointNear(base, occupied) {
-    var RINGS = [1.6, 2.6, 3.6, 5.0];
+    var RINGS = [1.6, 2.6, 3.6, 5.0, 7.0, 9.0];
+    var STEPS = 16;
+    var bestFallback = null, bestFallbackDist = -1;
+
     for (var r = 0; r < RINGS.length; r++) {
-      for (var a = 0; a < 8; a++) {
-        var ang = (Math.PI * 2 * a) / 8;
+      for (var a = 0; a < STEPS; a++) {
+        var ang = (Math.PI * 2 * a) / STEPS;
         var cand = new THREE.Vector3(
           base.x + Math.cos(ang) * RINGS[r],
           base.y,
           base.z + Math.sin(ang) * RINGS[r]
         );
-        if (isSpawnPointClear(cand) && !isTooCloseToAny(cand, occupied)) return cand;
+        if (!isSpawnPointClear(cand)) continue;   // never inside geometry, ever
+
+        // Ideal: clear of geometry AND far enough from everyone.
+        if (!isTooCloseToAny(cand, occupied)) return cand;
+
+        // Otherwise remember the geometry-clear point that is FURTHEST from everyone.
+        // Degrading to "as far apart as we can manage" is survivable; degrading to
+        // "standing inside someone" is the bug we are here to kill. Never return the raw
+        // spawn just because the ideal search failed — that is how a respawning player
+        // ended up 0.00m from a living opponent.
+        var nearest = Infinity;
+        for (var o = 0; o < occupied.length; o++) {
+          if (occupied[o]) nearest = Math.min(nearest, cand.distanceTo(occupied[o]));
+        }
+        if (nearest > bestFallbackDist) { bestFallbackDist = nearest; bestFallback = cand; }
       }
     }
-    return null; // genuinely nowhere to stand — caller decides what to do
+    return bestFallback; // null only if literally every candidate is inside geometry
   }
 
   var _spawnShortageWarned = false;

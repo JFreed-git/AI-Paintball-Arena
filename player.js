@@ -65,7 +65,8 @@
     this.grounded = true;
     this.walkSpeed = opts.walkSpeed || 4.5;
     this.sprintSpeed = opts.sprintSpeed || 8.5;
-    this.radius = opts.radius || 0.5;
+    // Body radius: playerVolume.js is the single definition (see task 065).
+    this.radius = opts.radius || (window.PlayerVolume ? window.PlayerVolume.PLAYER_RADIUS : 0.5);
 
     // --- Sprint Stamina ---
     this.sprintStamina = (typeof opts.sprintStamina === 'number') ? opts.sprintStamina : 100;
