@@ -11,14 +11,26 @@
 
 const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
 const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');
-const { waitInPage } = require('../tests/harness-server');   // the ONE sanctioned way to wait on a page condition   // the run reports what it did; nobody types it
-const PORT = process.env.PORT || 3000;
+const { waitInPage, findFreePort, startServer } = require('../tests/harness-server');   // the ONE sanctioned way to wait on a page condition   // the run reports what it did; nobody types it
+// THE SERVER. The runner hands us one (PORT, from the ephemeral server validate.js booted out of
+// THIS repo); run by hand, we boot our own below. What we never do is default to :3000 — it is ONE
+// resource shared by every worktree on this box, so a net that reaches for it can silently grade
+// ANOTHER AGENT'S TREE and report the answer as yours. The reviewer nearly failed a correct branch
+// on exactly that: "7 CHECKS FAILED", re-run, "ALL PASS" — same code, same command, a stray server
+// from somebody else's worktree serving the unfixed build.
+let PORT = process.env.PORT || null;
+let _serverChild = null;
+// Sync cleanup, so it covers EVERY exit path (assertion red, exit 2, throw) without an async finally.
+process.on('exit', () => { if (_serverChild) { try { _serverChild.kill('SIGKILL'); } catch (e) {} } });
 
 let failures = 0;
 const pass = m => console.log('  \x1b[32mPASS\x1b[0m ' + m);
 const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
 
 (async () => {
+  // Self-boot unless the runner handed us a port. A harness that can ONLY run inside the runner
+  // cannot be used to debug — and every net in this repo was proven by a human running it by hand.
+  if (!PORT) { PORT = await findFreePort(); _serverChild = await startServer(PORT); }
   // Every deadline here is a BACKSTOP, not a race (worker-4's inverted rule: a Puppeteer call
   // with NO explicit timeout is not "no deadline" — it is a SILENT 30 SECONDS nobody typed).
   const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
@@ -269,6 +281,11 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // DERIVED, not typed — see tools/coverage.js. HEROES/MAPS/MODES/ROLES are read off what the run
   // actually built; the set can SHRINK if a start silently fails. NET stays authored because it
   // names what the assertions MEAN, which no runtime value can derive.
+  // MEASURED, not inherited: this net makes its own am.update(dt) calls and references rAF/lastTs
+  // ZERO times, so its verdict survives a dead browser loop. The runner's BLOCKED triage reads
+  // this line — without it an exit 2 here gets the same "maybe the box was slow" shrug as a
+  // loop-dependent net, and that shrug is where a severe bug hides (Standard 60).
+  console.log('NEEDS_GAME_LOOP=false');
   printCoverage(__cov, ['interrupted-contract-on-death', 'corpse-cannot-fire',
     'dead-player-stops-ticking', 'stale-ammo-restore', 'ability-sounds-registered']);
   process.exit(failures === 0 ? 0 : 1);

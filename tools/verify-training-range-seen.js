@@ -253,6 +253,11 @@ async function measure(page, teleport, budgetMs) {
   console.log('\n' + (failures === 0
     ? '\x1b[32mALL CHECKS PASSED\x1b[0m — the Training Range opens with targets in view'
     : '\x1b[31m' + failures + ' FAILED\x1b[0m'));
+  // NEEDS_GAME_LOOP declaration for the task-078 runner (added by worker-8; the net is worker-1's).
+  // MEASURED, not assumed: this net reads state.lastTs and waits for `ticked()` before it measures
+  // (lines ~110-111), so its verdict genuinely rides on the host tick. On a dead loop the runner must
+  // exit-2 BLOCKED rather than call the range invisible — a corpse cannot be asked what the player sees.
+  console.log('NEEDS_GAME_LOOP=true');
   console.log('COVERAGE MODES=[training] ROLES=[local] HEROES=[marksman] MAPS=[training-range] NET=[' +
               covered.join(',') + ']');
   process.exit(failures === 0 ? 0 : 1);

@@ -136,6 +136,26 @@ function loadPuppeteer() {
   ];
   let failed = 0;
   for (const [name, ok] of checks) { console.log((ok ? '  ok   ' : '  FAIL ') + name); if (!ok) failed++; }
+
+  // ── Declarations, EMITTED FROM THE RUN (never typed) ───────────────────────────────────────────
+  // NEEDS_GAME_LOOP=false is MEASURED, not assumed: this net constructs the AI/bot objects and steps
+  // them with its OWN update(dt) calls. It references requestAnimationFrame/lastTs zero times, so its
+  // verdict is true even on a browser whose rAF is stone dead — and the runner's BLOCKED triage needs
+  // to know that, or it will blame the box for a precondition that genuinely failed (Standard 60).
+// All four axes EMPTY, and the empty brackets ARE the finding (Standard 46): this net unit-drives the
+// AI classes in-page — it exercises no game mode, no hero, no map, and no network role. An honest zero
+// is louder than a flattering list, because it makes the aggregator report those axes as untouched.
+  // NET is derived from the `checks` array itself: delete a check and this line SHRINKS. A typed list
+  // would go on claiming coverage the run no longer has (Standard 51).
+  const __slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  console.log('NEEDS_GAME_LOOP=false');
+  console.log('COVERAGE MODES=[] ROLES=[] HEROES=[] MAPS=[] NET=[' + checks.map(([t]) => __slug(t)).join(',') + ']');
   console.log(failed === 0 ? '\ntest-ai-bots: ALL ' + checks.length + ' PASS' : '\ntest-ai-bots: ' + failed + ' FAILED');
   if (failed > 0) { console.log(JSON.stringify(results, null, 2)); process.exit(1); }
-})().catch((e) => { console.error('test-ai-bots HARNESS ERROR:', e); process.exit(1); });
+})().catch((e) => {
+  // exit 2 = COULD NOT RUN (infrastructure), never exit 1 (an assertion failed). A harness that
+  // reds on its own crash tells you the GAME is broken when the truth is that the HARNESS never
+  // reached an assertion. exit 2 still FAILS the run — it is the loudest result, not a skip.
+  console.error('test-ai-bots HARNESS ERROR (could not run):', e);
+  process.exit(2);
+});

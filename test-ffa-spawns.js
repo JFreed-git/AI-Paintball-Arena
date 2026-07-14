@@ -45,6 +45,10 @@
  */
 
 const puppeteer = require('puppeteer');
+// The ONE shared harness. Nobody re-implements the boot, the shim, or the corpse gate — five
+// hand-copied boot blocks is exactly the "correct because someone was careful" disease that put a
+// dead game loop under this net for its whole life.
+const { launchGameBrowser, newGamePage, assertGameLoopAlive } = require('./tests/harness-server');
 const { spawn } = require('child_process');
 const net = require('net');
 const path = require('path');
@@ -122,19 +126,50 @@ async function boot(page) {
 
 async function main() {
   // Bring our own server unless the runner handed us one via TEST_URL.
+  let PORT = null;
   if (process.env.TEST_URL) {
     SERVER_URL = process.env.TEST_URL;
+    PORT = Number(process.env.PORT) || Number((SERVER_URL.match(/:(\d+)/) || [])[1]);
     log('Using provided server: ' + SERVER_URL);
   } else {
-    const port = await getFreePort();
-    serverChild = await startServer(port);
-    SERVER_URL = 'http://localhost:' + port;
+    PORT = await getFreePort();
+    serverChild = await startServer(PORT);
+    SERVER_URL = 'http://localhost:' + PORT;
     log('Self-booted server on ' + SERVER_URL);
   }
 
-  const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
-  const page = await browser.newPage();
+  // ── THE GAME LOOP WAS DEAD, AND THIS NET NEVER KNEW ────────────────────────────────────────────
+  //
+  // This used to be `puppeteer.launch({headless:'new', args:['--no-sandbox']})` + a raw
+  // `browser.newPage()`. MEASURED on that configuration, with the game running:
+  //
+  //     rAF callbacks fired ....... 0
+  //     state.lastTs advanced ..... 0ms over a 1000ms window
+  //     window.ffaActive .......... true      <- TRUE ON A CORPSE (Standard 62)
+  //
+  // Headless Chrome's compositor never runs, so requestAnimationFrame NEVER FIRES and the host tick
+  // never executes a single frame. The consequence for THIS net is not subtle: the respawn it checks
+  // is processed BY THE TICK (`modeFFA.js:1676` — `if (!entry.alive && entry.respawnAt > 0 && now >=
+  // entry.respawnAt) respawnPlayer(id)`). On a dead loop that line never runs, so the killed bot can
+  // never come back, so BOTH respawn assertions FAIL — 100% of the time, on correct code.
+  //
+  // This net is STAGED ON THE TIP and had never once been executed. Its two respawn checks have never
+  // passed and never could: they are false reds, blaming the GAME for a dead BROWSER (Standard 57).
+  //
+  // The cure was already in the repo and this net simply did not call it (the seventh layer, again):
+  // launchGameBrowser() prefers real Chrome — whose compositor genuinely runs — and falls back, LOUDLY,
+  // to bundled Chromium plus a timer-backed rAF shim. newGamePage() lands the shim before game.js binds
+  // its loop and HARD-FAILS if it did not land, so no assertion here can be vacuous.
+  const { browser, needsShim } = await launchGameBrowser(puppeteer, { timeoutMs: 120000 });
+  const { page } = await newGamePage(browser, PORT, { shim: needsShim });
   page.on('pageerror', (e) => log('  PAGE_ERROR: ' + e.message));
+
+  // THE CORPSE GATE. This net's verdict DEPENDS on the tick (see above), so refuse to grade a game we
+  // cannot watch run: BLOCKED (exit 2), never a red. A red here would be an accusation against code
+  // that was never given a chance to execute.
+  const loop = await assertGameLoopAlive(page, { needsGameLoop: true });
+  log(`Game loop: ALIVE (${loop.frames} frames / 500ms)` + (needsShim ? '  [timer-backed shim — degraded, not the real frame clock]' : '  [real compositor]'));
+
   await boot(page);
   log('Page loaded.');
 
@@ -149,7 +184,23 @@ async function main() {
   const DRIVEN_HERO = 'marksman';
 
   const snap = await page.evaluate(async (DRIVEN) => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // POLL, NEVER SLEEP. This used to be `await sleep(2500)` after startFFAHost — a bet on the machine
+    // that Standard 24 named by file and line, and that survived on the tip anyway. A fixed sleep is a
+    // proxy for readiness correlated only with the WALL CLOCK: on a loaded box it false-reds, on a fast
+    // one it passes while measuring nothing.
+    //
+    // THE PRECONDITION IS SATISFIABLE BY THE BROKEN CODE, which is the whole trick (Standard 29). We
+    // poll for "8 players exist with an entity and a position" — and a TOTALLY BROKEN ALLOCATOR STILL
+    // MAKES 8 ENTRIES, it just STACKS them on one point. So the bug under test cannot prevent this poll
+    // from succeeding, and it therefore cannot launder itself into an exit-2 "the box was slow". The bug
+    // reaches the assertions below and goes RED, which is the only place it is allowed to land.
+    const pollIn = async (pred, label, timeoutMs) => {
+      const deadline = performance.now() + (timeoutMs || 30000);
+      while (!pred()) {
+        if (performance.now() > deadline) throw new Error('BLOCKED: timed out waiting for ' + label);
+        await new Promise((r) => setTimeout(r, 50));   // the interval BETWEEN questions, not a bet
+      }
+    };
     window.alert = function () {};
 
     // CONSUMPTION SPY — wrap the engine predicate BEFORE any spawn happens, so we can prove
@@ -167,7 +218,15 @@ async function main() {
       aiConfigs.push({ heroId: DRIVEN.hero, difficulty: 'Medium', name: '[AI] Bot ' + (i + 1) });
     }
     window.startFFAHost('SPAWNTEST', { mapName: DRIVEN.map, killLimit: 5, aiConfigs }, null);
-    await sleep(2500);
+
+    // Wait for what the bug CANNOT prevent (8 placed entities); assert what the bug DOES (stacks them).
+    const placed = () => {
+      const s = window.getFFAState && window.getFFAState();
+      if (!s || !s.players) return 0;
+      return Object.keys(s.players)
+        .filter((id) => s.players[id].entity && s.players[id].entity.position).length;
+    };
+    await pollIn(() => placed() >= 8, '8 players to be created and positioned', 60000);
 
     const st = window.getFFAState && window.getFFAState();
     if (!st) { window.isPointClear = realIsPointClear; return { error: 'no FFA state' }; }
@@ -249,7 +308,22 @@ async function main() {
 
   // --- respawn must not drop a player on top of a living one
   const rs = await page.evaluate(async () => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // Was `await sleep(1800)  // let the respawn fire`. Same cure, same Standard-29 reasoning: the bug
+    // under test is "respawn drops you ON TOP OF a living player" — a WRONG PLACE, not a failure to
+    // respawn. A broken allocator still flips the victim back to alive; it just puts them somewhere
+    // lethal. So polling on `alive` is satisfiable by the broken code, and the DISTANCE assertion below
+    // still gets to go RED.
+    //
+    // And if the respawn never fires at all, that is a DIFFERENT bug, and this poll times out into
+    // exit-2 BLOCKED — "I could not verify the placement, because the respawn never happened". That is
+    // the honest classification, and BLOCKED still FAILS the run. It is never a skip and never a green.
+    const pollIn = async (pred, label, timeoutMs) => {
+      const deadline = performance.now() + (timeoutMs || 30000);
+      while (!pred()) {
+        if (performance.now() > deadline) throw new Error('BLOCKED: timed out waiting for ' + label);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    };
     const st = window.getFFAState();
     const ids = Object.keys(st.players);
     const victim = ids[1];                       // kill a bot and let it respawn
@@ -257,7 +331,11 @@ async function main() {
     e.alive = false;
     st.players[victim].alive = false;
     st.players[victim].respawnAt = performance.now() + 50;
-    await sleep(1800);                            // let the respawn fire
+
+    await pollIn(() => {
+      const s = window.getFFAState();
+      return !!(s && s.players[victim] && s.players[victim].alive);
+    }, 'the killed bot to respawn', 60000);
 
     const after = window.getFFAState();
     const vp = after.players[victim].entity.position;
@@ -299,6 +377,10 @@ async function main() {
   // HEROES is read back off the players the game actually created. It cannot drift from the run
   // because nothing here is a standalone copy of a fact — each field is the fact.
   const covMap = snap.arenaName || DRIVEN_MAP;
+  // MEASURED loop-dependency: the respawn this net drives is processed BY THE HOST TICK, so a dead rAF
+  // means a dead verdict. Declared true — the runner's BLOCKED triage uses this to know that a timeout
+  // here CAN legitimately be a blind browser (unlike worker-2's nets, which drive their own ticks).
+  console.log('NEEDS_GAME_LOOP=true');
   console.log(`COVERAGE MODES=[ffa] ROLES=[host] MAPS=[${covMap}] HEROES=[${snap.heroesDriven.join(',')}]`);
 
   const failed = RESULTS.filter((r) => !r.ok);
@@ -308,4 +390,13 @@ async function main() {
   log('ALL SPAWN CHECKS PASSED');
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => {
+  // THE EXIT-CODE CONTRACT. A poll that hit its backstop means "I COULD NOT VERIFY" — the harness never
+  // reached an assertion. That is exit 2 (BLOCKED), not exit 1 (RED). Reporting it as a red would say
+  // "your code is broken" when the truth is "I never got to look at your code", and a false red costs the
+  // whole crew a day (Standard 54). BLOCKED still FAILS the run — it is the LOUDEST result, never a skip.
+  const msg = String((e && e.message) || e);
+  const blocked = /^BLOCKED:|timed out waiting for/.test(msg);
+  console.error(blocked ? 'BLOCKED (could not verify): ' + msg : e);
+  process.exit(blocked ? 2 : 1);
+});

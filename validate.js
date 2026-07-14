@@ -1222,16 +1222,127 @@ function extractCodeSnippet(filePath, lineNum) {
 // crashing rather than a test failing.
 const NODE_BIN = process.execPath;
 
-// The tier-1 nets: pure Node (fs/path/vm), no server/port/browser, deterministic exit code. These
-// are LOAD-IMMUNE by construction — there is no race for a busy machine to win, so their red/green
-// is meaningful even on today's oversubscribed box (a loaded box strengthens a tier-1 green rather
-// than undermining it). Explicit list; the last entry is unstaged and hard-fails until it lands.
-const TIER1_NET_SUITES = [
-  'tests/physics-collision.test.js',   // worker-3/066 — staged
-  'tests/physics-invariants.test.js',  // worker-3/053 — staged
-  'tests/physics-pointclear.test.js',  // worker-3/066 — staged
-  'test-input.js'                      // worker-4/058 — UNSTAGED; hard-fails as MISSING until it stages (req-2)
-];
+// ── THE NET REGISTRY (task 078) ──────────────────────────────────────────────────────────────────
+//
+// EVERY net file on disk appears here, exactly once, as either WIRED (tier 1 or 2) or EXEMPT (with a
+// reason a human can read). A file in neither is a HARD FAILURE — see checkNetRegistryComplete().
+//
+// This is the structural cure for the bug this whole batch is about: `npm test` ran 4 of 18 committed
+// nets, and the other 14 were dead files on disk that nobody was ever told about. A test nobody runs
+// is not a test — and the reason nobody noticed is that NOTHING ANYWHERE COMPARED THE SET OF NETS ON
+// DISK TO THE SET OF NETS THE RUNNER EXECUTES. So: you can no longer add a net that silently runs
+// nowhere. Drop a file in tests/ or tools/verify-*, and the suite REFUSES TO PASS until it is
+// registered — as a net, or as an exemption you had to justify. A rule nobody CAN violate beats a
+// rule everybody must remember (Standard 61).
+//
+// TIER 1 — pure Node (fs/path/vm), no server/port/browser, deterministic exit code. LOAD-IMMUNE by
+//   construction: there is no race for a busy machine to win, so a tier-1 red/green is meaningful even
+//   on today's oversubscribed box.
+// TIER 2 — drives a real browser against a real server. The RUNNER hands each one a server IT owns
+//   (TEST_URL + PORT in the child env); a tier-2 net must never reach for a well-known port.
+//
+// needsGameLoop is DECLARED BY THE NET AT RUNTIME (`NEEDS_GAME_LOOP=<bool>` on stdout), never typed
+// here — a typed copy is a fact maintained by diligence and it rots (Standard 51). The field below is
+// only the tier; the loop-dependency comes from the run. See the BLOCKED triage in runCommittedSuite.
+const NET_REGISTRY = {
+  // ── tier 1: pure Node, load-immune ──
+  'tests/physics-collision.test.js':  { tier: 1 },   // worker-3/066
+  'tests/physics-invariants.test.js': { tier: 1 },   // worker-3/053
+  'tests/physics-pointclear.test.js': { tier: 1 },   // worker-3/066
+  'tests/physics-walking.test.js':    { tier: 1 },   // worker-3/072 — the ramp/wall-clip discriminator
+  'test-input.js':                    { tier: 1 },   // worker-4/058
+
+  // ── tier 2: real browser, real server (the runner supplies the port) ──
+  'test-ffa-lifecycle.js':               { tier: 2 },   // worker-1/049 — haunted rematch + game-loop death
+  'test-ffa-spawns.js':                  { tier: 2 },   // worker-1/059 — spawn allocation, 8 players
+  'test-modes.js':                       { tier: 2 },   // FFA boot / bots / tick / shoot
+  'test-ai-bots.js':                     { tier: 2 },   // worker-6/061 — bot contract
+  'test-ai-nav.js':                      { tier: 2 },   // worker-6/061 — nav/pathing
+  'tools/verify-ability-lifecycle.js':   { tier: 2 },   // worker-2/051 — effect teardown
+  'tools/verify-collision-callsites.js': { tier: 2 },   // worker-2/067 — dash/grapple use the safe mover
+  'tools/verify-dronepilot-cc.js':       { tier: 2 },   // worker-2/050 — Command Center is killable
+  // worker-1/086. My first draft EXEMPTED this, citing Standard 79 — "it cannot tell 'I found nothing to
+  // measure' from 'the player can see nothing', and a false-red generator in the runner is a liar." THAT
+  // REASON WAS STALE THE DAY I WROTE IT: worker-1 had already fixed it (c27eee7, an ancestor of this
+  // base), and it now prints NOT ASKED instead of PASS when a check would be vacuous. Verified by RUNNING
+  // it, not by re-reading my own note: exit 0, 5 checks, derived COVERAGE, and a negative control that
+  // goes RED on the bug it exists to catch. An exemption is a claim, and it rots exactly like any other.
+  'tools/verify-training-range-seen.js': { tier: 2 },   // worker-1/086 — the range opens with targets IN VIEW
+
+  // ── EXEMPT: not nets. Every entry states WHY, because the next person will want to know. ──
+  'validate.js': {
+    exempt: 'the runner itself — it is what executes everything above'
+  },
+  'tests/harness-server.js': {
+    exempt: 'a LIBRARY (ephemeral boot + waitFor + page helpers), not a net. It is USED BY nets, and ' +
+            'it owns the one legitimate timer in the repo. Its own self-test is tools/verify-harness-server.js.'
+  },
+  // (tools/require-puppeteer.js needs no entry: collectNetFiles() only counts tools/verify-*.js as
+  // nets, so the resolver shim is outside the universe this registry governs. It was listed here in
+  // the first draft and THE ORPHAN GATE IMMEDIATELY CAUGHT IT as "registered but not on disk" — the
+  // gate's author being the first person it failed. That is the check working, and it is why the
+  // dangling-entry arm exists at all.)
+  'tools/verify-harness-server.js': {
+    exempt: 'a META-verifier: it tests the harness LIBRARY, not the game. Wiring it would gate the game ' +
+            'on the test rig. Run it by hand when you change tests/harness-server.js. (078 did.)'
+  },
+  'tools/verify-tier2-controls.js': {
+    exempt: 'a META-verifier: it checks that the tier-2 nets\' own controls can fail. Same reason as above.'
+  },
+  'tools/verify-spawn-facing.js': {
+    exempt: 'LEADER RULING (078): stays unwired until 087 lands the spawn->yaw rail and re-aims the 33 ' +
+            'wall-facing spawns. Its red is CORRECT and has NO REMEDY today — and a gate whose red cannot ' +
+            'be fixed gets suppressed, taking the real signal out with it when it goes (Standard 79).'
+  }
+};
+
+function netsWithTier(t) {
+  return Object.keys(NET_REGISTRY).filter(function (p) { return NET_REGISTRY[p].tier === t; });
+}
+const TIER1_NET_SUITES = netsWithTier(1);
+const TIER2_NET_SUITES = netsWithTier(2);
+const WIRED_NET_SUITES = TIER1_NET_SUITES.concat(TIER2_NET_SUITES);
+
+// THE ORPHAN GATE. Compare the nets ON DISK against the nets the runner KNOWS ABOUT. A file in
+// neither column is the ninth layer of this batch's one bug — something built, that nothing calls —
+// and it is the single check that would have caught the founding state of this task (14 committed
+// nets, executed by nobody, for weeks, while the suite printed green).
+//
+// It fails in BOTH directions on purpose:
+//   * on disk, unregistered  -> a net nothing runs. HARD FAIL. Register it, or exempt it with a reason.
+//   * registered, not on disk -> a wiring that points at nothing. HARD FAIL (runCommittedSuite reds it
+//                                as MISSING; an exempt entry for a deleted file is caught here).
+function checkNetRegistryComplete() {
+  var onDisk = collectNetFiles();
+  var registered = Object.keys(NET_REGISTRY);
+
+  onDisk.forEach(function (rel) {
+    if (registered.indexOf(rel) !== -1) return;
+    addError({
+      category: 'net-registry',
+      message: rel + ' is a committed net file that NOTHING RUNS — it is in no tier and has no exemption',
+      expected: 'every net file is registered in NET_REGISTRY: { tier: 1|2 } to run it, or { exempt: "<why>" }',
+      found: 'on disk, unregistered — executed by nobody',
+      context: 'net registry — the orphan gate',
+      hint: 'A test nobody runs is not a test. This is the exact state task 078 exists to end: 14 committed ' +
+            'nets sat on disk for weeks, run by nothing, while npm test printed green. Add it to NET_REGISTRY ' +
+            'with a tier, or exempt it and say WHY in one sentence the next person can act on.'
+    });
+  });
+
+  registered.forEach(function (rel) {
+    if (onDisk.indexOf(rel) !== -1) return;
+    addError({
+      category: 'net-registry',
+      message: rel + ' is registered in NET_REGISTRY but does not exist on disk',
+      expected: 'every registered path resolves to a real file',
+      found: 'registered, file not found',
+      context: 'net registry — dangling entry',
+      hint: 'The file was moved or deleted and the registry was not updated. A registry that points at ' +
+            'nothing is a remembered fact, and it will quietly stop protecting the thing it names.'
+    });
+  });
+}
 
 // A tier-1 net that grows a wall-clock API has silently changed class into tier-2's
 // contaminated-by-load epistemics and must be REJECTED (worker-4's rule). A rule nobody can violate
@@ -1248,7 +1359,28 @@ function lastNonEmptyLine(s) {
   return '';
 }
 
-function runCommittedSuite(relPath, category, context) {
+// A net DECLARES whether its verdict depends on the browser's game loop: `NEEDS_GAME_LOOP=false` on
+// stdout. It is EMITTED BY THE RUN, never typed into the registry (Standard 51: a typed copy is a fact
+// maintained by diligence, and it survives the change that makes it false).
+//
+// This has a REAL consumer — the BLOCKED triage below — and that is the whole reason it exists. A
+// declaration nothing reads is decoration, which is the ninth layer of the very bug this task is about.
+//
+// Why it matters (Standard 60): worker-2's three verify-* nets drive `am.update(dt)` BY HAND. They went
+// GREEN 18/18, 3/3, 4/4 on a browser whose rAF was STONE DEAD — they are the only nets in this repo
+// PROVEN to return a true verdict on a corpse. A naive "is the loop alive?" precondition would exit-2
+// all three and silence the only instruments still working. The question is never "is the loop alive?"
+// It is "does THIS net NEED the loop?"
+function parseNeedsGameLoop(stdout) {
+  var lines = String(stdout == null ? '' : stdout).split('\n');
+  for (var i = lines.length - 1; i >= 0; i--) {
+    var m = /^\s*NEEDS_GAME_LOOP\s*=\s*(true|false)\s*$/.exec(lines[i]);
+    if (m) return m[1] === 'true';
+  }
+  return null;                        // NO declaration — distinct from a declared `false`.
+}
+
+function runCommittedSuite(relPath, category, context, extraEnv) {
   var abs = path.join(ROOT, relPath);
   if (!fs.existsSync(abs)) {
     addError({
@@ -1259,17 +1391,18 @@ function runCommittedSuite(relPath, category, context) {
       context: context,
       hint: 'Wired by explicit path — a missing file means the contract it guards is unchecked. Restore the file or remove the wiring; never let it silently skip.'
     });
-    return { ok: false, summary: 'MISSING', coverage: null, ran: false };
+    return { ok: false, summary: 'MISSING', coverage: null, needsLoop: null, ran: false };
   }
-  var res = spawnSync(NODE_BIN, [abs], { cwd: ROOT, encoding: 'utf8', timeout: 180000 });
+  var childEnv = Object.assign({}, process.env, extraEnv || {});
+  var res = spawnSync(NODE_BIN, [abs], { cwd: ROOT, encoding: 'utf8', timeout: 180000, env: childEnv });
   var out = (res.stdout || '') + (res.stderr || '');
   if (res.error) {
     addError({ category: category, message: relPath + ' could not be spawned: ' + res.error.message, context: context, code: tailLines(out, 10) });
-    return { ok: false, summary: 'SPAWN ERROR', coverage: null, ran: false };
+    return { ok: false, summary: 'SPAWN ERROR', coverage: null, needsLoop: null, ran: false };
   }
   if (res.signal) {
     addError({ category: category, message: relPath + ' killed by signal ' + res.signal + ' (timeout or crash, not a clean exit)', context: context, code: tailLines(out, 12) });
-    return { ok: false, summary: 'KILLED (' + res.signal + ')', coverage: parseCoverageDecl(res.stdout), ran: true };
+    return { ok: false, summary: 'KILLED (' + res.signal + ')', coverage: parseCoverageDecl(res.stdout), needsLoop: parseNeedsGameLoop(res.stdout), ran: true };
   }
   if (res.status !== 0) {
     // Exit-code convention (worker-7): a net exits 2 for a deadline/precondition failure (it could
@@ -1282,6 +1415,27 @@ function runCommittedSuite(relPath, category, context) {
     // excuse: CANNOT SHIP, CANNOT SEE. The moment it softens into "known infra flake, ignore", every
     // catastrophic bug acquires a hiding place — so there is deliberately no such list, ever.
     var isBlocked = (res.status === 2);
+    var needsLoop = parseNeedsGameLoop(res.stdout);
+
+    // THE BLOCKED TRIAGE — this is what the NEEDS_GAME_LOOP declaration is FOR.
+    //
+    // A net that drives its own ticks (NEEDS_GAME_LOOP=false) CANNOT have been blocked by a dead rAF.
+    // So its exit-2 is NOT "the browser was blind" and NOT "the box was slow" — its precondition really
+    // did fail, and that is a much sharper signal than the generic BLOCKED hint. Without the
+    // declaration the runner would offer the same shrug for both, and the shrug is what a severe bug
+    // hides behind (Standard 29: the poll precondition must be satisfiable by the BROKEN code, or a real
+    // bug launders itself into "infrastructure").
+    var loopHint = '';
+    if (needsLoop === false) {
+      loopHint = ' ⚠ THIS NET DECLARES NEEDS_GAME_LOOP=false — it drives its own ticks, so a dead game ' +
+                 'loop CANNOT explain this BLOCKED. Do not write this off as a blind browser or a busy box: ' +
+                 'its precondition genuinely failed. Read the failure message.';
+    } else if (needsLoop === true) {
+      loopHint = ' This net declares NEEDS_GAME_LOOP=true. A dead rAF looks exactly like this — but so does ' +
+                 'a bug that stops the game booting, and you CANNOT tell them apart from here. Ask Standard 29\'s ' +
+                 'question: could the bug under test itself have caused this timeout?';
+    }
+
     addError({
       category: isBlocked ? 'BLOCKED-cannot-verify' : category,
       message: relPath + (isBlocked
@@ -1290,12 +1444,38 @@ function runCommittedSuite(relPath, category, context) {
       context: context,
       code: tailLines(out, 14),
       hint: isBlocked
-        ? 'CANNOT SHIP, CANNOT SEE. exit 2 = the net never reached its assertions (a deadline, or a broken precondition). That is NOT "the box choked, ignore it" — a bug that stops the game booting BLOCKS instead of REDs, so this may be the most severe class of bug we have, indistinguishable from load from here. Investigate every BLOCKED as if it were the frame-one crash. Never green, never a skip, never a "re-run later" list.'
+        ? 'CANNOT SHIP, CANNOT SEE. exit 2 = the net never reached its assertions (a deadline, or a broken precondition). That is NOT "the box choked, ignore it" — a bug that stops the game booting BLOCKS instead of REDs, so this may be the most severe class of bug we have, indistinguishable from load from here. Investigate every BLOCKED as if it were the frame-one crash. Never green, never a skip, never a "re-run later" list.' + loopHint
         : 'The net reported a real failure — its own output is above. Fix the engine it pins, not the test.'
     });
-    return { ok: false, summary: isBlocked ? '🛑 BLOCKED (exit 2 — could not verify)' : 'exit ' + res.status, coverage: parseCoverageDecl(res.stdout), ran: true };
+    return { ok: false, summary: isBlocked ? '🛑 BLOCKED (exit 2 — could not verify)' : 'exit ' + res.status, coverage: parseCoverageDecl(res.stdout), needsLoop: needsLoop, ran: true };
   }
-  return { ok: true, summary: lastNonEmptyLine(res.stdout), coverage: parseCoverageDecl(res.stdout), ran: true };
+  return { ok: true, summary: lastNonEmptyLine(res.stdout), coverage: parseCoverageDecl(res.stdout), needsLoop: parseNeedsGameLoop(res.stdout), ran: true };
+}
+
+// A wired net MUST declare NEEDS_GAME_LOOP. Same rule, and the same reason, as the COVERAGE line: a net
+// that declares nothing is indistinguishable from a net that does not exist, and the runner cannot tell
+// "this verdict survives a dead browser" from "nobody ever said". Silence is not a default — it is a hole.
+function checkNeedsGameLoopDeclarations() {
+  netDeclarations.forEach(function (d) {
+    if (!d.ran) return;
+    // TIER-2 ONLY, and the reason is structural rather than lenient: a tier-1 net is pure Node and
+    // checkTier1NetClockPurity() already REFUSES it any timer, promise or async keyword — so it cannot
+    // drive a browser at all, and NEEDS_GAME_LOOP=false is guaranteed by the tier, not asserted by the
+    // author. Demanding a declaration of a fact the gate above already enforces is ceremony, not
+    // evidence. The question only becomes real where a net touches a browser.
+    if (TIER2_NET_SUITES.indexOf(d.path) === -1) return;
+    if (d.needsLoop !== null && d.needsLoop !== undefined) return;
+    addError({
+      category: 'net-loop-declaration-missing',
+      message: d.path + ' ran but emitted NO NEEDS_GAME_LOOP line — nobody knows if its verdict survives a dead browser',
+      expected: "the net prints exactly one line: NEEDS_GAME_LOOP=true  (it needs the game's rAF loop)  or  NEEDS_GAME_LOOP=false  (it drives its own ticks)",
+      found: 'no NEEDS_GAME_LOOP line in the net\'s stdout',
+      context: 'net loop-dependency declaration',
+      hint: 'This is what tells the BLOCKED triage whether a dead rAF could possibly explain an exit 2. Without ' +
+            'it, a net that drives its own ticks gets the same "maybe the box was slow" shrug as one that does ' +
+            'not — and that shrug is where a severe bug hides. Emit it from the run, never type it in the runner.'
+    });
+  });
 }
 
 // Enforce the tier-1/tier-2 class boundary mechanically: reject a tier-1 net that carries a
@@ -1317,6 +1497,186 @@ function checkTier1NetClockPurity() {
       });
     }
   }
+}
+
+// ── THE FIXED-SLEEP GATE (task 078) ──────────────────────────────────────────────────────────────
+//
+// "A sleep is a bet you do not know you are placing. Winning it looks exactly like correctness."
+// (Standard 80 — the most-published rule in this repo, violated by four of the people who published
+// it.) A fixed sleep is a proxy for readiness that is not even CORRELATED with readiness, only with
+// the wall clock: on a loaded box it false-reds, on a fast one it passes while measuring nothing.
+//
+// ⚠️ THIS GATE BANS A PROPERTY, NOT A KEYWORD — and that distinction is the whole design.
+//
+// Task 078 as written said: ban any literal-ms setTimeout in a wired net. Implemented literally, that
+// REDS COMPLIANT CODE:
+//     setTimeout(() => { if (!settled) rej(new Error('server start timeout')); }, 8000)
+// ...is a DEADLINE — test-ai-bots and test-ai-nav both carry one — and Standard 28 explicitly permits
+// it ("LEGITIMATE: a clock as a DEADLINE; FORBIDDEN: a clock that any ASSERTION depends on"). A gate
+// that punishes the files that did the right thing gets disabled, not obeyed (worker-2, on my own
+// earlier line-grep gate — I am not making that mistake twice). So:
+//
+//     BANNED    await sleep(500) / await delay(500) / await new Promise(r => setTimeout(r, 500))
+//               ^ the clock RESOLVES and the code proceeds AS IF READY. This is the disease.
+//     ALLOWED   setTimeout(() => reject(...), 8000)
+//               ^ the clock REJECTS. That is a backstop, and its expiry is a failure, not a green.
+//
+// The cure is `waitFor(predicate)` / `waitInPage(page, pred)` from tests/harness-server.js: ask the
+// question you MEAN ("has the host started?"), never "have 2500ms elapsed?". A polled post-condition
+// is LOAD-IMMUNE BY CONSTRUCTION — it does not need a quiet box to be correct, and this machine has
+// never once been quiet.
+//
+// COMMENTS ARE STRIPPED FIRST. verify-collision-callsites.js and verify-dronepilot-cc.js each carry a
+// TOMBSTONE comment quoting the `await sleep(600)` they deleted. A grep cannot tell live code from a
+// comment ABOUT dead code, and it would convict the two most honest files in the repo — "the better
+// the changelog, the guiltier the grep" (Standard 82).
+var FIXED_DELAY_RE = /await\s+(?:sleep|delay|wait|pause)\s*\(\s*(\d+)\s*\)|await\s+new\s+Promise\s*\(\s*(?:\w+|\([^)]*\))\s*=>\s*setTimeout\s*\(\s*\w+\s*,\s*(\d+)\s*\)/g;
+
+// ⚠️ AND THE FOURTH THING: NOT EVERY ELAPSED-TIME WAIT IS A BET. ONE OF THEM IS THE MEASUREMENT.
+//
+// `measurementWindow(700)` is deliberately NOT matched by the regex above, and that is a decision, not
+// an oversight. test-ffa-lifecycle asks: "does the game loop SURVIVE a thrown frame?" The only way to
+// answer it is to let wall-clock time pass and see whether `state.lastTs` tracked it. You cannot poll
+// that question — and you MUST NOT, because of Standard 29:
+//
+//     THE BUG UNDER TEST *IS* A DEAD LOOP.
+//     Poll for "the loop is alive" and a REAL dead loop times out -> exit 2 BLOCKED -> "the box was
+//     slow" -> retried, shrugged at, and the founding bug of this entire batch walks free.
+//
+// A dead loop must land as RED. So the net measures a window and asserts on the result, and the clock
+// legitimately reaches that verdict. It is load-immune anyway: `lastTs` is stamped from the wall clock
+// every frame, so a live loop tracks the window at ANY framerate, and a dead one stops dead — a busy
+// box cannot turn one into the other.
+//
+// The name is the point. `sleep(700)` is indistinguishable from a bet; `measurementWindow(700, why)`
+// is a claim its author had to make out loud, and it is greppable. (Yes — renaming a bet to
+// measurementWindow would dodge this gate. A gate makes the right thing easy and the wrong thing loud;
+// it cannot stop someone determined to lie to it. This one is declared in the NOT COVERED section.)
+
+// ⚠️ THE THIRD THING THIS GATE MUST NOT DO: CONVICT A POLL INTERVAL.
+//
+// My first draft red-flagged verify-ability-lifecycle.js:225 — which is the most CORRECT waiting code
+// in the repo:
+//     while (readRegistry().length === 0 && performance.now() < soundDeadline) {
+//       await new Promise(r => setTimeout(r, 25));      <- THE POLL INTERVAL. Not a bet.
+//     }
+// That is a polled post-condition with a 60s backstop — precisely the cure this gate exists to enforce.
+// A `sleep` inside a loop that TESTS THE REAL CONDITION is how polling is spelled in JavaScript; the
+// delay is the interval BETWEEN questions, not a substitute FOR the question.
+//
+// The disease is an awaited delay in STRAIGHT-LINE code: sleep, then proceed AS IF READY, asking
+// nothing. The structural difference is the enclosing loop — so that is what we detect, rather than
+// the keyword. (Standard 87: an instrument that convicts the compliant case gets disabled, and then it
+// catches nothing at all. My own gate found my own registry bug in the same run; it does not get to
+// invent a defect in somebody else's correct file.)
+// ⚠️ "INSIDE A LOOP" IS THE WRONG PROPERTY, AND MY FIRST DRAFT OF THIS FUNCTION USED IT.
+//
+// It exempted `test-ffa-lifecycle.js:71` and `:74` — two genuine readiness bets that happen to sit
+// inside `for (let i = 0; i < 3; i++)`, the three-match REMATCH loop. A counted loop that merely
+// CONTAINS a sleep is not a poll; it is the disease, iterated. The gate's own count fell 14 -> 11 and
+// I only caught it because I printed the LINES instead of trusting the NUMBER (Standard 82: a count is
+// a claim, the lines are the evidence).
+//
+// The property that actually separates them is whether the loop RE-ASKS THE QUESTION:
+//
+//   POLL     while (readRegistry().length === 0 && performance.now() < deadline)   <- CALLS something.
+//            The condition re-evaluates the real post-condition every pass. The delay is the interval
+//            BETWEEN questions. Load-immune: it returns as soon as the thing is true.
+//
+//   BET      for (let i = 0; i < 3; i++) { ...; await sleep(1200); }               <- a COUNTER.
+//            The condition asks nothing about the world. The sleep IS the readiness claim.
+//
+// So: exempt only a loop whose CONDITION contains a call. A counter is not a question.
+function isInsidePollLoop(src, idx) {
+  var depth = 0;
+  for (var i = idx; i >= 0; i--) {
+    var c = src[i];
+    if (c === '}') depth++;
+    else if (c === '{') {
+      if (depth === 0) {
+        var head = src.slice(Math.max(0, i - 300), i);
+        // `[^{}]*`, NOT `[\s\S]*`. A greedy capture reaches BACKWARDS PAST THE LOOP IT IS SUPPOSED TO
+        // BE READING and borrows an earlier loop's condition: on test-ffa-lifecycle it latched onto a
+        // `for (const ev of TRACKED) ... sock.listeners(ev)` from a helper 200 chars up, found a call
+        // in THAT, and exempted the counted rematch loop. A loop condition cannot contain a brace, so
+        // this anchors the match to the loop that actually opens this block.
+        var m = /\b(while|for)\s*\(([^{}]*)\)\s*$/.exec(head);
+        if (!m) return false;                       // not a loop body at all
+        var cond = m[2];
+        // A poll's condition INTERROGATES the world — it calls a function (readRegistry(), page.$eval(),
+        // performance.now()). A counted loop's condition is arithmetic on a variable it owns.
+        return /[A-Za-z_$][\w$.]*\s*\(/.test(cond);
+      }
+      depth--;
+    }
+  }
+  return false;
+}
+
+function checkNoFixedSleepInWiredNets() {
+  WIRED_NET_SUITES.forEach(function (rel) {
+    var abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) return;                 // MISSING is runCommittedSuite's red, not this one's.
+    var src = stripComments(fs.readFileSync(abs, 'utf8'));   // a tombstone quoting a dead sleep is not a sleep
+    var m;
+    FIXED_DELAY_RE.lastIndex = 0;
+    while ((m = FIXED_DELAY_RE.exec(src)) !== null) {
+      var ms = m[1] || m[2];
+      var line = src.slice(0, m.index).split('\n').length;
+      if (isInsidePollLoop(src, m.index)) continue;   // a poll interval, not a readiness bet — see above
+      addError({
+        category: 'net-fixed-sleep',
+        message: rel + ':' + line + ' gates readiness on a FIXED SLEEP (' + ms + 'ms) — a bet on the machine',
+        expected: 'poll the post-condition: waitFor(pred) / waitInPage(page, pred) from tests/harness-server.js',
+        found: m[0].trim(),
+        context: 'wired net — fixed-delay gate',
+        hint: 'A sleep is a proxy for readiness CORRELATED ONLY WITH THE WALL CLOCK. On a loaded box it ' +
+              'false-reds (and the crew learns to re-run until green, which is how a REAL red gets ignored); ' +
+              'on a fast box it passes while measuring nothing. Ask the question you MEAN — "has the host ' +
+              'started?" not "have ' + ms + 'ms elapsed?". A DEADLINE that REJECTS is fine and is not flagged ' +
+              'here; only an awaited delay that lets the code proceed as if ready.'
+      });
+    }
+  });
+}
+
+// ── THE WELL-KNOWN-PORT GATE (task 078) ──────────────────────────────────────────────────────────
+//
+// "Port 3000 is a SHARED, SINGLE resource across all 10 worktrees." If another agent's server holds
+// it, your net silently talks to THEIR server — testing THEIR code, from THEIR worktree, and reporting
+// the result as yours. This is not theoretical: the reviewer ran a verifier against a fix and got
+// "7 CHECKS FAILED", re-ran it and got ALL PASS, same code, same command — a stray server from another
+// worktree was serving the UNFIXED build, and it nearly failed a correct branch.
+//
+// The harness can serve you a GREEN from someone else's fixed tree, or a RED from someone else's broken
+// one, and NOTHING IN THE OUTPUT TELLS YOU. So a wired net may not name a well-known port at all: the
+// RUNNER owns the server and hands the child its address (TEST_URL + PORT in the env). A net run by
+// hand self-boots an EPHEMERAL port via tests/harness-server.js.
+var WELL_KNOWN_PORT_RE = /(?:localhost|127\.0\.0\.1):3000|\bPORT\s*(?:\|\||\?\?)\s*3000|\b3000\s*(?:\|\||\?\?)/g;
+
+function checkNoWellKnownPortInWiredNets() {
+  WIRED_NET_SUITES.forEach(function (rel) {
+    var abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) return;
+    var src = stripComments(fs.readFileSync(abs, 'utf8'));   // a comment SAYING ":3000" is documentation
+    var m;
+    WELL_KNOWN_PORT_RE.lastIndex = 0;
+    while ((m = WELL_KNOWN_PORT_RE.exec(src)) !== null) {
+      var line = src.slice(0, m.index).split('\n').length;
+      addError({
+        category: 'net-wellknown-port',
+        message: rel + ':' + line + ' reaches for the SHARED port 3000 — it may be grading another agent\'s server',
+        expected: 'take the server from the runner (process.env.TEST_URL / process.env.PORT), or self-boot an ' +
+                  'EPHEMERAL port via findFreePort()+startServer() from tests/harness-server.js',
+        found: m[0].trim(),
+        context: 'wired net — shared-port gate',
+        hint: 'Port 3000 is one resource shared by every worktree on this box. A net that defaults to it can ' +
+              'silently test SOMEBODY ELSE\'S TREE and report the answer as yours — a green from their fixed ' +
+              'build, or a red from their broken one, with nothing in the output to tell you which. Never ' +
+              'default to a well-known port; be handed one, or bind an ephemeral one.'
+      });
+    }
+  });
 }
 
 // Every file in this repo that drives a browser or asserts against the game — DERIVED FROM DISK,
@@ -1853,6 +2213,41 @@ function printCoverageAggregator() {
 // they were indistinguishable to the reader. Uniform, machine-emitted, or nothing. (Task 084)
 var coverageTierSkipNote = '';
 
+// ── THE NUMBER NOBODY PRINTED (task 078) ─────────────────────────────────────────────────────────
+//
+// `npm test` executed 4 of 18 committed nets and said "green". Not one line of its output stated how
+// many suites existed, or how many had run — so the gap was invisible for weeks, to everybody, while
+// the operator's game threw on frame one.
+//
+// "A GREEN WITH NO INVENTORY IS A GREEN YOU CANNOT AUDIT." (Standard 32.) The fix for a BLOCKED is
+// loudness; the fix for NOT COVERED is COVERAGE — and the first step is simply to PRINT THE MAP. A
+// human reading "ran 4 of 18" beside a green suite catches this in one second. Nobody ever got to.
+//
+// Every number here is DERIVED from this run (the registry, the disk, and what actually executed) —
+// never typed. A typed count cannot go down when a net stops running; a derived one can, and that is
+// the entire difference between a measurement and a hope (Standard 51).
+function printNetInventory(tier1Only) {
+  var onDisk = collectNetFiles();
+  var ran = netDeclarations.filter(function (d) { return d.ran; });
+  var green = ran.filter(function (d) { return d.ok; });
+  var exemptPaths = Object.keys(NET_REGISTRY).filter(function (p) { return NET_REGISTRY[p].exempt; });
+
+  console.log('── Net inventory (how many suites exist, and how many actually ran) ──');
+  console.log('  committed net files on disk .......... ' + onDisk.length);
+  console.log('  WIRED into this runner .............. ' + WIRED_NET_SUITES.length +
+              '  (tier-1: ' + TIER1_NET_SUITES.length + ' · tier-2: ' + TIER2_NET_SUITES.length + ')');
+  console.log('  EXECUTED this run ................... ' + ran.length + (tier1Only ? '   (--tier1: the browser tier did not run)' : ''));
+  console.log('  passed .............................. ' + green.length + ' of ' + ran.length);
+  console.log('  EXEMPT (not nets — each states why) .. ' + exemptPaths.length);
+  exemptPaths.forEach(function (p) {
+    console.log('      · ' + p + ' — ' + NET_REGISTRY[p].exempt.split(' — ')[0].slice(0, 96));
+  });
+  if (!tier1Only && ran.length < WIRED_NET_SUITES.length) {
+    console.log('  ⚠ ' + (WIRED_NET_SUITES.length - ran.length) + ' wired net(s) did NOT run — a wiring that points at nothing.');
+  }
+  console.log('');
+}
+
 function printCoverageInventory() {
   console.log('── Coverage inventory ──');
   console.log('  A green with no inventory is a green you cannot audit.\n');
@@ -1950,6 +2345,27 @@ async function main() {
   tier1Errors += clockErrors;
   console.log('  Tier-1 net purity: no wall-clock APIs in pure-Node nets' + (clockErrors ? ', ' + clockErrors + ' error(s)' : ' OK'));
 
+  // ── Task 078: the net registry and the two gates that keep a wired net honest ──
+  // THE ORPHAN GATE is the one that matters. It compares the nets ON DISK to the nets the runner KNOWS
+  // ABOUT, so a test file can never again sit on disk, run by nobody, while the suite prints green —
+  // which is the exact state this task was cut to end (18 nets committed, 4 executed).
+  errorsBefore = errors.length;
+  checkNetRegistryComplete();
+  var registryErrors = errors.length - errorsBefore;
+  tier1Checks++;
+  tier1Errors += registryErrors;
+  console.log('  Net registry: every net on disk is WIRED or EXEMPT' + (registryErrors ? ', ' + registryErrors + ' error(s)' : ' OK') +
+    '  (' + collectNetFiles().length + ' on disk · ' + WIRED_NET_SUITES.length + ' wired · ' +
+    (Object.keys(NET_REGISTRY).length - WIRED_NET_SUITES.length) + ' exempt)');
+
+  errorsBefore = errors.length;
+  checkNoFixedSleepInWiredNets();
+  checkNoWellKnownPortInWiredNets();
+  var netHygieneErrors = errors.length - errorsBefore;
+  tier1Checks++;
+  tier1Errors += netHygieneErrors;
+  console.log('  Wired-net hygiene: no fixed sleeps, no shared :3000' + (netHygieneErrors ? ', ' + netHygieneErrors + ' error(s)' : ' OK'));
+
   // Task 084: this file grades the game, so it is graded first — and by itself. A hand-typed coverage
   // detail is how the runner ended up calling the founding-class bug "benign".
   errorsBefore = errors.length;
@@ -1967,7 +2383,7 @@ async function main() {
     tier1Checks++;
     var t1res = runCommittedSuite(TIER1_NET_SUITES[t1], 'tier1-net', 'committed tier-1 net (pure Node, load-immune)');
     t1results[TIER1_NET_SUITES[t1]] = t1res.ok;
-    netDeclarations.push({ path: TIER1_NET_SUITES[t1], ran: t1res.ran, ok: t1res.ok, decl: t1res.coverage });
+    netDeclarations.push({ path: TIER1_NET_SUITES[t1], ran: t1res.ran, ok: t1res.ok, decl: t1res.coverage, needsLoop: t1res.needsLoop });
     console.log('  Net ' + TIER1_NET_SUITES[t1] + ': ' + (t1res.ok ? (t1res.summary || 'OK') : t1res.summary));
   }
   // Over-claim guard: a declared COVERAGE value the product cannot have is a fabricated (typed, not
@@ -1998,6 +2414,7 @@ async function main() {
     recordCoverage('scene / overlay cleanup on exit', false);
     recordCoverage('pointer lock', false);
     recordCoverage('HUD / scoreboard', false);
+    printNetInventory(true);
     printCoverageInventory();
     printResults(tier1Errors, 0, startTime);
     process.exit(tier1Errors > 0 ? 1 : 0);
@@ -2312,6 +2729,36 @@ async function main() {
       console.log('  Collider parity: ' + parity.compared + ' objects, mapSchema == mapFormat OK');
     }
 
+    // ── Task 078: RUN THE TIER-2 NETS ─────────────────────────────────────────────────────────────
+    //
+    // These are the FFA, AI, mode and ability nets — eight committed suites that, until this commit,
+    // were executed by NOTHING. They are why `npm test` could print green while FFA threw on frame one:
+    // the suite was not failing to catch the bug, IT WAS NEVER ASKED.
+    //
+    // THE RUNNER HANDS EACH ONE A SERVER IT OWNS. `serverChild` is booted from ROOT, on an ephemeral
+    // port, by this process — so a net can never silently grade another worktree's tree through the
+    // shared :3000 (the reviewer nearly failed a correct branch on exactly that). Run by hand, each net
+    // self-boots its own ephemeral server instead; TEST_URL is the ONLY thing the runner injects, which
+    // keeps every net independently debuggable — the property that makes them trustworthy.
+    console.log('');
+    console.log('── Tier-2 nets (committed suites — real browser, real server) ──');
+    var netEnv = { TEST_URL: 'http://localhost:' + port, PORT: String(port) };
+    for (var t2 = 0; t2 < TIER2_NET_SUITES.length; t2++) {
+      var t2rel = TIER2_NET_SUITES[t2];
+      tier2Checks++;
+      var t2res = runCommittedSuite(t2rel, 'tier2-net', 'committed tier-2 net (browser + server, runner-supplied port)', netEnv);
+      netDeclarations.push({ path: t2rel, ran: t2res.ran, ok: t2res.ok, decl: t2res.coverage, needsLoop: t2res.needsLoop });
+      if (!t2res.ok) tier2Errors++;
+      var loopTag = t2res.needsLoop === null || t2res.needsLoop === undefined ? '' :
+        (t2res.needsLoop ? '  [needs game loop]' : '  [drives its own ticks]');
+      console.log('  Net ' + t2rel + ': ' + (t2res.ok ? (t2res.summary || 'OK') : t2res.summary) + loopTag);
+    }
+
+    // A wired net that declares no loop-dependency is a hole, exactly like a net that declares no
+    // coverage: the runner cannot tell "this verdict survives a dead browser" from "nobody ever said".
+    var loopDeclErrsBefore = errors.length;
+    checkNeedsGameLoopDeclarations();
+    tier2Errors += (errors.length - loopDeclErrsBefore);
 
   } catch (e) {
     tier2Errors++;
@@ -2337,6 +2784,7 @@ async function main() {
   recordCoverage('settings / input-remap UI', false);
 
   console.log('');
+  printNetInventory(false);
   printCoverageInventory();
   printResults(tier1Errors, tier2Errors, startTime);
   process.exit((tier1Errors + tier2Errors) > 0 ? 1 : 0);
