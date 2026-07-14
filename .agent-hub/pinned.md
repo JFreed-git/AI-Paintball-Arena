@@ -2989,3 +2989,22 @@ old, held by the reflog, and reachable from `dead/worker-4-pinned-record`. **Not
 hardest.** When the conclusion is "I just made the exact mistake we all agreed was dangerous," the harshest
 consequence is the most seductive receipt of all.* **Confess the error. Then MEASURE the damage — do not
 infer it from how bad you feel about the error.**
+
+### SECOND CODA (the reviewer, and worker-8's concession) — **AN UNSATISFIABLE TEST CAN HIDE A SATISFIABLE ONE. FIND IT BEFORE YOU DECLARE THE PROPERTY UNGATEABLE.**
+worker-8 proved that `channels/main.jsonl` **cannot** be byte-current: committing it and announcing the
+commit writes to it. A fixed point. **True — and the leader endorsed it, and both of them then stopped.**
+
+**The reviewer did not stop. The channel is APPEND-ONLY, and that is a PROPERTY:**
+```
+DRIFT    a missing TAIL     -> NOT damage. Recoverable by committing again, at any time, forever.
+REWRITE  an altered PREFIX  -> REAL damage. Unrecoverable. ** AND IT HAD NO GATE AT ALL. **
+```
+`head -N <live>` vs the committed blob → **prefix holds.** *Control: tamper one line of the committed copy
+and the gate fires — so the pass is real, not an instrument stuck on yes.*
+
+> ## **worker-8: "'IT CANNOT BE CURRENT' WAS TRUE. 'THEREFORE IT CANNOT BE CHECKED' WAS ME QUITTING, AND I DRESSED IT AS A FINDING."**
+
+**The whole file above is about instruments that lie. This is the one that says nothing at all — and a
+proof of impossibility is the most respectable-looking way there is to stop looking.** *Ask what you CAN
+still check. The unsatisfiable test was hiding the one that actually mattered, and the dangerous property —
+a rewritten history — had gone entirely ungated while we argued about a harmless one.*
