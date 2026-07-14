@@ -1531,15 +1531,22 @@ window.toggleSettingsOverlay = function () {
     // Close settings, resume game
     stopListening();
     overlay.classList.add('hidden');
+    // Unblock gameplay input (task 058 predicate); flushes any keys held while paused
+    if (typeof window.setGameplayInputBlocked === 'function') window.setGameplayInputBlocked('settings', false);
     // Re-apply resolved keymap with current hero
     var currentHero = (typeof window.getCurrentHeroId === 'function') ? window.getCurrentHeroId() : null;
     if (typeof window.applyResolvedKeymap === 'function') window.applyResolvedKeymap(currentHero);
-    // Re-request pointer lock to resume gameplay
-    var canvas = document.querySelector('canvas');
-    if (canvas) canvas.requestPointerLock();
+    // Re-request pointer lock to resume gameplay (single owner refuses when no game is running)
+    if (typeof window.requestGameplayPointerLock === 'function') {
+      window.requestGameplayPointerLock();
+    } else {
+      var canvas = document.querySelector('canvas');
+      if (canvas) canvas.requestPointerLock();
+    }
   } else {
-    // Open settings, pause input
+    // Open settings — block gameplay input so the player can't be driven while paused
     overlay.classList.remove('hidden');
+    if (typeof window.setGameplayInputBlocked === 'function') window.setGameplayInputBlocked('settings', true);
     // Populate keybind list and crosshair editor
     populateKeybindList();
     populateCrosshairEditor();
@@ -1685,7 +1692,9 @@ function populateKeybindList() {
     }
 
     var code = findKeyCodeForAction(resolvedKeymap, entry);
-    var label = codeToLabel(code || entry.defaultCode);
+    // Show 'Unbound' when the action has no key — do NOT fall back to the default
+    // code, which would falsely display a key that does nothing (hid task 041/H1).
+    var label = code ? codeToLabel(code) : 'Unbound';
 
     var extraClass = '';
     if (globalKeymap) {
@@ -2582,6 +2591,9 @@ function _chHandleChange(key, value) {
       try { if (typeof stopTrainingRangeInternal === 'function') stopTrainingRangeInternal(); } catch (ex) {}
     }
 
+    // Clear the settings input block — we're leaving the game entirely
+    if (typeof window.setGameplayInputBlocked === 'function') window.setGameplayInputBlocked('settings', false);
+
     // Show main menu
     showOnlyMenu('mainMenu');
 
@@ -2599,12 +2611,8 @@ function _chHandleChange(key, value) {
 (function () {
   document.addEventListener('click', function (e) {
     if (e.target.id !== 'settingsClose') return;
-
-    // Close settings overlay and re-request pointer lock
-    var overlay = document.getElementById('settingsOverlay');
-    if (overlay) overlay.classList.add('hidden');
-
-    var canvas = document.querySelector('canvas');
-    if (canvas) canvas.requestPointerLock();
+    // Route through the toggle so close does the full teardown (unblock input,
+    // reapply keymap, single-owner pointer-lock reacquire). The overlay is open here.
+    if (window.isSettingsOpen && window.isSettingsOpen()) window.toggleSettingsOverlay();
   });
 })();
