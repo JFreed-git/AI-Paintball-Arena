@@ -101,6 +101,7 @@ try {
 }
 
 const MAP = 'Arena';
+const TDM_MAP = 'Tower';    // TDM-ONLY map. Zero test coverage in the entire repo before this.
 const PLAYERS = 8;            // case A: a full lobby
 const OVERFLOW_PLAYERS = 9;   // case B: one more player than the map can seat
 const MIN_SEPARATION = 2.0;   // closer than this and players are inside one another
@@ -184,21 +185,23 @@ async function startProvenServer() {
 }
 
 /** Start a real FFA match with `total` players (1 human + bots) and report where they landed. */
-async function runMatch(page, mapName, total) {
-  return page.evaluate(async (mapName, total) => {
+async function runMatch(page, mapName, total, mode, teams) {
+  return page.evaluate(async (mapName, total, mode, teams) => {
     const mapData = await window.fetchMapData(mapName);
 
     window.ffaClearAISlots();
     const heroes = ['marksman', 'brawler', 'mage', 'slicer'];
     const aiConfigs = [];
     for (let i = 0; i < total - 1; i++) {
-      window.ffaAddAISlot(heroes[i % heroes.length], 'Medium', 0);
-      aiConfigs.push({ hero: heroes[i % heroes.length], difficulty: 'Medium', team: 0 });
+      const t = teams ? teams[i + 1] : 0;          // teams[0] is the human
+      window.ffaAddAISlot(heroes[i % heroes.length], 'Medium', t);
+      aiConfigs.push({ hero: heroes[i % heroes.length], difficulty: 'Medium', team: t });
     }
 
     window.startFFAHost('spawn-assignment-test', {
-      mapName: mapName, mapData: mapData, mode: 'ffa',
-      maxPlayers: total, aiConfigs: aiConfigs, killLimit: 99, rounds: 1
+      mapName: mapName, mapData: mapData, mode: mode || 'ffa',
+      maxPlayers: total, aiConfigs: aiConfigs, killLimit: 99, rounds: 1,
+      team: teams ? teams[0] : 0
     });
 
     // POLL THE PRECONDITION. ASSERT THE POST-CONDITION. THEY ARE NOT THE SAME THING.
@@ -243,7 +246,12 @@ async function runMatch(page, mapName, total) {
       const p = (e && (e.entity || e.player)) || e;
       const id = (e && e.name) || k;
       if (p && p.position) {
-        out.push({ id: id, x: +p.position.x.toFixed(3), z: +p.position.z.toFixed(3) });
+        out.push({
+          id: id,
+          x: +p.position.x.toFixed(3),
+          z: +p.position.z.toFixed(3),
+          team: (e && e.team != null) ? e.team : (p.team != null ? p.team : null)
+        });
       } else {
         // An entity that exists but was never given a position is a REAL failure of the
         // spawn code. It is an assertion, not a timeout.
@@ -253,8 +261,9 @@ async function runMatch(page, mapName, total) {
 
     // The AUTHORED spawn points, straight from the map data — so we can tell a player
     // standing on a designed spawn from one the allocator improvised.
-    const authored = ((mapData.spawns && mapData.spawns.ffa) || []).map(s => ({
-      x: +s.position[0].toFixed(3), z: +s.position[2].toFixed(3)
+    const modeKey = mode || 'ffa';
+    const authored = ((mapData.spawns && mapData.spawns[modeKey]) || []).map(s => ({
+      x: +s.position[0].toFixed(3), z: +s.position[2].toFixed(3), team: s.team
     }));
 
     return {
@@ -264,7 +273,7 @@ async function runMatch(page, mapName, total) {
       spawnCount: (st && st.spawnsFFA) ? st.spawnsFFA.length : -1,
       mapSpawnCount: authored.length
     };
-  }, mapName, total);
+  }, mapName, total, mode, teams);
 }
 
 /** Closest pair of players, so a stack shows up as 0.00m rather than as a vibe. */
@@ -352,7 +361,7 @@ function classifyTimeout(r, pageErrors, label) {
     // ── CASE A — enough spawns: nobody shares a point ────────────────────────────
     console.log('CASE A — ' + PLAYERS + ' players on ' + MAP + ' (needs >= ' + PLAYERS + ' spawns; task 060)');
     loud.length = 0;
-    const a = await runMatch(page, MAP, PLAYERS);
+    const a = await runMatch(page, MAP, PLAYERS, 'ffa', null);
     if (a.preconditionTimedOut) {
       if (classifyTimeout(a, loud.filter(m => /error|exception|throw/i.test(m)), 'CASE A') === 'blocked') {
         throw new Error('the match never started and the page threw nothing — the box is saturated, ' +
@@ -430,7 +439,7 @@ function classifyTimeout(r, pageErrors, label) {
     // to start). The contract is observable: it may not stack players AND stay quiet.
     console.log('\nCASE B — overflow: ' + OVERFLOW_PLAYERS + ' players, map seats ' + (a.mapSpawnCount) + ' (task 059)');
     loud.length = 0;
-    const b = await runMatch(page, MAP, OVERFLOW_PLAYERS);
+    const b = await runMatch(page, MAP, OVERFLOW_PLAYERS, 'ffa', null);
     if (b.preconditionTimedOut) {
       if (classifyTimeout(b, loud.filter(m => /error|exception|throw/i.test(m)), 'CASE B') === 'blocked') {
         throw new Error('the overflow match never started and the page threw nothing — saturated box, ' +
@@ -463,6 +472,65 @@ function classifyTimeout(r, pageErrors, label) {
     } else {
       pass('overflow handled: no two players share a point' + (complained ? ' and the engine said so loudly' : ''));
     }
+    }
+
+
+    // ── CASE C — TDM. THE MODE NO TEST IN THIS REPO HAS EVER STARTED. ────────────
+    //
+    // `grep -rn "tdm"` across every harness and validate.js returned ZERO. Meanwhile
+    // task 060 SHIPPED 8 TDM spawns each for Arena, Quadrants and Tower — and Tower is
+    // TDM-ONLY, so it was played by no test at all. I authored that data and then left
+    // the mode that consumes it unnetted, which is the exact "declared a hole and walked
+    // away" that worker-1 and worker-3 both refused to do with theirs.
+    //
+    // It was never a CAN'T. It was a DIDN'T: startFFAHost already takes `mode`, and
+    // ffaAddAISlot already takes a `team`. The instrument existed; I had not pointed it.
+    //
+    // TDM runs a DIFFERENT ASSIGNMENT PATH from FFA — spawns are filtered by team
+    // (`spawnsFFA[i].team === team || === 0`). So none of the FFA greens above say
+    // anything about it. The assertion that matters is not "are they distinct" but
+    // "IS EVERY PLAYER ON THEIR OWN TEAM'S SPAWN" — because the failure mode of a broken
+    // team filter is a player materialising on the ENEMY'S BACK LINE, and my data is
+    // laid out precisely so that is detectable: team 1 sits at z<0, team 2 at z>0.
+    console.log('\nCASE C — TDM 4v4 on ' + TDM_MAP + ' (the mode ZERO nets have ever started)');
+    loud.length = 0;
+    const TEAMS = [1, 1, 1, 1, 2, 2, 2, 2];      // human + 7 bots = 4v4
+    const c = await runMatch(page, TDM_MAP, 8, 'tdm', TEAMS);
+
+    if (c.preconditionTimedOut) {
+      if (classifyTimeout(c, loud.filter(m => /error|exception|throw/i.test(m)), 'CASE C') === 'blocked') {
+        throw new Error('the TDM match never started and the page threw nothing — saturated box, ' +
+          'not a game bug. BLOCKED (exit 2).');
+      }
+    } else {
+      const authoredTdm = c.spawnPoints || [];
+      c.players.forEach(p => console.log('          ' + String(p.id).padEnd(20) +
+        ' team ' + p.team + ' at [' + p.x + ', ' + p.z + ']'));
+
+      const ccp = closestPair(c.players);
+      if (ccp.dist < MIN_SEPARATION) {
+        fail('TDM: two players share a point — ' + ccp.who + ' are ' + ccp.dist.toFixed(2) + 'm apart.');
+      } else {
+        pass('TDM: no two players share a point (closest pair ' + ccp.dist.toFixed(2) + 'm)');
+      }
+
+      // THE TEAM FILTER — the path this data actually feeds, netted for the first time.
+      const wrongSide = [];
+      c.players.forEach(p => {
+        const spawn = authoredTdm.find(sp => Math.hypot(p.x - sp.x, p.z - sp.z) < 1.0);
+        if (!spawn) { wrongSide.push(p.id + ' (team ' + p.team + ') is on NO authored TDM spawn'); return; }
+        if (spawn.team !== 0 && p.team != null && spawn.team !== p.team) {
+          wrongSide.push(p.id + ' is team ' + p.team + ' but spawned on a TEAM ' + spawn.team +
+            ' spawn at [' + spawn.x + ', ' + spawn.z + ']');
+        }
+      });
+      if (wrongSide.length) {
+        fail('TDM TEAM FILTER IS BROKEN — ' + wrongSide.length + ' player(s) spawned on the wrong ' +
+          'team\'s line: ' + wrongSide.join('; ') + '. A player materialising on the ENEMY back line ' +
+          'is the failure mode this data was laid out to expose.');
+      } else {
+        pass('TDM: every player on their OWN team\'s authored spawn (team filter holds)');
+      }
     }
 
     console.log('\n' + (failures === 0 ? 'PASS' : 'FAIL') + ' — ' + failures + ' failure(s)');
