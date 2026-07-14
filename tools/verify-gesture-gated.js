@@ -46,6 +46,23 @@
 const puppeteer = require('./require-puppeteer');
 const H = require('../tests/harness-server');
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// ⚠️ THIS NET LAUNCHES A HEADFUL BROWSER, AND THAT IS NOT A DEFECT — IT IS THE EXPERIMENT.
+//
+// The headful arm is HOW this tool proved that headless and headful are identical (and therefore
+// that "run the nets headful" fixes nothing). But a headful arm inside an unattended `npm test`
+// POPS A VISIBLE CHROME WINDOW ON THE OPERATOR'S SCREEN, every run. A runner that discovers nets by
+// globbing tools/verify-*.js would wire that in silently.
+//
+// So the arm is OPT-IN, and its absence is announced rather than skipped:
+//     npm test                       -> headless arms only. The mode axis reports NOT ASKED.
+//     GESTURE_HEADFUL=1 node <this>  -> the full 3-arm experiment, for a human at a keyboard.
+//
+// NOT ASKED is not PASS. A check that cannot run must never report as one — that silent-skip is the
+// disease this whole batch exists to kill. (Leader's ruling on net discovery: DISCOVER from disk,
+// INCLUDE only if DECLARED, UNDECLARED -> print it loudly and do not run it.)
+const HEADFUL_ENABLED = process.env.GESTURE_HEADFUL === '1';
+
 // The three environments. CI runs the first one; the operator runs something like the second.
 // The third is the task's own proposed remedy ("run the nets headful") — measured, not assumed.
 const ARMS = [
@@ -284,6 +301,14 @@ async function runArm(arm, port) {
   const results = {};
   try {
     for (const arm of ARMS) {
+      // The headful arm opens a real window. Announce the skip — never perform it silently.
+      if (arm.headless === false && !HEADFUL_ENABLED) {
+        console.log('  SKIPPED arm: ' + arm.key + '  — it opens a REAL browser window, so it is opt-in.');
+        console.log('             Re-run with GESTURE_HEADFUL=1 to include it. The mode-divergence');
+        console.log('             axis will report NOT ASKED below — that is NOT a pass.');
+        results[arm.key] = { skipped: true };
+        continue;
+      }
       process.stdout.write('  running arm: ' + arm.key + ' … ');
       results[arm.key] = await runArm(arm, port);
       console.log(results[arm.key].blocked ? 'BLOCKED' : 'ok');
@@ -297,6 +322,7 @@ async function runArm(arm, port) {
   for (const arm of ARMS) {
     const r = results[arm.key];
     console.log('\n  ' + arm.key + '  —  ' + arm.what);
+    if (r.skipped) { console.log('    ⏭  NOT RUN (opt-in: GESTURE_HEADFUL=1). NOT a pass, NOT a failure.'); continue; }
     if (r.blocked) { console.log('    🚫 BLOCKED: ' + r.blocked); blocked = true; continue; }
     console.log('    browser                       ' + r.version);
     const fmt = (u) => (u ? 'isActive=' + u.isActive + ' hasBeenActive=' + u.hasBeenActive : 'n/a');
@@ -352,21 +378,30 @@ async function runArm(arm, port) {
   // "Headless grants what a real browser refuses." Measured against an instrument that has now
   // proven it can see BOTH a suspension and the cure.
   const headful = results['headful'];
-  const modeDiverges = ci.policy.ctxStateAtDocStart !== headful.policy.ctxStateAtDocStart;
+  const headfulRan = headful && !headful.skipped && !headful.blocked;
+  const modeDiverges = headfulRan && ci.policy.ctxStateAtDocStart !== headful.policy.ctxStateAtDocStart;
 
   console.log('  THE PREMISE — "headless is more forgiving than headful":');
   console.log('    headless ctx @ doc-start : ' + ci.policy.ctxStateAtDocStart);
-  console.log('    headful  ctx @ doc-start : ' + headful.policy.ctxStateAtDocStart);
-  if (!modeDiverges && ci.canSeePolicy) {
+  if (!headfulRan) {
+    // The arm that answers this question did not run. Say so. Do NOT let the absence of a
+    // divergence read as the presence of agreement — that is the silent skip, wearing a green.
+    console.log('    headful  ctx @ doc-start : —');
+    console.log('    ⏭  NOT ASKED. The headful arm is opt-in (GESTURE_HEADFUL=1), so the mode-divergence');
+    console.log('       question WAS NOT PUT. This is not "the modes agree" — it is "nobody asked".');
+    console.log('       (When it HAS been asked, the answer was: identical. See task-083-result.md.)');
+  } else if (modeDiverges) {
+    console.log('    headful  ctx @ doc-start : ' + headful.policy.ctxStateAtDocStart);
+    console.log('    🔴 CONFIRMED — the modes genuinely differ. Nets in this class MUST run headful.');
+  } else {
+    console.log('    headful  ctx @ doc-start : ' + headful.policy.ctxStateAtDocStart);
     console.log('    ⛔ REFUTED. Headless ENFORCES the autoplay policy exactly as headful does. The browser');
     console.log('       mode was never the forgiving thing, and "run the nets headful" fixes NOTHING.');
-  } else if (modeDiverges) {
-    console.log('    🔴 CONFIRMED — the modes genuinely differ. Nets in this class MUST run headful.');
   }
 
   // ── 2. WHAT IS ACTUALLY FORGIVING — and it is OUR OWN INSTRUMENT ────────────────────────────
-  const observerEffect = ARMS.map((a) => results[a.key])
-    .filter((r) => r && !r.blocked)
+  const ranArms = ARMS.map((a) => results[a.key]).filter((r) => r && !r.blocked && !r.skipped);
+  const observerEffect = ranArms.length > 0 && ranArms
     .every((r) => r.policy.uaAtDocStart && !r.policy.uaAtDocStart.hasBeenActive &&
                   r.policy.activation && r.policy.activation.hasBeenActive);
 
