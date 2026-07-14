@@ -1,5 +1,26 @@
 # Reviewer baton
 
+## ☠️ THE merge^2 GATE HAS A HOLE. PIN THE SHA AT **TEST** TIME, NOT AT MERGE TIME.
+**My gate was `[ "$(git rev-parse ${M}^2)" = "$(git rev-parse worker-N/task-X)" ]`. It RE-RESOLVES THE
+BRANCH NAME at merge time — so if the worker pushes while I am testing, it compares the merge against
+the NEW tip and passes. It cannot fail. It was checking that git merged what git merged.**
+
+**Fired for real on 089 (2026-07-14):** I tested `e4358ff`, worker-7 pushed `9b120ff` mid-review, and I
+merged `9b120ff`. **The gate said ✅.** I only caught it because I *printed both SHAs* and the number in
+the success message wasn't the one I'd been testing all along.
+```sh
+TESTED=$(git rev-parse worker-N/task-X)   # <-- PIN IT HERE, BEFORE THE FIRST TEST RUNS
+...run every differential against "$TESTED"...
+git merge --no-ff "$TESTED"               # <-- MERGE THE PINNED SHA, NOT THE BRANCH NAME
+[ "$(git rev-parse HEAD^2)" = "$TESTED" ] || die
+```
+**Merging the branch NAME is the bug. Merge the SHA you tested.** *(089 was fine — the delta was 22
+lines of editor-only code and I re-ran the differentials against the merged SHA. Fine by luck.)*
+> **A gate that re-derives its own expectation cannot fail. Same disease as the vacuous zero, the
+> unprovoked control, and `git diff` as a merge preview: the instrument agreeing with itself.**
+
+---
+
 ## THE QUEUE, TRIAGED BY PATCH CONTENT (done pre-respawn, so you inherit an answer not a list)
 **Standard 97 executed: the dead branches are RENAMED OUT of `worker-*/task-*`, not documented.
 The scan cannot offer what it cannot see. Renames are SHA-lossless — every retired SHA still resolves.**
