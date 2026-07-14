@@ -812,6 +812,12 @@ var waitInPage = harnessServer.waitInPage;
 // applied to npm test's own file first (Standard 9). Env-overridable for pathological load.
 var TIER2_READY_MS = Number(process.env.VALIDATE_TIER2_READY_MS) || 60000;
 
+// The browser comes from harness-server, which prefers REAL Chrome (its compositor runs, so the game
+// ticks on the real frame clock) and falls back to bundled Chromium + a timer shim only while SAYING
+// SO LOUDLY. It also PRINTS WHICH BROWSER IT GOT — without that line we get to have tonight again on
+// a different box and never know why.
+var browserKind = null;   // { needsShim, version, degraded }
+
 async function launchBrowser() {
   var puppeteer;
   try {
@@ -819,11 +825,9 @@ async function launchBrowser() {
   } catch (e) {
     throw new Error('Puppeteer not installed. Run: /opt/homebrew/bin/npm install --save-dev puppeteer');
   }
-  return puppeteer.launch({
-    headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'],
-    timeout: TIER2_READY_MS
-  });
+  var res = await harnessServer.launchGameBrowser(puppeteer, { timeoutMs: TIER2_READY_MS });
+  browserKind = res;
+  return res.browser;
 }
 
 function delay(ms) {
@@ -836,7 +840,11 @@ function delay(ms) {
 // page we assert against is SEATED AND FROZEN — entities constructed, nothing ever moving. Every
 // browser test in this repo was reading a frozen game until tonight.
 async function setupPage(browser, port) {
-  var res = await newGamePage(browser, port);
+  var res = await newGamePage(browser, port, { shim: !!(browserKind && browserKind.needsShim) });
+  // REFUSE TO GRADE A GAME WE CANNOT WATCH RUN. If the browser paints no frames, every runtime
+  // assertion below is vacuous — and a vacuous green is what this whole batch exists to kill. This
+  // throws with exitCode 2 (BLOCKED: could not verify), never a red and never a pass.
+  await harnessServer.assertGameLoopAlive(res.page);
   return { page: res.page, collectedErrors: res.errors };
 }
 
@@ -1020,13 +1028,23 @@ async function testFFABoot(browser, port) {
 async function runFFABoot(page, collectedErrors) {
   var beforeCount = collectedErrors.length;
 
+  // A synthetic click. It does NOT satisfy Pointer Lock — headless Chrome refuses the request even
+  // with a trusted mouse event — and I am leaving it in with an HONEST comment rather than a claim
+  // it doesn't earn. See the ffa-boot failure below: when the round goes live the game enables input,
+  // requests Pointer Lock, and the REJECTION IS UNHANDLED (NotAllowedError escapes as an uncaught
+  // page error). That is a real robustness gap in the product, not a harness artifact — a real player
+  // can refuse or drop pointer lock too — and it lives in input.js (worker-4's 058 swallows the
+  // SYNCHRONOUS throw but not the promise rejection). Reported, not filtered: an "expected failures"
+  // list is exactly where the next update3DHealthBar goes to hide.
+  await page.mouse.click(10, 10);
+
   // Boot a solo FFA host with a single AI bot. No existingSocket -> startFFAHost opens its
   // own socket to the running server and createRoom's the room, then startFFASession spawns
   // the bot (alive: true) and starts the requestAnimationFrame tick loop.
   var booted = await page.evaluate(function () {
     try {
       if (typeof window.startFFAHost !== 'function') return { ok: false, reason: 'startFFAHost not exposed' };
-      window.startFFAHost('VALIDATE_FFA', { aiConfigs: [{ hero: 'marksman', difficulty: 'Easy', team: 0 }] });
+      window.startFFAHost('VALIDATE_FFA', { mapName: 'Arena', aiConfigs: [{ hero: 'marksman', difficulty: 'Easy', team: 0 }, { hero: 'brawler', difficulty: 'Easy', team: 0 }, { hero: 'slicer', difficulty: 'Easy', team: 0 }] });
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: e && e.message ? e.message : String(e) };
@@ -1058,17 +1076,41 @@ async function runFFABoot(page, collectedErrors) {
     return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA booted but no alive AI bot in state.players — the host-tick health-bar path would not be exercised' }] };
   }
 
+  // START THE ROUND. The round is HOST-INITIATED (modeFFA.js:3353, window.startFFARound — a lobby
+  // button), and until tonight NO net in this repo had ever called it: they booted a host and then
+  // waited for a round they were themselves supposed to start. `roundActive` was never a product bug.
+  // Without this the bots never leave spawn, so the AI, projectile and combat paths are never entered
+  // and "no errors" means only "nothing happened".
+  await harnessServer.startFFARound(page);
+
   // Let the tick loop run so simulateHostTick iterates the alive bot every frame. Any throw
   // surfaces as a pageerror captured in collectedErrors.
   var tsBefore = await page.evaluate(function () {
     var st = window.getFFAState && window.getFFAState();
     return st ? (st.lastTs || 0) : 0;
   });
-  await delay(1000);
+  var posBefore = await page.evaluate(function () {
+    var st = window.getFFAState && window.getFFAState();
+    var ids = Object.keys((st && st.players) || {});
+    return ids.map(function (id) {
+      var e = st.players[id].entity || st.players[id];
+      return e && e.position ? [e.position.x, e.position.y, e.position.z].join(',') : null;
+    });
+  });
+  await delay(2000);
   var tsAfter = await page.evaluate(function () {
     var st = window.getFFAState && window.getFFAState();
     return st ? (st.lastTs || 0) : 0;
   });
+  var posAfter = await page.evaluate(function () {
+    var st = window.getFFAState && window.getFFAState();
+    var ids = Object.keys((st && st.players) || {});
+    return ids.map(function (id) {
+      var e = st.players[id].entity || st.players[id];
+      return e && e.position ? [e.position.x, e.position.y, e.position.z].join(',') : null;
+    });
+  });
+  var movedCount = posBefore.filter(function (p, i) { return p && posAfter[i] && p !== posAfter[i]; }).length;
 
   // THE POSITIVE CONTROL, and it is the whole point of this check.
   //
@@ -1104,7 +1146,9 @@ async function runFFABoot(page, collectedErrors) {
     ok: newErrors.length === 0,
     errorCount: newErrors.length,
     errors: newErrors,
-    ticked: tsAfter - tsBefore
+    ticked: Math.round(tsAfter - tsBefore),
+    moved: movedCount,
+    bodies: posBefore.length
   };
 }
 
@@ -1758,7 +1802,8 @@ async function main() {
     var ffaResult = await testFFABoot(browser, port);
     recordCoverage('FFA multiplayer mode (host tick + AI bot)', ffaResult.ok, 'boot + 60 frames with 1 bot');
     if (ffaResult.ok) {
-      console.log('  FFA boot: host + AI bot OK — host tick RAN (state.lastTs advanced ' + ffaResult.ticked + 'ms of game time)');
+      console.log('  FFA LIVE ROUND: host + AI bot OK — round went live, host tick RAN (lastTs +' +
+                  ffaResult.ticked + 'ms), ' + ffaResult.moved + '/' + ffaResult.bodies + ' bodies MOVED');
     } else {
       tier2Errors += ffaResult.errorCount;
       console.log('  FFA boot: ' + ffaResult.errorCount + ' error(s)');

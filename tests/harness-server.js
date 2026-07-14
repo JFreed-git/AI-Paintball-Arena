@@ -230,15 +230,56 @@ function waitInPage(page, predicateSource, opts) {
     });
 }
 
+// LAUNCH THE BROWSER — real Chrome first, and SAY WHICH ONE YOU GOT.
+//
+// puppeteer's BUNDLED Chromium never composites here, so rAF never fires and the game cannot tick
+// (worker-3's A/B: bundled 0 fps, real Chrome 60 fps). Real Chrome is therefore the instrument; the
+// timer-backed shim is a FALLBACK, and a fallback that does not announce itself is the entire disease
+// of this codebase — a degraded instrument reporting like a healthy one. So it announces.
+//
+// --enable-unsafe-swiftshader fixes a real WebGL boot exception. It is NECESSARY AND NOT SUFFICIENT:
+// with it, WebGL works and the loop is STILL dead on bundled Chromium. Do not let anyone "simplify"
+// this back to one flag — that theory was already tested and refuted.
+var CHROME_ARGS = ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader',
+                   '--enable-unsafe-swiftshader'];
+
+async function launchGameBrowser(puppeteer, opts) {
+  opts = opts || {};
+  var timeout = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : PAGE_READY_MS;
+  var base = { headless: 'new', args: CHROME_ARGS, timeout: timeout };
+
+  // 1) Real Chrome — the only configuration in which the game's own frame clock runs.
+  try {
+    var browser = await puppeteer.launch(Object.assign({}, base, { channel: 'chrome' }));
+    var v = await browser.version();
+    console.log('  [harness] browser: ' + v + '  (real Chrome, channel:chrome) — compositor LIVE, no shim needed');
+    return { browser: browser, needsShim: false, version: v, degraded: false };
+  } catch (e) {
+    console.log('  [harness] real Chrome unavailable (' + String((e && e.message) || e).split('\n')[0] + ')');
+  }
+
+  // 2) Bundled Chromium + the shim. LOUD, because this instrument is DEGRADED: the game runs on a
+  //    16ms timer, not on the browser's frame clock. It ticks — it is not the real thing.
+  var fallback = await puppeteer.launch(base);
+  var fv = await fallback.version();
+  console.log('  ⚠️  [harness] DEGRADED INSTRUMENT — browser: ' + fv + ' (puppeteer BUNDLED Chromium).');
+  console.log('  ⚠️  [harness] Its compositor never runs, so requestAnimationFrame NEVER FIRES and the game');
+  console.log('  ⚠️  [harness] cannot tick on its own. Falling back to a TIMER-BACKED rAF shim (16ms).');
+  console.log('  ⚠️  [harness] The game will run, but NOT on the browser frame clock. Install real Chrome');
+  console.log('  ⚠️  [harness] for a true measurement. THIS IS NOT A SILENT SUBSTITUTION.');
+  return { browser: fallback, needsShim: true, version: fv, degraded: true };
+}
+
 // Open a page on the game with a LIVE TICK. Returns { page, errors, dialogs }.
-// opts.tick === false opts out of the rAF shim (for a net that deliberately wants a frozen page).
+//   opts.shim  — install the timer-backed rAF (set by launchGameBrowser's needsShim; default false)
+//   opts.tick  — false to deliberately want a frozen page
 async function newGamePage(browser, port, opts) {
   opts = opts || {};
   var page = await browser.newPage();
   var errors = [];
   var dialogs = [];
 
-  if (opts.tick !== false) {
+  if (opts.tick !== false && opts.shim) {
     // MUST run before game.js binds its loop — evaluateOnNewDocument lands it ahead of every script.
     await page.evaluateOnNewDocument(function () {
       var nextId = 1;
@@ -279,7 +320,7 @@ async function newGamePage(browser, port, opts) {
   await waitInPage(page, 'typeof window.startTrainingRange === "function"',
                    { label: 'game scripts loaded' });
 
-  if (opts.tick !== false) {
+  if (opts.tick !== false && opts.shim) {
     // NO SILENT GUARDS: if the shim did not land, the game will sit frozen and every runtime
     // assertion above it becomes vacuous. That is a HARD FAILURE, never a quiet degrade.
     var shimmed = await page.evaluate(function () { return window.__harnessTickShim === true; });
@@ -289,13 +330,75 @@ async function newGamePage(browser, port, opts) {
   return { page: page, errors: errors, dialogs: dialogs };
 }
 
+// ── THE CORPSE GATE ──
+//
+// REFUSE TO GRADE A GAME YOU CANNOT WATCH RUN. If the browser renders no frames, a net that depends
+// on the loop cannot produce a verdict — and the failure it reports is about the HARNESS, not the
+// code. Reporting that as RED is how a false accusation reaches the operator; reporting it as GREEN
+// is how a corpse passes. It is neither: it is BLOCKED (exit 2), and BLOCKED is the loudest result.
+//
+// worker-2's amendment, and it is the load-bearing half: "is the loop alive?" is the WRONG question.
+// The right one is "does THIS net NEED the loop?" Their three verify-* nets drive am.update(dt) BY
+// HAND and return a TRUE verdict on a dead loop — they are the only tier-2 nets proven to do so. A
+// gate that cannot tell "untestable" from "doesn't need it" would silence the three healthiest nets
+// we own, and call the silence a result. So a net that owns its own tick DECLARES it:
+//
+//   assertGameLoopAlive(page, { needsGameLoop: false })   -> exempt, runs anyway
+//
+// Returns the measured frames-per-500ms so a caller can print it. Throws E_BLOCKED otherwise.
+async function assertGameLoopAlive(page, opts) {
+  opts = opts || {};
+  if (opts.needsGameLoop === false) return { frames: null, exempt: true };
+
+  var frames = await page.evaluate(function () {
+    return new Promise(function (resolve) {
+      var n = 0;
+      var stop = false;
+      setTimeout(function () { stop = true; resolve(n); }, 500);
+      function tick() { if (stop) return; n++; requestAnimationFrame(tick); }
+      requestAnimationFrame(tick);
+    });
+  });
+
+  // 500ms of a live compositor is ~30 frames; a shimmed one ~31. Fewer than 5 means the browser
+  // painted essentially nothing, and nothing above this line can be believed.
+  if (frames < 5) {
+    var err = new Error(
+      'BLOCKED: the browser renders ' + frames + ' frame(s) per 500ms — the game loop is DEAD, so this ' +
+      'net cannot observe runtime behaviour. Its verdict would be about the harness, not the code. ' +
+      'Install real Chrome (channel:"chrome"); puppeteer\'s bundled Chromium never composites. ' +
+      'If this net drives its own ticks and does not need the loop, declare needsGameLoop:false.');
+    err.exitCode = 2;   // COULD NOT RUN — never a red, never a green, and never a skip.
+    throw err;
+  }
+  return { frames: frames, exempt: false };
+}
+
+// Start an FFA round. THE MISSING LINE: the round is HOST-INITIATED (a lobby button), and no net in
+// this repo has ever called it — so every one of them booted a host and then waited for a round it
+// was itself supposed to start. `roundActive` was never a product bug. Poll the POST-CONDITION.
+async function startFFARound(page, opts) {
+  opts = opts || {};
+  await page.evaluate(function () {
+    if (typeof window.startFFARound !== 'function') throw new Error('window.startFFARound is not exposed');
+    window.startFFARound();
+  });
+  await waitInPage(page,
+    '!!(window.getFFAState && window.getFFAState() && window.getFFAState().match && window.getFFAState().match.roundActive)',
+    { timeoutMs: opts.timeoutMs || PAGE_READY_MS, label: 'FFA round went live (countdown finished, roundActive true)' });
+}
+
 module.exports = {
   findFreePort: findFreePort,
   startServer: startServer,
   stopServer: stopServer,
   waitFor: waitFor,
+  launchGameBrowser: launchGameBrowser,
   newGamePage: newGamePage,
   waitInPage: waitInPage,
+  assertGameLoopAlive: assertGameLoopAlive,
+  startFFARound: startFFARound,
+  CHROME_ARGS: CHROME_ARGS,
   PAGE_READY_MS: PAGE_READY_MS,
   PAGE_POLL_MS: PAGE_POLL_MS,
   REPO_ROOT: REPO_ROOT
