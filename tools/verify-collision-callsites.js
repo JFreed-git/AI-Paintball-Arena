@@ -73,14 +73,57 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     // TEST's call and the check went GREEN against the unfixed tree, where abilities.js
     // contains literally zero references to isPointClear. A spy that can see the test is
     // measuring the test.
+    //
+    // Spies on BOTH movers, separately. physics.js splits them deliberately:
+    //   moveWithCollisions()       — x/z/feetY. Will NOT guess an entity's y convention.
+    //   movePlayerWithCollisions() — the above, plus the player rule y = feetY + EYE_HEIGHT.
+    // A player moved by the GENERIC mover loses its eye-height invariant. That exact bug
+    // reached the integration tip through a clean git merge (my 067 callers were written
+    // against the pre-split helper; 068 split it; no line conflicted), and THIS HARNESS
+    // DID NOT CATCH IT — because it asserted x/z stop positions and never once looked at y.
+    // A test only defends what it asserts. So now it asserts y.
     window.__spy = function () {
       const realMove = window.moveWithCollisions;
+      const realPlayerMove = window.movePlayerWithCollisions;
       const realClear = window.isPointClear;
-      const s = { move: 0, clear: 0, rawMove: realMove, rawClear: realClear };
+      const s = { move: 0, playerMove: 0, clear: 0, rawMove: realMove, rawClear: realClear };
       window.moveWithCollisions = function () { s.move++; return realMove.apply(this, arguments); };
+      window.movePlayerWithCollisions = function () { s.playerMove++; return realPlayerMove.apply(this, arguments); };
       window.isPointClear = function () { s.clear++; return realClear.apply(this, arguments); };
-      s.restore = () => { window.moveWithCollisions = realMove; window.isPointClear = realClear; };
+      s.restore = () => {
+        window.moveWithCollisions = realMove;
+        window.movePlayerWithCollisions = realPlayerMove;
+        window.isPointClear = realClear;
+      };
       return s;
+    };
+    // The player invariant, asked of the engine's own constant.
+    window.__yOk = function (e) {
+      return Math.abs(e.position.y - (e.feetY + (window.EYE_HEIGHT || 1.6))) < 0.01;
+    };
+
+    // Start the range and WAIT FOR THE PLAYER — not for a fixed sleep, and not for
+    // `trainingRangeActive`, which goes true BEFORE the player entity exists.
+    //
+    // This used to be `startTrainingRange(); await sleep(600)`. On a loaded machine 600ms
+    // is not enough, st.player is still null, and the very first line of every check
+    // (`const p = st.player`) throws — producing a RED that has nothing to do with the
+    // code under test. That cannot fake a GREEN, but a false RED is worse here: reds are
+    // this harness's entire evidence currency, and a load-induced red is indistinguishable
+    // from "my test caught the bug" unless you read the message. So: wait on the THING,
+    // with a deadline generous enough that load cannot trip it, and if it ever does trip,
+    // say INFRASTRUCTURE in the message so no one can mistake it for an assertion firing.
+    window.__startAndWaitForPlayer = async function (heroId, timeoutMs) {
+      window.startTrainingRange({ _heroId: heroId });
+      var deadline = performance.now() + (timeoutMs || 20000);
+      while (performance.now() < deadline) {
+        var st = window.getTrainingRangeState && window.getTrainingRangeState();
+        if (st && st.player && st.player.abilityManager) return st;
+        await new Promise(function (r) { setTimeout(r, 25); });
+      }
+      throw new Error('INFRASTRUCTURE (not an assertion): training range never produced a ' +
+        'player entity for hero "' + heroId + '" within ' + (timeoutMs || 20000) + 'ms. ' +
+        'This is a load/startup failure, NOT the code under test failing.');
     };
   });
 
@@ -89,9 +132,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── 1. DASH into a wall at MAX_DT (speed 50 -> 2.5 units/tick) ──');
   const dash = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'slicer' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('slicer');
     const p = st.player, am = p.abilityManager;
     const wall = window.__makeWall(st.arena);
 
@@ -116,11 +157,15 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     return {
       activated,
       moveCalls: spy.move,
+      playerMoveCalls: spy.playerMove,
       startX,
       endX: p.position.x,
       wallMinX: wall.min.x,
       stepPerTick: 50 * 0.05,
-      hasHelper: typeof window.moveWithCollisions === 'function'
+      yInvariantHeld: window.__yOk(p),
+      yGap: p.position.y - (p.feetY + (window.EYE_HEIGHT || 1.6)),
+      hasHelper: typeof window.moveWithCollisions === 'function',
+      hasPlayerHelper: typeof window.movePlayerWithCollisions === 'function'
     };
   });
 
@@ -131,10 +176,18 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     `player actually moved (${dash.startX.toFixed(2)} -> ${dash.endX.toFixed(2)}) — a no-op would pass the wall check for free`,
     `player never moved (x stayed ${dash.startX.toFixed(2)}) — nothing was tested`);
 
-  // MECHANISM: did the dash call site reach the engine?
-  check(dash.moveCalls > 0,
-    `dash CALLED moveWithCollisions (${dash.moveCalls}x) — the call site is live`,
-    `dash NEVER CALLED moveWithCollisions (0 calls) — the helper is staged but INERT; dash still writes position directly`);
+  check(dash.hasPlayerHelper, 'window.movePlayerWithCollisions exists (the player-flavoured mover from 068)',
+    'movePlayerWithCollisions MISSING — physics.js predates the 068 y-contract split');
+
+  // MECHANISM: did the dash call site reach the engine — and via the RIGHT mover?
+  check(dash.playerMoveCalls > 0,
+    `dash CALLED movePlayerWithCollisions (${dash.playerMoveCalls}x) — the call site is live AND uses the player-flavoured mover`,
+    `dash did NOT call movePlayerWithCollisions (0 calls) — it either writes position directly, or it calls the GENERIC mover, which does not restore the player's eye-height invariant`);
+
+  // The invariant that a clean git merge quietly broke on the integration tip.
+  check(dash.yInvariantHeld,
+    'player y-invariant HELD after the dash (origin still rides EYE_HEIGHT above the feet)',
+    `player y-invariant BROKEN after the dash (off by ${dash.yGap.toFixed(3)}) — a player was moved by the generic mover, which will not guess an entity's y convention`);
 
   // CONSEQUENCE: did it stay on its side of the wall?
   check(dash.endX < dash.wallMinX,
@@ -152,9 +205,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── 2. GRAPPLE pulling a target through a wall (long frame) ──');
   const grap = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'brawler' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('brawler');
     const p = st.player, am = p.abilityManager;
     const wall = window.__makeWall(st.arena);
     const GY = window.GROUND_Y || 0;
@@ -195,9 +246,12 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
       activated,
       ticks,
       moveCalls: spy.move,
+      playerMoveCalls: spy.playerMove,
       startX,
       endX: tgt.position.x,
-      wallMaxX: wall.max.x
+      wallMaxX: wall.max.x,
+      yInvariantHeld: window.__yOk(tgt),
+      yGap: tgt.position.y - (tgt.feetY + (window.EYE_HEIGHT || 1.6))
     };
   });
 
@@ -209,9 +263,12 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     check(Math.abs(grap.endX - grap.startX) > 0.5,
       `target actually got pulled (${grap.startX.toFixed(2)} -> ${grap.endX.toFixed(2)})`,
       `target never moved — a no-op would pass the wall check for free`);
-    check(grap.moveCalls > 0,
-      `grapple CALLED moveWithCollisions (${grap.moveCalls}x) — the call site is live`,
-      `grapple NEVER CALLED moveWithCollisions (0 calls) — still doing discrete move-then-resolve`);
+    check(grap.playerMoveCalls > 0,
+      `grapple CALLED movePlayerWithCollisions (${grap.playerMoveCalls}x) — the call site is live AND uses the player-flavoured mover`,
+      `grapple did NOT call movePlayerWithCollisions (0 calls) — still discrete move-then-resolve, or using the generic mover on a player body`);
+    check(grap.yInvariantHeld,
+      'pulled target held its y-invariant (origin still rides EYE_HEIGHT above the feet)',
+      `pulled target's y-invariant BROKEN (off by ${grap.yGap.toFixed(3)}) — a player body was moved by the generic mover`);
     check(grap.endX > grap.wallMaxX,
       `target STOPPED at the wall (x=${grap.endX.toFixed(2)}, wall face at ${grap.wallMaxX.toFixed(2)})`,
       `target was DRAGGED THROUGH THE WALL (x=${grap.endX.toFixed(2)}, wall face at ${grap.wallMaxX.toFixed(2)})`);
@@ -223,9 +280,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── 3. TELEPORT must validate its destination before writing ──');
   const tp = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'mage' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('mage');
     const p = st.player, am = p.abilityManager;
     const GY = window.GROUND_Y || 0;
     const wall = window.__makeWall(st.arena, 1.5);   // a thick, solid wall
@@ -289,9 +344,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── 4. DRONE must not tunnel (own 3D resolve, swept) ──');
   const drone = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'dronePilot' });
-    await new Promise(r => setTimeout(r, 700));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('dronePilot');
     const p = st.player;
     const am = p.abilityManager;
     const GY = window.GROUND_Y || 0;
