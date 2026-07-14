@@ -104,3 +104,51 @@ one legitimate timer, in `waitFor`). Paren-scan, never a line-grep: a hardened m
 **Then this gate cannot be forgotten, because the suite refuses to wire a net that violates it.**
 *A rule nobody CAN violate beats a rule everybody must REMEMBER — and four of us wrote a fixed sleep
 last night while quoting Standard 24 at each other.*
+
+---
+
+## NEXT STEP (approved by the leader, NOT BUILT — do this first, next session)
+
+### The runner must cross-check each net's HEADER DECLARATION against the registry, and HARD-FAIL on disagreement.
+
+worker-3's nets now declare their own disposition on disk, in the file header:
+
+```
+RUNNER: auto | manual        launches Chrome: YES | NO
+```
+
+**Today nothing compares that declaration to `NET_REGISTRY`.** They are two sources of truth for the
+same fact, and they can disagree silently. A net whose header says `manual` while the registry has it
+`WIRED` is a landmine with a warning label on it — the label is not wired to anything.
+
+**Implement:** `checkNetHeaderMatchesRegistry()`, alongside the orphan gate.
+
+- header `RUNNER: manual` + registry `{tier: N}` (WIRED)  → **HARD FAIL**
+- header `RUNNER: auto`   + registry `{exempt: ...}`      → **HARD FAIL** (it asked to be run and isn't)
+- header `launches Chrome: YES` + registry WIRED          → **HARD FAIL** (nothing automatic may open the
+  operator's browser — that is the bug that ended the 2026-07-14 session)
+- no header at all on a net file                          → **HARD FAIL** (a net that declares nothing is
+  indistinguishable from a net nobody read — same rule as a missing COVERAGE line)
+
+**Why it matters (Std 114/118, and it was one respawn from firing):** worker-3's `auto` declaration was
+TRUE only on the precondition that the shared launcher stops reaching for real Chrome — and **that
+precondition lived in a hub message, which dies with the session, while the declaration lived in a file,
+which does not.** The runner wires from DISK. A fresh session would have read `auto` off the header and
+done the precise thing that ended the last session.
+
+> **A declaration the runner does not read is a comment. Make it a gate, and the violation becomes
+> unwritable rather than merely discouraged.**
+
+**Prerequisite:** the header convention only exists on `worker-3/task-087-rail` today. It lands on
+integration with the 087 merge — at which point it is also the moment to wire the two nets I could not
+wire before, in the same commit:
+
+- `tools/verify-facing-unit-seam.js` → tier 2 (`RUNNER: auto`, opens no browser — the disposition the
+  registry wants).
+- `tools/verify-spawn-facing.js` → promote out of EXEMPT. It calls the shared `launchGameBrowser`, so
+  since `3d1b52e` it opens **bundled Chromium, not the operator's Chrome** (measured: peak real-Chrome
+  processes 0 across a full suite run). The leader's original reason for exempting it — "it needs Chrome"
+  — is now stale. **Re-derive it before trusting it; an exemption is a claim, and it rots like any other.**
+
+**BOTH GREENS OR 087 DOES NOT MERGE, and the aim gate must be run ON 087'S TREE.** A green from any other
+tree is a correct answer to a question nobody asked.
