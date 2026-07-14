@@ -18,7 +18,7 @@
         "team": 1,
         "mirrorPairId": "smp_1",
         "mirrorAxis": "z",
-        "facing": 3.351
+        "facing": 191.998
       },
       {
         "id": "spawn_4",
@@ -41,7 +41,7 @@
         "team": 1,
         "mirrorPairId": "smp_2",
         "mirrorAxis": "z",
-        "facing": 2.932
+        "facing": 167.991
       },
       {
         "id": "spawn_6",
@@ -62,7 +62,7 @@
           -41.5
         ],
         "team": 1,
-        "facing": 3.805
+        "facing": 218.01
       },
       {
         "id": "spawn_8",
@@ -72,7 +72,7 @@
           -41.5
         ],
         "team": 1,
-        "facing": 3.072
+        "facing": 176.013
       },
       {
         "id": "spawn_9",

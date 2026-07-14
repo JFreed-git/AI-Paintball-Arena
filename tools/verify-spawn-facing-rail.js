@@ -116,11 +116,27 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
         // So the oracle now asks the LOADER, which sits upstream of modeFFA entirely and
         // cannot be silenced by the defect: fetchMapData + getMapSpawnsForMode are the same
         // calls the map gate uses. A missing rail now produces a RED, which is the point.
+        //
+        // And the unit comes from the boundary, not from this file. The first version of
+        // this gate read `s.facing` raw, as radians — the same misconception modeFFA.js
+        // had — so it agreed with the rail it was grading and could only ever confirm it.
+        // Upstream is not enough: an oracle can sit upstream of the bug and still share it.
+        if (typeof window.spawnFacingRadians !== 'function') {
+          throw new Error('window.spawnFacingRadians is missing — mapSchema.js owns the `facing` ' +
+            'unit (degrees). Refusing to assert a yaw against a unit nobody defines.');
+        }
+        if (Math.abs(window.spawnFacingRadians({ facing: 180 }) - Math.PI) > 1e-9) {
+          throw new Error('control failed: spawnFacingRadians({facing:180}) != PI — the boundary ' +
+            'is not converting degrees, so this gate cannot see the bug it exists for.');
+        }
         const mapData = await window.fetchMapData(cfg.map);
         const spawns = (window.getMapSpawnsForMode(mapData, cfg.mode) || []).map(s => ({
           id: s.id,
           x: s.position[0], z: s.position[2],
-          facing: (typeof s.facing === 'number' ? s.facing : 0)   // absent => 0 => today's behaviour
+          // `yaw`, not `facing`. The map stores DEGREES; the engine runs on RADIANS. Calling
+          // this field `facing` while holding radians is exactly the confusion that put 33
+          // spawns into a wall, and it is not getting a second run at it in the gate.
+          yaw: window.spawnFacingRadians(s)   // degrees -> radians, at the owner's boundary
         }));
 
         const players = Object.keys(st.players).map(id => {
@@ -141,7 +157,7 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
       // Did the local draw a spawn that can actually tell a railed build from a rail-less one?
       const loc = r.players.filter(p => p.isLocal)[0];
       const sp = loc && r.spawns.filter(s => Math.abs(s.x - loc.x) < 0.5 && Math.abs(s.z - loc.z) < 0.5)[0];
-      const localCanDiscriminate = sp && Math.abs(sp.facing) > EPS;
+      const localCanDiscriminate = sp && Math.abs(sp.yaw) > EPS;
 
       await page.close();
       if (localCanDiscriminate) {
@@ -172,7 +188,7 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
     const sp = r.spawns.filter(s => near(s.x, p.x) && near(s.z, p.z))[0];
     if (!sp) continue;            // offset/fallback placement — not an exact spawn, skip it
     matched++;
-    const want = sp.facing;   // from the MAP (upstream of the rail), never from the game state
+    const want = sp.yaw;   // from the MAP via the BOUNDARY — upstream of the rail, and in the rail's unit
     if (Math.abs(want) > EPS) discriminating++;         // a case a rail-less build CANNOT pass
     if (p.yaw === null || Math.abs(p.yaw - want) > EPS) {
       yawWrong.push({ id: p.id, want, got: p.yaw });
@@ -183,7 +199,7 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
   console.log('\n  map ' + DRIVEN_MAP + '   ' + r.players.length + ' players   ' +
               r.spawns.length + ' spawns   ' + matched + ' standing exactly on a spawn');
   console.log('  spawns the MAP gives a non-zero `facing`: ' +
-              r.spawns.filter(s => Math.abs(s.facing) > EPS).length + '\n');
+              r.spawns.filter(s => Math.abs(s.yaw) > EPS).length + '\n');
 
   // ── THE PRECONDITION, ASSERTED AND LOUD. A green must mean the hard path RAN.
   if (matched === 0) {

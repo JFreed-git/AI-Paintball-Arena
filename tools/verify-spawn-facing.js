@@ -123,6 +123,23 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
 
       // ── CONTROL FIRST. If the instrument cannot separate the known wall from the known range,
       //    nothing it says about the other 52 spawns is evidence.
+
+      // The unit boundary must EXIST before any of this means anything. Without it,
+      // `window.spawnFacingRadians(s)` yields undefined, every raycast fires down a NaN
+      // direction, and the gate reports whatever that happens to produce. A gate that can
+      // run without the thing it grades against is not a gate.
+      if (typeof window.spawnFacingRadians !== 'function') {
+        throw new Error('window.spawnFacingRadians is missing — mapSchema.js owns the `facing` ' +
+          'unit (degrees) and must load before this runs. Refusing to grade spawns against a ' +
+          'unit nobody defines.');
+      }
+      // CONTROL on the boundary itself (Standard 96): if someone flattens spawnFacingRadians()
+      // into an identity, every assertion below still runs and quietly grades radians again.
+      if (Math.abs(window.spawnFacingRadians({ facing: 180 }) - Math.PI) > 1e-9) {
+        throw new Error('control failed: spawnFacingRadians({facing:180}) != PI — the boundary is ' +
+          'not converting degrees, so this gate cannot be trusted to see the bug it exists for.');
+      }
+
       const cmap = await window.fetchMapData(cfg.map);
       const carena = window.buildArenaFromMap(cmap, cfg.mode);
       out.control = {
@@ -143,8 +160,15 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
           try { arena = window.buildArenaFromMap(data, mode); }
           catch (e) { out.rows.push({ map: name, mode, error: String(e && e.message || e) }); continue; }
           for (const s of spawns) {
-            // `facing` absent -> 0. Exactly today's hardcoded behaviour; correct after 089 too.
-            const yaw = (typeof s.facing === 'number') ? s.facing : 0;
+            // `facing` is stored in DEGREES (mapSchema.js:140). Ask the boundary that OWNS
+            // that unit; do not read the raw field and do not copy `deg * PI/180` here.
+            //
+            // This gate used to read `s.facing` raw — the SAME mistake modeFFA.js made — and
+            // that is precisely why it certified the bug. A gate that shares the code under
+            // test's misconception cannot fail: it grades the answer against itself and the
+            // two agree perfectly (Standard 111, the circular oracle). It went green on 33
+            // spawns that the editor drew face-first into a wall.
+            const yaw = window.spawnFacingRadians(s);
             out.rows.push({
               map: name, mode, id: s.id, team: (s.team || 0),
               pos: s.position, yaw: yaw, hasFacing: typeof s.facing === 'number',

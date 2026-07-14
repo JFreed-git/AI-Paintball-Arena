@@ -86,6 +86,18 @@ const WALL_CLEARANCE_M = 8.5;
       if (!maps) return { error: 'could not enumerate /api/maps' };
       const names = (Array.isArray(maps) ? maps : (maps.maps || [])).map(m => (typeof m === 'string' ? m : m.name));
 
+      // This tool WRITES the `facing` field, so it must not guess the field's unit. If the
+      // boundary is absent it stops: authoring 33 values against a unit nobody defines is
+      // precisely what it did the first time, and the result looked green from every angle.
+      if (typeof window.spawnFacingRadians !== 'function') {
+        return { error: 'window.spawnFacingRadians is missing — mapSchema.js owns the `facing` ' +
+          'unit (degrees). Refusing to author values against a unit nobody defines.' };
+      }
+      if (Math.abs(window.spawnFacingRadians({ facing: 180 }) - Math.PI) > 1e-9) {
+        return { error: 'control failed: spawnFacingRadians({facing:180}) != PI — the boundary is ' +
+          'not converting degrees, so every value this tool writes would be in the wrong unit.' };
+      }
+
       const out = { fixes: [], kept: [], names };
 
       for (const name of names) {
@@ -103,7 +115,11 @@ const WALL_CLEARANCE_M = 8.5;
           cx /= (spawns.length || 1); cz /= (spawns.length || 1);
 
           for (const s of spawns) {
-            const cur = (typeof s.facing === 'number') ? s.facing : 0;
+            // The stored unit is DEGREES (mapSchema.js:140); the raycast runs on RADIANS.
+            // Ask the boundary. Reading `s.facing` raw here would make this tool measure the
+            // clearance of a direction the game does not actually face — which is how it came
+            // to author 33 values in the wrong unit and then certify them as good.
+            const cur = window.spawnFacingRadians(s);
             const curClear = clearance(arena.solids, s.position, cur);
 
             if (curClear >= cfg.WALL) {
@@ -147,9 +163,32 @@ const WALL_CLEARANCE_M = 8.5;
               if (!best || align > best.align) best = { yaw: y.yaw, align, clearance: y.c };
             }
 
+            // ── THE UNIT CROSSES HERE, AND IT IS THE ONLY PLACE IT DOES. ──────────────────
+            // Everything above this line is RADIANS (raycasts, Math.cos, engine yaw).
+            // Everything written to disk is DEGREES. mapSchema owns deg->rad and exports it;
+            // nobody owns rad->deg, because until now nothing needed to WRITE a facing.
+            //
+            // So this is a hand-written inverse of a function I do not own — the exact shape
+            // of thing that drifts silently. It does not get to be trusted: it is checked,
+            // every value, against the real forward boundary. If the two ever disagree, this
+            // tool stops rather than writing a number the game will read as something else.
+            let deg = (best.yaw % (Math.PI * 2)) * 180 / Math.PI;
+            if (deg < 0) deg += 360;
+            deg = Math.round(deg * 1000) / 1000;
+
+            const roundTrip = window.spawnFacingRadians({ facing: deg });
+            let wanted = best.yaw % (Math.PI * 2);
+            if (wanted < 0) wanted += Math.PI * 2;
+            if (Math.abs(roundTrip - wanted) > 1e-3) {
+              throw new Error('unit round-trip FAILED for ' + name + '/' + mode + '/' + s.id +
+                ': wrote ' + deg + ' deg, but the boundary reads it back as ' + roundTrip +
+                ' rad, not ' + wanted + '. Refusing to author a value the game will misread.');
+            }
+
             out.fixes.push({
               map: name, mode, id: s.id,
-              facing: Math.round(best.yaw * 1000) / 1000,
+              facing: deg,            // DEGREES — the unit the file stores
+              yawRad: best.yaw,       // RADIANS — what the engine will actually do
               was: curClear,
               now: best.clearance,
               bestPossible: bestClear,
@@ -182,7 +221,7 @@ const WALL_CLEARANCE_M = 8.5;
     console.log('  \x1b[36m' + m + '\x1b[0m');
     for (const f of byMap[m]) {
       console.log('    ' + (f.mode + ' ' + f.id).padEnd(20) +
-                  'yaw ' + String(f.facing).padStart(6) + ' rad   ' +
+                  'facing ' + String(f.facing).padStart(7) + ' deg   ' +
                   'clearance ' + f.was.toFixed(1) + 'm -> ' +
                   (f.now === null || f.now === Infinity ? 'open' : f.now.toFixed(1) + 'm'));
     }
