@@ -1029,13 +1029,19 @@ async function runFFABoot(page, collectedErrors) {
   var beforeCount = collectedErrors.length;
 
   // A synthetic click. It does NOT satisfy Pointer Lock — headless Chrome refuses the request even
-  // with a trusted mouse event — and I am leaving it in with an HONEST comment rather than a claim
-  // it doesn't earn. See the ffa-boot failure below: when the round goes live the game enables input,
-  // requests Pointer Lock, and the REJECTION IS UNHANDLED (NotAllowedError escapes as an uncaught
-  // page error). That is a real robustness gap in the product, not a harness artifact — a real player
-  // can refuse or drop pointer lock too — and it lives in input.js (worker-4's 058 swallows the
-  // SYNCHRONOUS throw but not the promise rejection). Reported, not filtered: an "expected failures"
-  // list is exactly where the next update3DHealthBar goes to hide.
+  // with a trusted mouse event — and it keeps an honest comment rather than a claim it doesn't earn.
+  //
+  // WHAT THIS NET OBSERVES, and nothing more: once the round goes live and input is enabled, an
+  // unhandled `NotAllowedError` from a Pointer Lock request escapes as an UNCAUGHT PAGE ERROR. That
+  // is a real unhandled rejection and the net stays RED on it — never filtered; an "expected failures"
+  // list is where the next update3DHealthBar goes to hide.
+  //
+  // WHAT THIS NET DOES **NOT** KNOW: which call site threw, or whether it can eject a real player.
+  // My first comment here blamed input.js — and input.js:219-222 handles BOTH failure modes correctly
+  // (try/catch AND a promise .catch). I asserted a mechanism I had not traced. worker-5 then showed
+  // the menuNavigation sites are event-context, so they cannot reach the tick's error boundary either.
+  // The observation is solid; every causal story told about it so far has been wrong. Owned by 081.
+  // DO NOT print a cause here. Report what happened and let the person with the debugger find why.
   await page.mouse.click(10, 10);
 
   // Boot a solo FFA host with a single AI bot. No existingSocket -> startFFAHost opens its
@@ -1817,8 +1823,16 @@ async function main() {
           file: ffile,
           line: fline,
           code: fcode,
-          context: 'FFA host boot with 1 AI bot',
-          hint: 'modeFFA.js host tick threw while a bot was alive — this is the class of crash npm test previously passed through.'
+          context: 'FFA live round on Arena: host + 3 AI bots, round armed via the hero-select click',
+          // DO NOT ASSERT A CAUSE HERE. This hint used to read "modeFFA.js host tick threw while a bot
+          // was alive" — printed on EVERY ffa-boot failure, whatever actually failed. It is a stack
+          // trace's job to say where; a hardcoded hint that names a file is a CAUSE INVENTED BY THE
+          // HARNESS, and it is indistinguishable from a real diagnosis to whoever reads the output at
+          // 3am. Tonight it would have sent someone into modeFFA's tick for an error thrown nowhere
+          // near it. Report the error and its real stack; say what was RUNNING, not what went wrong.
+          hint: 'An uncaught error escaped during a LIVE FFA round (round active, bots ticking) — a ' +
+                'path no test reached until the harness could run the game. Read the stack above: it, ' +
+                'not this hint, knows which call site threw.'
         });
       }
     }
