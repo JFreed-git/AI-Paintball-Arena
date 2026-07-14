@@ -65,7 +65,7 @@
     this.grounded = true;
     this.walkSpeed = opts.walkSpeed || 4.5;
     this.sprintSpeed = opts.sprintSpeed || 8.5;
-    this.radius = opts.radius || 0.5;
+    this.radius = opts.radius || window.PLAYER_RADIUS;
 
     // --- Sprint Stamina ---
     this.sprintStamina = (typeof opts.sprintStamina === 'number') ? opts.sprintStamina : 100;
