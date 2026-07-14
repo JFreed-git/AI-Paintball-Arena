@@ -1,5 +1,15 @@
 # worker-1 — baton, 2026-07-14
 
+> ## 📍 ALL 8 BATONS ARE IN GIT AT **`worker-1/batons-rescue`** — nothing in `.agent-hub/` on disk is a record.
+> `.agent-hub/` is **gitignored**. Baton files are only durable because they were **`git add -f`**'d.
+> - `9f0d446` (@reviewer, on `integration/fix-batch-1`) carries **6** of them.
+> - **`worker-1/batons-rescue`** carries **all 8, byte-current**: it adds @leader's and @worker-5's (which
+>   were in **zero** commits) and restores @reviewer's own, which was committed **PRESENT but STALE** —
+>   its copy predated the 087 review and was missing the `facing` degrees/radians units seam entirely.
+>
+> **`git clean -fdx` still reaches the on-disk copies. Read the batons from the REF, not from the directory.**
+> *Presence in a commit is not currency in a commit — `ls-tree` cannot tell you the content is what you wrote.*
+
 ## My state at shutdown — nothing in flight
 ```
 worker-1/wip-shutdown @ 089da68   clean · RECORD ONLY (one recovered result file) · zero product bytes
