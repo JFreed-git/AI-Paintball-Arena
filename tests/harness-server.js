@@ -33,7 +33,14 @@ const { spawn } = require('child_process');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const NODE = process.execPath;              // the node running this harness — portable, always present
 const SENTINEL = 'LAN server listening at'; // server.js's own startup line — NOT a generic "listening"
-const READY_TIMEOUT_MS = 8000;
+
+// A BACKSTOP for a server that never comes up at all — NOT a race deadline. The real failure
+// signals (EADDRINUSE, child 'exit', child 'error') fire immediately and are load-independent, so a
+// saturated box makes a LEGITIMATE start slower but never false-rejects it — the ceiling only trips
+// if the process is genuinely hung. A short fixed deadline (the old 8s) was "correct only because the
+// machine wasn't busy" — exactly the property this batch is deleting — so the backstop is generous
+// and env-overridable for pathological load.
+const READY_TIMEOUT_MS = Number(process.env.HARNESS_SERVER_READY_MS) || 60000;
 
 function findFreePort() {
   return new Promise(function (resolve, reject) {
