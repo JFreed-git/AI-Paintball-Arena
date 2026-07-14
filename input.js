@@ -254,8 +254,18 @@ function bindPlayerControls(renderer) {
 
 function onMouseMove(event) {
   if (window._splitScreenActive) return; // iframes handle their own mouse via postMessage
-  if (!window.trainingRangeActive && !window.ffaActive) return;
-  if (window._heroSelectOpen) return;
+
+  // The SINGLE predicate. This used to be a private four-boolean copy that agreed with
+  // isGameplayInputLive() on two of them and silently disagreed on devConsoleOpen,
+  // _roundTransition, editorActive and every setGameplayInputBlocked() block. The visible
+  // consequence: #devConsole is a small centred panel with no backdrop, so moving the mouse
+  // toward a console button ROTATED THE CAMERA BEHIND IT. The settings overlay escaped that
+  // only because #settingsOverlay happens to be position:fixed inset:0 — CSS was doing the
+  // work the predicate was supposed to do.
+  if (!isGameplayInputLive()) return;
+
+  // Camera-specific, and deliberately NOT folded into isGameplayInputLive(): this blocks
+  // camera rotation only, while input as a whole stays live.
   if (window._blockCameraRotation) return;
 
   // Raycasting mouse coords (kept for completeness)
@@ -315,6 +325,18 @@ function handleEscapeRequest() {
   // lock with no game running — cursor gone, menu unclickable.
   if (!modeActive && !settingsOpen) return;
 
+  // Another overlay already owns the screen: ESC must not stack Settings on top of it.
+  // These guards live HERE, in the owner, and not in one of the two callers. They used to sit
+  // only in onPointerLockChange — and every one of these states RELEASES pointer lock when it
+  // opens, so that path never runs in them and the keydown path (which had no guards at all)
+  // was the only one that did. ESC on the FFA hero-select grid opened Settings over the grid,
+  // and Resume then grabbed pointer lock, leaving the player unable to click a hero card.
+  // A predicate duplicated into one of two callers is not a funnel; it is a coin flip on
+  // which door you came through.
+  if (window._heroSelectOpen) return;
+  if (window._roundTransition) return;
+  if (window.devConsoleOpen) return;
+
   // Never leave the match: ESC pauses into the settings overlay.
   if (typeof window.toggleSettingsOverlay === 'function') {
     window.toggleSettingsOverlay();
@@ -341,11 +363,19 @@ function onPointerLockChange() {
   // Whatever caused the unlock, the keys held at that moment will never see a keyup.
   resetInputState();
 
-  // An overlay that already owns the screen released the lock on purpose — not an ESC.
+  // This ONE guard cannot move into handleEscapeRequest, and the asymmetry is the point:
+  // here, "settings is open" means the settings overlay ITSELF released the lock when it
+  // opened — so this unlock is not an ESC press and must be ignored. In the owner, "settings
+  // is open" means the exact opposite: ESC should CLOSE it. Same condition, opposite verdict,
+  // so it belongs to the caller that has to interpret the EVENT.
   if (typeof window.isSettingsOpen === 'function' && window.isSettingsOpen()) return;
-  if (window._heroSelectOpen) return;
-  if (window._roundTransition) return;
-  if (window.devConsoleOpen) return;
+
+  // The hero-select / round-transition / dev-console guards used to live here. They now live
+  // in handleEscapeRequest, the owner — see the note there.
+  //
+  // This mode check stays: it is not about overlays, it is about which modes the
+  // "unlock means the user pressed ESC" heuristic applies to at all. Split-screen is excluded
+  // because devSplitScreen.js owns its own input.
   if (!(window.ffaActive || window.trainingRangeActive)) return;
 
   // Focused + visible => the user pressed Escape. Otherwise (alt-tab) just leave the
@@ -703,18 +733,37 @@ window.applyResolvedKeymap = function (heroId) {
  * which also clears the orphan ShiftRight that rebinding Sprint used to leave behind,
  * bound but invisible in the editor.
  */
-function writeBinding(overrides, baseResolved, newCode, action, opts) {
+/**
+ * TWO maps, and the difference between them is the whole correctness argument:
+ *
+ *   effective — what is bound RIGHT NOW (this tier's delta already applied). Used to FIND the
+ *               codes currently driving `action`, so we can release every one of them.
+ *   inherited — what the tier BELOW us binds (for global: the hardcoded defaults; for a hero:
+ *               defaults + global). Used to decide HOW to release a code:
+ *                 bound below  -> write null, to MASK the inherited binding
+ *                 not below    -> delete, because only our own delta put it there
+ *
+ * The old code used ONE map for both questions and could not tell "a lower tier binds this"
+ * from "I bound this myself a moment ago". It papered over that with
+ * `if (overrides[code]) continue`, which skipped releasing any code this tier's delta already
+ * held — so RE-REBINDING AN ACTION AT THE SAME TIER LEFT THE OLD KEY LIVE. Rebind Sprint
+ * Shift->G, then G->H: both G and H fired sprint, and the editor showed only G. The rebind
+ * looked like it had silently failed while a ghost key kept working.
+ *
+ * That guard was never needed for the swap it was written for: each call recomputes the base
+ * from the saved delta, so a swap partner has already left `stale` by the second call.
+ */
+function writeBinding(overrides, effective, inherited, newCode, action, opts) {
   var value = (opts && opts.value !== undefined) ? opts.value : undefined;
 
-  var stale = codesForAction(baseResolved, action, value);
+  var stale = codesForAction(effective, action, value);
   for (var i = 0; i < stale.length; i++) {
     var code = stale[i];
     if (code === newCode) continue;
-    if (overrides[code]) continue; // already reassigned by the other half of a swap
-    if (baseResolved[code]) {
-      overrides[code] = null;      // mask the inherited binding
+    if (inherited[code]) {
+      overrides[code] = null;   // a lower tier binds it — mask it
     } else {
-      delete overrides[code];
+      delete overrides[code];   // only our own delta bound it — drop it, leave no dead entry
     }
   }
 
@@ -727,16 +776,16 @@ function writeBinding(overrides, baseResolved, newCode, action, opts) {
 
 window.setGlobalKeyBinding = function (newCode, oldCode, action, opts) {
   var overrides = window.loadGlobalKeymap();
-  // Base = defaults + the global deltas written so far (so a swap partner is visible).
-  var base = window.resolveKeymap(null);
-  window.saveGlobalKeymap(writeBinding(overrides, base, newCode, action, opts));
+  var effective = window.resolveKeymap(null);   // defaults + global deltas so far
+  var inherited = _defaultKeymap;               // the tier below global IS the defaults
+  window.saveGlobalKeymap(writeBinding(overrides, effective, inherited, newCode, action, opts));
 };
 
 window.setHeroKeyBinding = function (heroId, newCode, oldCode, action, opts) {
   var overrides = window.loadHeroKeymapOverrides(heroId);
-  // Base = defaults + global + this hero's deltas written so far.
-  var base = window.resolveKeymap(heroId);
-  window.saveHeroKeymapOverrides(heroId, writeBinding(overrides, base, newCode, action, opts));
+  var effective = window.resolveKeymap(heroId); // defaults + global + this hero's deltas
+  var inherited = window.resolveKeymap(null);   // the tier below a hero IS defaults + global
+  window.saveHeroKeymapOverrides(heroId, writeBinding(overrides, effective, inherited, newCode, action, opts));
 };
 
 window.resetGlobalKeymap = function () {

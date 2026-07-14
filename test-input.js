@@ -30,7 +30,19 @@ function makeSandbox(srcOverride) {
   const sandbox = {
     THREE: { Vector3: function (x, y, z) { this.x = x; this.y = y; this.z = z; this.copy = () => {}; this.set = () => {}; } },
     localStorage,
-    document: { addEventListener() {}, getElementById: () => null, pointerLockElement: null, hasFocus: () => true, visibilityState: 'visible' },
+    // document CAPTURES its listeners, like window does. It used to swallow them
+    // (addEventListener(){}), which is why no test could ever drive a real ESC keydown —
+    // input.js registers keydown/keyup/pointerlockchange on `document`, not `window`.
+    // A fixture that silently drops the events under test can only ever produce green.
+    document: {
+      _handlers: {},
+      addEventListener(type, fn) { (this._handlers[type] = this._handlers[type] || []).push(fn); },
+      removeEventListener() {},
+      getElementById: () => null,
+      pointerLockElement: null,
+      hasFocus: () => true,
+      visibilityState: 'visible'
+    },
     console,
     performance: { now: () => 0 },
     renderer: { domElement: noopEl },
@@ -274,6 +286,92 @@ test('H8: getKeyLabelForAction follows a rebind (the HUD stops lying)', (w) => {
   w.applyResolvedKeymap(null);
   // Pre-058 the HUD printed a hardcoded 'Q' here and told the player to press a dead key.
   eq(w.getKeyLabelForAction('ability1'), 'Z', 'label must follow the rebind');
+});
+
+/* ── [1] REVIEW ROUND 2: the re-rebind ghost key. THE HEADLINE FEATURE.
+ *
+ * The old suite missed this because it rebound sprint at the GLOBAL tier and then at the
+ * HERO tier — two different `overrides` objects, so `if (overrides[code]) continue` never
+ * fired. A SAME-TIER double rebind is what exposes it: the first custom code is already in
+ * this tier's delta, the guard sees it as truthy, skips releasing it, and the OLD KEY KEEPS
+ * WORKING. The editor shows the new key; the ghost still fires the ability.
+ */
+test('[1] re-rebinding at the SAME tier releases the old custom key (no ghost)', (w) => {
+  w.setGlobalKeyBinding('KeyG', 'ShiftLeft', 'sprint', { type: 'toggle' });
+  eq(codeFor(w, null, 'sprint'), 'KeyG', 'precondition: sprint is on G after the first rebind');
+
+  w.setGlobalKeyBinding('KeyH', 'KeyG', 'sprint', { type: 'toggle' });
+
+  const map = w.resolveKeymap(null);
+  const sprintKeys = Object.keys(map).filter((c) => map[c] && map[c].action === 'sprint');
+  eq(sprintKeys.join(','), 'KeyH', 'sprint must be on KeyH and NOTHING else — KeyG is a ghost');
+  assert(!map.KeyG, 'KeyG STILL fires sprint: the rebind looked like it failed while a ghost key works');
+});
+
+test('[1] the same-tier re-rebind leaves no dead entry in the delta', (w) => {
+  w.setGlobalKeyBinding('KeyG', 'ShiftLeft', 'sprint', { type: 'toggle' });
+  w.setGlobalKeyBinding('KeyH', 'KeyG', 'sprint', { type: 'toggle' });
+  const raw = JSON.parse(w.localStorage.getItem('keymap_global'));
+  assert(!('KeyG' in raw) || raw.KeyG === null, 'KeyG must be dropped or masked, not left bound');
+  eq(raw.KeyH.action, 'sprint', 'KeyH is the live binding');
+});
+
+/* ── [3] REVIEW ROUND 2: ESC must not open Settings ON TOP of hero select.
+ *
+ * Hero select RELEASES pointer lock when it opens (heroSelectUI.js), so the pointerlockchange
+ * path — which is where the guards used to live — never runs there. The keydown path is the
+ * ONLY path, and it called handleEscapeRequest with no hero-select guard at all. Result, every
+ * FFA round: ESC on the hero grid opens Settings over it, and Resume grabs pointer lock so the
+ * player can no longer click a hero card. The guards belonged in the OWNER, not in one caller.
+ */
+function pressEscape(w) {
+  // input.js registers its keydown listener inside bindPlayerControls(renderer), which the
+  // sandbox has to call — nothing binds at load. (The FIXTURE UNREACHABLE guard below caught
+  // exactly that: the first version of this test drove an ESC into a document that had no
+  // listener at all, and the guard refused to let it pass silently.)
+  if (!w._escBound) {
+    if (typeof w.bindPlayerControls !== 'function') {
+      throw new Error('FIXTURE UNREACHABLE: bindPlayerControls is not reachable, so no key listener can be registered. Fix the harness — do not skip.');
+    }
+    w.bindPlayerControls(w.renderer);
+    w._escBound = true;
+  }
+  const handlers = (w.document && w.document._handlers && w.document._handlers.keydown) || w._handlers.keydown;
+  if (!handlers || !handlers.length) {
+    throw new Error('FIXTURE UNREACHABLE: no keydown listener registered, so ESC cannot be driven. Fix the harness — do not skip.');
+  }
+  for (const fn of handlers) fn({ key: 'Escape', code: 'Escape', preventDefault() {}, repeat: false });
+}
+
+test('[3] ESC on the FFA hero-select grid must NOT open the settings overlay', (w) => {
+  let toggled = 0;
+  w.toggleSettingsOverlay = () => { toggled++; };
+  w.isSettingsOpen = () => false;
+
+  w.ffaActive = true;
+  w._heroSelectOpen = false;
+  pressEscape(w);
+  eq(toggled, 1, 'precondition: ESC in a live match DOES open settings');
+
+  w._heroSelectOpen = true;          // the pre-round hero grid is up
+  pressEscape(w);
+  eq(toggled, 1, 'ESC opened Settings ON TOP of hero select — Resume then steals pointer lock and the player cannot click a hero card');
+});
+
+test('[3] ESC is also refused during a round transition and with the dev console open', (w) => {
+  let toggled = 0;
+  w.toggleSettingsOverlay = () => { toggled++; };
+  w.isSettingsOpen = () => false;
+  w.ffaActive = true;
+
+  w._roundTransition = true;
+  pressEscape(w);
+  eq(toggled, 0, 'ESC must not open settings mid round-transition');
+
+  w._roundTransition = false;
+  w.devConsoleOpen = true;
+  pressEscape(w);
+  eq(toggled, 0, 'ESC must not open settings over the dev console');
 });
 
 test('H8: an unbound action reports "--" rather than a phantom default', (w) => {
