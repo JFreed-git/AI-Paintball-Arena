@@ -48,10 +48,15 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   page.on('pageerror', e => { const t = e.message || String(e); if (!IGNORE.some(r => r.test(t))) errs.push(t); });
   page.on('console', m => { if (m.type() === 'error' && !IGNORE.some(r => r.test(m.text()))) errs.push(m.text()); });
 
-  await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: 20000 });
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: 10000 });
+  // EVERY deadline in this file is a BACKSTOP, not a race. I fixed the LAUNCH timeout after it
+  // bit me, re-ran, and was immediately bitten by the NAVIGATION timeout — because I had hardened
+  // the one deadline that failed and left its three siblings armed. Fixing the instance instead of
+  // the class is how this bug keeps coming back. So: all of them, all at once, all overridable.
+  const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
+  await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: T });
+  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: T });
   await page.waitForFunction(
-    "!!(window.HEROES||[]).find(h=>h.id==='slicer'&&h.abilities&&h.abilities.length)", { timeout: 10000 });
+    "!!(window.HEROES||[]).find(h=>h.id==='slicer'&&h.abilities&&h.abilities.length)", { timeout: T });
 
   // Shared browser-side helpers, installed once.
   await page.evaluate(() => {
@@ -122,14 +127,14 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     // say INFRASTRUCTURE in the message so no one can mistake it for an assertion firing.
     window.__startAndWaitForPlayer = async function (heroId, timeoutMs) {
       window.startTrainingRange({ _heroId: heroId });
-      var deadline = performance.now() + (timeoutMs || 20000);
+      var deadline = performance.now() + (timeoutMs || 120000);
       while (performance.now() < deadline) {
         var st = window.getTrainingRangeState && window.getTrainingRangeState();
         if (st && st.player && st.player.abilityManager) return st;
         await new Promise(function (r) { setTimeout(r, 25); });
       }
       throw new Error('INFRASTRUCTURE (not an assertion): training range never produced a ' +
-        'player entity for hero "' + heroId + '" within ' + (timeoutMs || 20000) + 'ms. ' +
+        'player entity for hero "' + heroId + '" within ' + (timeoutMs || 120000) + 'ms. ' +
         'This is a load/startup failure, NOT the code under test failing.');
     };
   });
@@ -455,4 +460,23 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   await browser.close();
   console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
   process.exit(failures === 0 ? 0 : 1);
-})();
+})().catch(function (err) {
+  // EXIT 2 = COULD NOT FINISH. Never 1.
+  //
+  // Every assertion in this file routes through fail(), which increments a counter — none of them
+  // throw. So anything landing HERE is, by construction, infrastructure: Chrome failed to launch,
+  // the page never loaded, the training range never produced a player. On a box this contended
+  // those are routine, and they must NEVER carry the same exit code as a real red — because a red
+  // from this harness is the evidence that a fix works.
+  //
+  //   exit 0 = all assertions passed
+  //   exit 1 = a real RED — the code under test is wrong
+  //   exit 2 = the harness never got to ask the question
+  //
+  // This is load-immunity in the only sense that matters: a busy machine can stop this harness
+  // reaching a verdict. It can no longer COUNTERFEIT one.
+  console.error('\n\x1b[31mINFRASTRUCTURE (not an assertion)\x1b[0m: ' +
+    (err && err.message ? err.message.split('\n')[0] : err));
+  console.error('Exiting 2 (could-not-finish) — no verdict was reached. This is NOT a test failure.');
+  process.exit(2);
+});

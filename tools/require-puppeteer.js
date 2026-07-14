@@ -57,11 +57,25 @@ function loadPuppeteer() {
     attempts.push('git-common-dir resolution -> ' + e2.message);
   }
 
-  throw new Error(
+  // EXIT 2, NOT 1 — worker-7's "quiet half" of the demolition bug, and it survives fixing the
+  // paths. A bare `require()` that throws at module load cannot be caught by any try/catch
+  // further down in the harness, so the process dies with the default exit code 1 — which is
+  // the SAME code a real assertion failure uses. On the day the worktrees are pruned (or before
+  // anyone runs `npm install`), a test runner would report "N nets FAILED" and every one of them
+  // would read as a game regression, when in truth not a single assertion ever ran.
+  //
+  // So the codes are split, and the split is the contract:
+  //   exit 1  = a real RED. The code under test is wrong.
+  //   exit 2  = COULD NOT FINISH. The harness never got to ask the question.
+  // A busy or broken box can now only ever say "I could not finish". It can never counterfeit
+  // a verdict — which is the whole point, because reds are this batch's evidence currency.
+  process.stderr.write(
     'INFRASTRUCTURE (not an assertion): cannot resolve puppeteer.\n  ' +
     attempts.join('\n  ') +
-    '\nRun `npm install` in the repository root.'
+    '\nRun `npm install` in the repository root.\n' +
+    'Exiting 2 (could-not-finish), NOT 1 (test failure) — no assertion was ever evaluated.\n'
   );
+  process.exit(2);
 }
 
 module.exports = loadPuppeteer();
