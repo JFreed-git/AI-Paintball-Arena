@@ -139,7 +139,15 @@ async function main() {
 
   // 8 players (1 human + 7 bots) on the default map, which ships with few spawn points —
   // exactly the operator's scenario.
-  const snap = await page.evaluate(async () => {
+  // Scenario inputs — ONE source, used both to DRIVE the run and to DERIVE the COVERAGE line
+  // at exit, so the two cannot drift (Rule 11: a coverage line is emitted by the run, never
+  // typed). MODES=[ffa]/ROLES=[host] are structural — this net only ever calls startFFAHost,
+  // which IS an FFA host session — so they cannot drift either. Only MAPS/HEROES vary, and
+  // those are read back off the actual run below.
+  const DRIVEN_MAP = '__default__';
+  const DRIVEN_HERO = 'marksman';
+
+  const snap = await page.evaluate(async (DRIVEN) => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     window.alert = function () {};
 
@@ -155,9 +163,9 @@ async function main() {
     // points than that, which is exactly the operator's scenario.
     const aiConfigs = [];
     for (let i = 0; i < 7; i++) {
-      aiConfigs.push({ heroId: 'marksman', difficulty: 'Medium', name: '[AI] Bot ' + (i + 1) });
+      aiConfigs.push({ heroId: DRIVEN.hero, difficulty: 'Medium', name: '[AI] Bot ' + (i + 1) });
     }
-    window.startFFAHost('SPAWNTEST', { mapName: '__default__', killLimit: 5, aiConfigs }, null);
+    window.startFFAHost('SPAWNTEST', { mapName: DRIVEN.map, killLimit: 5, aiConfigs }, null);
     await sleep(2500);
 
     const st = window.getFFAState && window.getFFAState();
@@ -176,9 +184,19 @@ async function main() {
       .map((p) => p.id);
 
     const spawnCount = (st.spawnsFFA || []).length;
+
+    // DERIVED COVERAGE capture — read what the game ACTUALLY ran, not what we typed: the heroes
+    // it assigned to the player entities, and the map identity it loaded. If a future edit
+    // changes DRIVEN above, both the run and these values move together; a hand-typed line
+    // could not. (Rule 11.)
+    const heroesDriven = Array.from(new Set(
+      Object.keys(st.players).map((id) => st.players[id].heroId).filter(Boolean)
+    ));
+    const arenaName = (st.arena && (st.arena.name || st.arena.mapName)) || null;
+
     window.isPointClear = realIsPointClear;   // restore
-    return { players, embedded, engineCalls, spawnCount };
-  });
+    return { players, embedded, engineCalls, spawnCount, heroesDriven, arenaName };
+  }, { map: DRIVEN_MAP, hero: DRIVEN_HERO });
 
   if (snap.error) { fail('FFA state available', snap.error); process.exit(1); }
 
@@ -260,8 +278,27 @@ async function main() {
     'Respawn: not dropped on top of a living player',
     `nearest living player ${rs.nearest === Infinity ? 'n/a' : rs.nearest.toFixed(2) + 'm'} away; need >= ${MIN_SEPARATION}m`);
 
+  // POISON CONTROL for the COVERAGE line. The multi-scenario form ("rename a test, assert the
+  // emitted list SHRINKS") does not map to a single-scenario net — there is one entry, not a
+  // list. The equivalent negative control (approved as msg-0951): prove the emit DERIVES from
+  // the run by reading the heroes back off the actual player entities and asserting they are the
+  // ones we drove. If the emit were a hardcoded string, driving a different hero would leave this
+  // RED while the string stayed green — a filter that manufactures the right answer from the
+  // wrong run is the failure this catches.
+  check(snap.heroesDriven.length > 0 && snap.heroesDriven.includes(DRIVEN_HERO),
+    'Coverage derives from run: emitted HEROES read back off actual players',
+    `drove '${DRIVEN_HERO}', player entities report [${snap.heroesDriven.join(',')}]`);
+
   await browser.close();
   if (serverChild) { try { serverChild.kill('SIGKILL'); } catch (e) {} serverChild = null; }
+
+  // DERIVED COVERAGE — emitted by the run, never typed (Rule 11). The task-070 aggregator reads
+  // this one line. MODES/ROLES are structural (this net only ever boots an FFA host); MAPS is the
+  // arena the game actually loaded (falling back to the driven input when the arena is unnamed);
+  // HEROES is read back off the players the game actually created. It cannot drift from the run
+  // because nothing here is a standalone copy of a fact — each field is the fact.
+  const covMap = snap.arenaName || DRIVEN_MAP;
+  console.log(`COVERAGE MODES=[ffa] ROLES=[host] MAPS=[${covMap}] HEROES=[${snap.heroesDriven.join(',')}]`);
 
   const failed = RESULTS.filter((r) => !r.ok);
   log('');
