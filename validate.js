@@ -17,8 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
-const net = require('net');
+const { spawn, spawnSync } = require('child_process');
 
 // ── Section A: Constants ──
 
@@ -782,107 +781,34 @@ function checkHeroEffectRegistry() {
 }
 
 // ── Section D1: Server Management ──
-
-function findFreePort() {
-  return new Promise(function(resolve, reject) {
-    var srv = net.createServer();
-    srv.listen(0, function() {
-      var port = srv.address().port;
-      srv.close(function() { resolve(port); });
-    });
-    srv.on('error', reject);
-  });
-}
-
-function startServer(port) {
-  return new Promise(function(resolve, reject) {
-    var child = spawn(NODE, ['server.js'], {
-      cwd: ROOT,
-      env: Object.assign({}, process.env, { PORT: String(port) }),
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-
-    var settled = false;
-    var timer = setTimeout(function() {
-      if (!settled) {
-        settled = true;
-        reject(new Error('Server did not start within 5s (never printed its own listening line on port ' + port + ')'));
-      }
-    }, 5000);
-
-    // Negative-control guard (worker-7's port-squat finding): only trust the server once OUR
-    // server.js prints ITS OWN startup line AND the port we told it to bind. A generic
-    // "listening" — or a squatter that happens to hold the port — must never satisfy this, or
-    // the smoke test can silently run against someone else's process and report green.
-    var SENTINEL = 'LAN server listening at';
-    function scan(buf) {
-      if (settled) return;
-      var msg = buf.toString();
-      // A squatter holding the port makes server.js fail to bind (EADDRINUSE). On the base tree
-      // that crashes the process (caught by 'exit' below); once the crash guard lands (task 055)
-      // it is swallowed and logged, so the process stays alive but UNBOUND — detect the bind
-      // failure explicitly and fail LOUD + FAST rather than hanging to the timeout and then
-      // trusting whoever actually holds the port.
-      if (msg.indexOf('EADDRINUSE') !== -1) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error('Port ' + port + ' is already in use — a squatter holds it; refusing to test against another process.'));
-        return;
-      }
-      if (msg.indexOf(SENTINEL) !== -1 && msg.indexOf(':' + port) !== -1) {
-        settled = true;
-        clearTimeout(timer);
-        resolve(child);
-      }
-    }
-
-    child.stdout.on('data', scan);
-
-    child.stderr.on('data', function(data) {
-      scan(data);
-      // Some warnings are OK, only reject on actual crash
-      var msg = data.toString();
-      if (msg.indexOf('Error') !== -1 && !settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error('Server error: ' + msg));
-      }
-    });
-
-    child.on('error', function(err) {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      }
-    });
-
-    child.on('exit', function(code) {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error('Server exited with code ' + code));
-      }
-    });
-  });
-}
-
-function stopServer(child) {
-  return new Promise(function(resolve) {
-    if (!child || child.killed) { resolve(); return; }
-    var timer = setTimeout(function() {
-      try { child.kill('SIGKILL'); } catch (e) {}
-      resolve();
-    }, 3000);
-    child.on('exit', function() {
-      clearTimeout(timer);
-      resolve();
-    });
-    try { child.kill('SIGTERM'); } catch (e) {}
-  });
-}
+// validate.js does NOT keep its own server boot. It consumes tests/harness-server.js — the ONE
+// shared, load-immune module — exactly as every other net must (070 keystone; leader msg-0868,
+// reviewer msg-0865). The local copy this replaces carried a 5-SECOND race deadline that false-fired
+// on the reviewer tonight (the server took 6613ms; the code was fine, the DEADLINE failed). This is
+// npm test itself — the suite the whole crew quotes when it says "green" — so the cure that sat
+// built-but-inert on this branch could not be allowed to skip the one patient that matters most.
+// A fix that nothing calls is not a fix: grep for harness-server here must be >= 1, and the local
+// five-second server deadline must be GONE (no such setTimeout survives). findFreePort/startServer/
+// stopServer are now the guarded, EADDRINUSE-fast, 60s-backstopped module functions.
+// harness-server's waitFor is NOT imported here on purpose: it polls a NODE-side post-condition, and
+// every wait in this file is a PAGE-side one, so they go through page.waitForFunction with the
+// explicit TIER2_READY_MS backstop below. An import nothing calls is the very thing this task exists
+// to delete — so it does not get one for the look of it.
+var harnessServer = require('./tests/harness-server.js');
+var findFreePort = harnessServer.findFreePort;
+var startServer = harnessServer.startServer;
+var stopServer = harnessServer.stopServer;
 
 // ── Section D2: Puppeteer Setup ──
+
+// A GENEROUS BACKSTOP for every page-level readiness wait — NOT a race deadline. On today's
+// oversubscribed box a legitimate cold Chrome + game-load runs well past the old 3-15s deadlines and
+// false-REDs; the real failure signals (page crash, navigation error, a thrown assertion) still fire
+// immediately and load-independently, so a slow box just polls more, never fails false. Every
+// page.goto / waitForFunction / launch below uses THIS ceiling instead of its own hand-picked
+// seconds — the deadline-hygiene rule ("no bare launch/goto/waitForFunction, no race deadline")
+// applied to npm test's own file first (Standard 9). Env-overridable for pathological load.
+var TIER2_READY_MS = Number(process.env.VALIDATE_TIER2_READY_MS) || 60000;
 
 async function launchBrowser() {
   var puppeteer;
@@ -893,7 +819,8 @@ async function launchBrowser() {
   }
   return puppeteer.launch({
     headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader']
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader'],
+    timeout: TIER2_READY_MS
   });
 }
 
@@ -934,10 +861,10 @@ async function setupPage(browser, port) {
     dialog.dismiss().catch(function () {});
   });
 
-  await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: 15000 });
+  await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: TIER2_READY_MS });
 
   // Wait for game scripts to load
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: 8000 });
+  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: TIER2_READY_MS });
 
   return { page: page, collectedErrors: collectedErrors };
 }
@@ -954,7 +881,12 @@ async function testHero(page, collectedErrors, heroId) {
 
   // Wait for training range to be active
   try {
-    await page.waitForFunction('window.trainingRangeActive === true', { timeout: 3000 });
+    // req-4 flake fix (worker-2's root cause): the OLD wait polled the PROXY `trainingRangeActive`,
+    // which flips true a frame BEFORE the player entity exists — then the next line read st.player
+    // and got null on a busy box. Poll the REAL post-condition (the player itself), so the wait
+    // cannot resolve early. Load-immune by construction: a slow box polls more, never resolves before
+    // the player is there. The flake RATE is unmeasurable on this hardware; I removed the mechanism.
+    await page.waitForFunction('!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)', { timeout: TIER2_READY_MS });
   } catch (e) {
     return {
       ok: false,
@@ -1038,7 +970,12 @@ async function testExitCleanup(page, heroId) {
   }, heroId);
 
   try {
-    await page.waitForFunction('window.trainingRangeActive === true', { timeout: 3000 });
+    // req-4 flake fix (worker-2's root cause): the OLD wait polled the PROXY `trainingRangeActive`,
+    // which flips true a frame BEFORE the player entity exists — then the next line read st.player
+    // and got null on a busy box. Poll the REAL post-condition (the player itself), so the wait
+    // cannot resolve early. Load-immune by construction: a slow box polls more, never resolves before
+    // the player is there. The flake RATE is unmeasurable on this hardware; I removed the mechanism.
+    await page.waitForFunction('!!(window.getTrainingRangeState && window.getTrainingRangeState() && window.getTrainingRangeState().player)', { timeout: TIER2_READY_MS });
   } catch (e) {
     return { leakedObjects: -1, leakedOverlays: [] };
   }
@@ -1130,7 +1067,7 @@ async function runFFABoot(page, collectedErrors) {
 
   // Wait for the match to go live (socket createRoom ack -> startFFASession -> ffaActive).
   try {
-    await page.waitForFunction('window.ffaActive === true', { timeout: 8000 });
+    await page.waitForFunction('window.ffaActive === true', { timeout: TIER2_READY_MS });
   } catch (e) {
     return { ok: false, errorCount: 1, errors: [{ type: 'ffa-boot', message: 'FFA never became active (ffaActive stayed false) — createRoom ack likely never fired' }] };
   }
@@ -1194,6 +1131,357 @@ function extractCodeSnippet(filePath, lineNum) {
   return null;
 }
 
+// ── Section E2: committed external test suites (the nets the crew built) ──
+// Every worker committed a must-fail-first harness; until now none were run by `npm test` — they
+// were dead files on disk (task 070). We run them by EXPLICIT PATH (never a glob — a glob quietly
+// matches less when a file moves, which is exactly how they got orphaned) and TRUST THE EXIT CODE
+// ONLY: 0 = pass, non-zero = fail. We do NOT parse their stdout for pass/fail (a human summary line
+// is echoed for the reader but is never the contract; parsing it would be a proxy-for-the-truth).
+// A missing/unrunnable suite is a HARD FAILURE, never a silent skip — the same MODULE_NOT_FOUND rule
+// turned on the runner itself. Suites are spawned as CHILD PROCESSES, never require()d: they call
+// process.exit() on failure, which under require() would kill validate.js and read as the validator
+// crashing rather than a test failing.
+const NODE_BIN = process.execPath;
+
+// The tier-1 nets: pure Node (fs/path/vm), no server/port/browser, deterministic exit code. These
+// are LOAD-IMMUNE by construction — there is no race for a busy machine to win, so their red/green
+// is meaningful even on today's oversubscribed box (a loaded box strengthens a tier-1 green rather
+// than undermining it). Explicit list; the last entry is unstaged and hard-fails until it lands.
+const TIER1_NET_SUITES = [
+  'tests/physics-collision.test.js',   // worker-3/066 — staged
+  'tests/physics-invariants.test.js',  // worker-3/053 — staged
+  'tests/physics-pointclear.test.js',  // worker-3/066 — staged
+  'test-input.js'                      // worker-4/058 — UNSTAGED; hard-fails as MISSING until it stages (req-2)
+];
+
+// A tier-1 net that grows a wall-clock API has silently changed class into tier-2's
+// contaminated-by-load epistemics and must be REJECTED (worker-4's rule). A rule nobody can violate
+// beats a rule everybody must remember — same shape as the :3000 ban. Cheap to enforce: grep the
+// tier-1 net files for clock APIs and fail.
+var CLOCK_API_RE = /\b(setTimeout|setInterval|Date\.now|performance\.now|process\.hrtime|new Promise|async\s|await\s)/;
+
+function tailLines(s, n) {
+  return String(s == null ? '' : s).replace(/\s+$/, '').split('\n').slice(-n).join('\n');
+}
+function lastNonEmptyLine(s) {
+  var lines = String(s == null ? '' : s).replace(/\s+$/, '').split('\n');
+  for (var i = lines.length - 1; i >= 0; i--) { if (lines[i].trim()) return lines[i].trim(); }
+  return '';
+}
+
+function runCommittedSuite(relPath, category, context) {
+  var abs = path.join(ROOT, relPath);
+  if (!fs.existsSync(abs)) {
+    addError({
+      category: category,
+      message: 'Committed test suite missing: ' + relPath,
+      expected: relPath + ' present and runnable from the repo root',
+      found: 'file not found',
+      context: context,
+      hint: 'Wired by explicit path — a missing file means the contract it guards is unchecked. Restore the file or remove the wiring; never let it silently skip.'
+    });
+    return { ok: false, summary: 'MISSING', coverage: null, ran: false };
+  }
+  var res = spawnSync(NODE_BIN, [abs], { cwd: ROOT, encoding: 'utf8', timeout: 180000 });
+  var out = (res.stdout || '') + (res.stderr || '');
+  if (res.error) {
+    addError({ category: category, message: relPath + ' could not be spawned: ' + res.error.message, context: context, code: tailLines(out, 10) });
+    return { ok: false, summary: 'SPAWN ERROR', coverage: null, ran: false };
+  }
+  if (res.signal) {
+    addError({ category: category, message: relPath + ' killed by signal ' + res.signal + ' (timeout or crash, not a clean exit)', context: context, code: tailLines(out, 12) });
+    return { ok: false, summary: 'KILLED (' + res.signal + ')', coverage: parseCoverageDecl(res.stdout), ran: true };
+  }
+  if (res.status !== 0) {
+    // Exit-code convention (worker-7): a net exits 2 for a deadline/precondition failure (it could
+    // not even reach its assertions) and 1 for a REAL assertion red. Both FAIL npm test — never a
+    // silent skip. But BLOCKED (exit 2) is the LOUDEST result here, not the quietest (leader's
+    // ruling): the exit-2 lane is selectively attractive to the WORST bugs. A bug severe enough to
+    // stop the game before any assertion — the frame-one `update3DHealthBar` crash that started this
+    // batch is exactly this class — never reaches a red; it lands in BLOCKED, right next to "the box
+    // was busy", and you CANNOT tell which from here. So BLOCKED reads as an emergency, not an
+    // excuse: CANNOT SHIP, CANNOT SEE. The moment it softens into "known infra flake, ignore", every
+    // catastrophic bug acquires a hiding place — so there is deliberately no such list, ever.
+    var isBlocked = (res.status === 2);
+    addError({
+      category: isBlocked ? 'BLOCKED-cannot-verify' : category,
+      message: relPath + (isBlocked
+        ? ' — 🛑 BLOCKED (exit 2): the harness COULD NOT VERIFY. This FAILS the run.'
+        : ' FAILED (exit ' + res.status + ')'),
+      context: context,
+      code: tailLines(out, 14),
+      hint: isBlocked
+        ? 'CANNOT SHIP, CANNOT SEE. exit 2 = the net never reached its assertions (a deadline, or a broken precondition). That is NOT "the box choked, ignore it" — a bug that stops the game booting BLOCKS instead of REDs, so this may be the most severe class of bug we have, indistinguishable from load from here. Investigate every BLOCKED as if it were the frame-one crash. Never green, never a skip, never a "re-run later" list.'
+        : 'The net reported a real failure — its own output is above. Fix the engine it pins, not the test.'
+    });
+    return { ok: false, summary: isBlocked ? '🛑 BLOCKED (exit 2 — could not verify)' : 'exit ' + res.status, coverage: parseCoverageDecl(res.stdout), ran: true };
+  }
+  return { ok: true, summary: lastNonEmptyLine(res.stdout), coverage: parseCoverageDecl(res.stdout), ran: true };
+}
+
+// Enforce the tier-1/tier-2 class boundary mechanically: reject a tier-1 net that carries a
+// wall-clock API (it is no longer load-immune and its red/green would be contaminated by the box).
+function checkTier1NetClockPurity() {
+  for (var i = 0; i < TIER1_NET_SUITES.length; i++) {
+    var rel = TIER1_NET_SUITES[i];
+    var abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;   // missing-file is the runner's job to red; not this check's.
+    var src = fs.readFileSync(abs, 'utf8');
+    var m = src.match(CLOCK_API_RE);
+    if (m) {
+      addError({
+        category: 'tier1-clock-purity',
+        message: rel + ' is a tier-1 net but uses a wall-clock API (' + m[1].trim() + ')',
+        expected: 'tier-1 nets are pure Node with no clock APIs — deterministic and load-immune',
+        found: 'contains ' + m[1].trim(),
+        hint: 'A tier-1 net that grows a timer has changed class into tier-2 (contaminated by machine load). Move it to the tier-2 array or remove the timing dependency.'
+      });
+    }
+  }
+}
+
+// ── Section E3: coverage inventory (Standard 32) ──
+// "A green with no inventory is a green you cannot audit." The exit-code scheme (RED / BLOCKED)
+// speaks only about the checks that RAN. It is structurally silent about what was NEVER TESTED —
+// and that silent NOT-COVERED lane is the category the founding bug lived in: `update3DHealthBar`
+// threw on frame one and `npm test` was green, because "green" meant "the ~20% we exercise is fine"
+// and nobody had counted the 20%. This isn't a coverage tool — no metric, no instrumentation — it's
+// a printed LIST: what the runner exercised, and, as loudly, what it did NOT. A human reading
+// "FFA: NOT exercised" next to a green suite catches the gap in one second.
+var coverage = [];
+function recordCoverage(system, exercised, detail) {
+  coverage.push({ system: system, exercised: !!exercised, detail: detail || '' });
+}
+// Standard 39 (worker-7's technique, leader msg-0749): the coverage question is not "what did we
+// test" but "what WORD appears in the product and in ZERO of our nets." A hardcoded universe misses
+// exactly the vocabulary we don't know we have — that is how `elimination` (a shipped third game
+// mode with its own checkEliminationWin) went unlisted in all eight human NOT-COVERED reports. So
+// DERIVE the mode list from the product and diff it against the net files: the machine finds the
+// blind spot no human report could contain, because no author knew to omit it.
+function listNetFiles() {
+  var files = [];
+  function add(dir, re) {
+    try { fs.readdirSync(dir).forEach(function (f) { if (re.test(f)) files.push(path.join(dir, f)); }); } catch (e) {}
+  }
+  add(path.join(ROOT, 'tests'), /\.js$/);
+  add(ROOT, /^test-.*\.js$/);
+  add(path.join(ROOT, 'tools'), /^verify-.*\.js$/);
+  return files;
+}
+function productJsSrc() {
+  return fs.readdirSync(ROOT)
+    .filter(function (f) { return /\.js$/.test(f) && f !== 'validate.js'; })
+    .map(function (f) { try { return fs.readFileSync(path.join(ROOT, f), 'utf8'); } catch (e) { return ''; } })
+    .join('\n');
+}
+function deriveProductModes() {
+  // Modes are ONLY the values `state.mode` actually takes — the namespace the game itself controls —
+  // NOT arbitrary string literals and NOT check<X>Win. The v1 of this grep matched 'elimination' and
+  // called it a mode; the reviewer proved 'elimination' is a KILL-SOUND name (playGameSound) and a
+  // win-condition for a FLAG, never a value of state.mode. An over-sensitive oracle over a namespace
+  // we don't own hands back a confident WRONG answer (Standard 18), and this one was about to send
+  // someone authoring spawns.elimination that buildArenaFromMap never reads. 'ffa' is the baseline
+  // default; every other real mode appears as an explicit `state.mode === '<x>'`.
+  var src = productJsSrc();
+  var modes = { ffa: true };
+  var m, re = /state\.mode\s*===?\s*['"](\w+)['"]/g;
+  while ((m = re.exec(src))) modes[m[1]] = true;
+  return Object.keys(modes).sort();
+}
+function deriveMatchFlags() {
+  // Match-setting flags initialised from the lobby settings (`<flag>: !!(settings...)`). A flag
+  // MULTIPLIES the win/round matrix instead of adding a mode row, so it needs its own axis — a mode
+  // list can never find it. noRespawns is the live one: with it ticked, checkEliminationWin runs and
+  // the normal kill-limit win is short-circuited entirely, so mode-only coverage misses the ONE win
+  // path that actually fires. The gate is mode × flag, not mode.
+  var src = productJsSrc();
+  var flags = {}, m, re = /(\w+):\s*!!\(settings/g;
+  while ((m = re.exec(src))) flags[m[1]] = true;
+  return Object.keys(flags).sort();
+}
+function printCoverageAbsenceGrep() {
+  var netSrcs = listNetFiles().map(function (f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } });
+  function touched(tok) {
+    var re = new RegExp('\\b' + tok + '\\b', 'i');
+    return netSrcs.some(function (s) { return re.test(s); });
+  }
+  var modes = deriveProductModes();
+  var flags = deriveMatchFlags();
+  console.log('  product modes (from state.mode): ' + modes.join(', '));
+  console.log('  match-setting flags (from settings): ' + flags.join(', '));
+  var uncoveredModes = modes.filter(function (x) { return !touched(x); });
+  var uncoveredFlags = flags.filter(function (x) { return !touched(x); });
+  if (uncoveredModes.length) {
+    console.log('  >>> MODES touched by ZERO nets: ' + uncoveredModes.join(', '));
+  }
+  if (uncoveredFlags.length) {
+    console.log('  >>> MATCH FLAGS touched by ZERO nets: ' + uncoveredFlags.join(', '));
+    var combos = [];
+    modes.forEach(function (mo) { uncoveredFlags.forEach(function (fl) { combos.push(mo + '+' + fl); }); });
+    console.log('      untested mode×flag combinations: ' + combos.join(', '));
+    console.log('      (a flag multiplies the matrix; enumerating modes alone never finds these)');
+  }
+}
+
+// ── The coverage AGGREGATOR (leader msg-0811: consume the nets' own COVERAGE lines) ──
+// The v1 inventory above is validate.js's OWN assertion about what each net covers — a hardcoded
+// assumption that rots the moment a net changes and nobody edits the mirror here. The aggregator
+// inverts the trust: each net prints ONE self-describing line —
+//   COVERAGE MODES=[ffa,tdm] ROLES=[host] HEROES=[mage] MAPS=[Arena] NET=[check-a,check-b]
+// — and the runner UNIONS those declarations and diffs them against the product's derived universe,
+// naming what NO net touches. Two failure modes it must tell apart (worker-4's msg-0808):
+//   * a net that declares an EMPTY axis (MODES=[]) — a VALID, audited zero ("I test nothing here").
+//   * a net that prints NO coverage line at all — an UNAUDITED hole. "A net that reports no coverage
+//     and a net that doesn't exist look identical to the gate": we surface it loudly instead.
+var netDeclarations = [];   // { path, ran, ok, decl:{modes,roles,heroes,maps,net}|null }
+function parseCoverageDecl(stdout) {
+  var lines = String(stdout == null ? '' : stdout).split('\n');
+  var line = null;
+  for (var i = lines.length - 1; i >= 0; i--) { if (/^\s*COVERAGE\b/.test(lines[i])) { line = lines[i]; break; } }
+  if (line === null) return null;             // NO line — distinct from an empty declaration.
+  function axis(name) {
+    var m = new RegExp(name + '=\\[([^\\]]*)\\]').exec(line);
+    if (!m) return [];
+    return m[1].split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s.length; });
+  }
+  return { modes: axis('MODES'), roles: axis('ROLES'), heroes: axis('HEROES'), maps: axis('MAPS'), net: axis('NET') };
+}
+function deriveHeroIds() {
+  // Playable heroes = heroes/*.json MINUS _global.json (shared defaults, not a selectable hero). The
+  // id is the file basename (verified: brawler.json carries "id":"brawler").
+  try {
+    return fs.readdirSync(path.join(ROOT, 'heroes'))
+      .filter(function (f) { return /\.json$/.test(f) && f !== '_global.json'; })
+      .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
+  } catch (e) { return []; }
+}
+function deriveMapNames() {
+  try {
+    return fs.readdirSync(path.join(ROOT, 'maps'))
+      .filter(function (f) { return /\.json$/.test(f); })
+      .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
+  } catch (e) { return []; }
+}
+function deriveNetworkRoles() {
+  // The network-role namespace the game OWNS is the `isHost` boolean (ffaState.isHost /
+  // _lobbyState.isHost). isHost===true is the authoritative HOST; the false branch (`!isHost`, and
+  // `isNonHostClient` in abilities.js) is the CLIENT, which runs its OWN predicted/reconciled code no
+  // net drives. Two roles, DERIVED from the one boolean the game switches on — not a hardcoded pair;
+  // if the product ever dropped the host/client split, this axis would vanish with it.
+  return /\bisHost\b/.test(productJsSrc()) ? ['host', 'client'] : [];
+}
+// Over-claim guard (reviewer msg-0854): a COVERAGE line must be EMITTED BY THE RUN, never typed by
+// the author. A hand-typed line drifts from what actually ran — 071 drove TDM yet declared it did
+// not, "a copy of a fact maintained by diligence" in the very block whose purpose is to be believed.
+// The runner CANNOT tell a derived line from a typed one by inspection, so it cannot robustly catch
+// UNDER-claiming (that is the net's job: derive the line from the run). But it CAN catch a line that
+// claims coverage the product cannot HAVE: a declared value outside the derived universe is a
+// FABRICATED line — proof the author typed a value nothing ran — and that fails the run. A lying
+// coverage line is worse than none: its whole purpose is to be believed about coverage. The guard
+// runs ONLY against exactly-derived axes (heroes/maps from the filesystem, roles from the isHost
+// namespace, modes from state.mode) so a flag is never a derivation gap — it is always a real lie.
+var coverageDeclViolations = [];   // filled by checkCoverageDeclarations, printed by the aggregator
+var COVERAGE_AXIS_SINGULAR = { modes: 'mode', roles: 'network role', heroes: 'hero', maps: 'map' };
+function checkCoverageDeclarations() {
+  coverageDeclViolations = [];
+  var universes = { modes: deriveProductModes(), roles: deriveNetworkRoles(), heroes: deriveHeroIds(), maps: deriveMapNames() };
+  var before = errors.length;
+  netDeclarations.forEach(function (d) {
+    if (!d.ran || !d.decl) return;            // no line at all is the aggregator's hole check, not this.
+    Object.keys(universes).forEach(function (axis) {
+      var uni = universes[axis];
+      d.decl[axis].forEach(function (val) {
+        if (uni.indexOf(val) !== -1) return;
+        coverageDeclViolations.push({ path: d.path, axis: axis, val: val });
+        addError({
+          category: 'coverage-declaration',
+          message: d.path + ' declares ' + axis.toUpperCase() + ' "' + val + '", which is not a real ' + COVERAGE_AXIS_SINGULAR[axis] + ' in the product',
+          expected: 'every declared ' + axis + ' value ∈ the product universe (' + (uni.length ? uni.join(', ') : 'none') + ')',
+          found: 'declared "' + val + '"',
+          context: 'coverage aggregator — over-claim guard',
+          hint: 'A COVERAGE line must be EMITTED BY THE RUN, never typed. A value the product cannot have proves the line was authored, not derived — collect what actually ran (add each value to a Set inside the drive call) and print THAT.'
+        });
+      });
+    });
+  });
+  return errors.length - before;
+}
+
+function printCoverageAggregator() {
+  console.log('── Coverage aggregator (nets self-declare; the runner cross-checks the product) ──');
+  console.log('  Each net EMITS one COVERAGE line FROM THE RUN (never typed); the runner unions them,');
+  console.log('  names what NO net touches, and reds any line claiming coverage the product cannot have.');
+  console.log('  An empty axis is a VALID declaration (an audited zero); a net with NO line is an unaudited hole.\n');
+
+  var undeclared = [];
+  for (var i = 0; i < netDeclarations.length; i++) {
+    var d = netDeclarations[i];
+    if (!d.ran) continue;                     // missing/spawn-fail already hard-failed the run above.
+    if (d.decl === null) { undeclared.push(d.path); continue; }
+    console.log('  declared   ' + d.path + '  →  MODES=' + d.decl.modes.length + ' ROLES=' + d.decl.roles.length +
+      ' HEROES=' + d.decl.heroes.length + ' MAPS=' + d.decl.maps.length + ' NET=' + d.decl.net.length);
+  }
+  if (undeclared.length) {
+    console.log('');
+    for (var u = 0; u < undeclared.length; u++) {
+      console.log('  ⚠ NO COVERAGE LINE  ' + undeclared[u] + ' — ran green but declared nothing; a green you cannot audit.');
+    }
+    console.log('    (a net that declares no coverage and a net that does not exist look identical to the gate.)');
+  }
+
+  function union(key) {
+    var set = {};
+    netDeclarations.forEach(function (d) { if (d.ran && d.decl) d.decl[key].forEach(function (v) { set[v] = true; }); });
+    return Object.keys(set).sort();
+  }
+  function axisReport(label, universe, declared, loudPrefix) {
+    var untouched = universe.filter(function (x) { return declared.indexOf(x) === -1; });
+    console.log('');
+    console.log('  ' + label + ' — product universe: ' + (universe.length ? universe.join(', ') : '(none derived)'));
+    console.log('    exercised by nets: ' + (declared.length ? declared.join(', ') : '(none)'));
+    if (untouched.length) console.log('    ' + loudPrefix + untouched.join(', '));
+  }
+  axisReport('MODES', deriveProductModes(), union('modes'), '>>> MODES NOT EXERCISED: ');
+  // ROLES is MANDATORY (leader): a host-only green is silent about half the network contract — the
+  // client's own predicted/reconciled path never ran. Today no net declares EITHER role, so both are
+  // named; once the tier-2 FFA nets declare ROLES=[host], the leader's target line stands alone:
+  // ">>> NETWORK ROLE NOT EXERCISED: client".
+  axisReport('ROLES (network)', deriveNetworkRoles(), union('roles'), '>>> NETWORK ROLE NOT EXERCISED: ');
+  axisReport('HEROES', deriveHeroIds(), union('heroes'), '>>> HEROES NOT EXERCISED: ');
+  axisReport('MAPS', deriveMapNames(), union('maps'), '>>> MAPS NOT EXERCISED: ');
+  if (coverageDeclViolations.length) {
+    console.log('');
+    console.log('  🔴 FABRICATED DECLARATION(S) — a typed line claiming coverage the product cannot have (fails the run):');
+    coverageDeclViolations.forEach(function (v) {
+      console.log('     ' + v.path + ' declares ' + v.axis.toUpperCase() + ' "' + v.val + '" — not a real ' + COVERAGE_AXIS_SINGULAR[v.axis] + '. Emit the line from the run, do not type it.');
+    });
+  }
+  console.log('');
+}
+
+function printCoverageInventory() {
+  console.log('── Coverage inventory ──');
+  console.log('  A green with no inventory is a green you cannot audit.\n');
+  var did = coverage.filter(function (c) { return c.exercised; });
+  var didnt = coverage.filter(function (c) { return !c.exercised; });
+  for (var i = 0; i < did.length; i++) {
+    console.log('  exercised      ' + did[i].system + (did[i].detail ? ' — ' + did[i].detail : ''));
+  }
+  for (var j = 0; j < didnt.length; j++) {
+    console.log('  NOT EXERCISED  ' + didnt[j].system + (didnt[j].detail ? ' — ' + didnt[j].detail : ''));
+  }
+  if (didnt.length) {
+    console.log('\n  ⚠ ' + didnt.length + ' system(s) NOT EXERCISED — this suite is green ONLY about the exercised set above.');
+    console.log('    NOT EXERCISED is not a pass; it is a question nobody asked. The frame-one crash lived here.');
+  }
+  console.log('');
+  // Standard 39: derive the product's mode × match-flag vocabulary and flag what no net touches.
+  printCoverageAbsenceGrep();
+  console.log('');
+  // The aggregator: consume the nets' OWN self-declared COVERAGE lines and diff against the product.
+  printCoverageAggregator();
+}
+
 // ── Section F: main() ──
 
 async function main() {
@@ -1251,9 +1539,47 @@ async function main() {
   tier1Errors += registryErrors;
   console.log('  Effect registry: hero ability/modifier/passive ids resolve' + (registryErrors ? ', ' + registryErrors + ' error(s)' : ' OK'));
 
+  // Tier-1 class-purity: a tier-1 net that grows a clock API is no longer load-immune (worker-4's rule).
+  errorsBefore = errors.length;
+  checkTier1NetClockPurity();
+  var clockErrors = errors.length - errorsBefore;
+  tier1Checks++;
+  tier1Errors += clockErrors;
+  console.log('  Tier-1 net purity: no wall-clock APIs in pure-Node nets' + (clockErrors ? ', ' + clockErrors + ' error(s)' : ' OK'));
+
+  // Run the committed tier-1 nets (worker-3 physics contract + worker-4 input). Pure Node, sub-second,
+  // load-immune — they run in tier-1 even under --tier1. Explicit paths, trust exit codes.
+  errorsBefore = errors.length;
+  var t1results = {};
+  for (var t1 = 0; t1 < TIER1_NET_SUITES.length; t1++) {
+    tier1Checks++;
+    var t1res = runCommittedSuite(TIER1_NET_SUITES[t1], 'tier1-net', 'committed tier-1 net (pure Node, load-immune)');
+    t1results[TIER1_NET_SUITES[t1]] = t1res.ok;
+    netDeclarations.push({ path: TIER1_NET_SUITES[t1], ran: t1res.ran, ok: t1res.ok, decl: t1res.coverage });
+    console.log('  Net ' + TIER1_NET_SUITES[t1] + ': ' + (t1res.ok ? (t1res.summary || 'OK') : t1res.summary));
+  }
+  // Over-claim guard: a declared COVERAGE value the product cannot have is a fabricated (typed, not
+  // emitted) line and fails the run. Counted into tier1Errors via the same errorsBefore window.
+  checkCoverageDeclarations();
+  tier1Errors += (errors.length - errorsBefore);
+
+  // Coverage inventory — what the tier-1 nets actually exercised.
+  var physicsGreen = t1results['tests/physics-collision.test.js'] && t1results['tests/physics-invariants.test.js'] && t1results['tests/physics-pointclear.test.js'];
+  recordCoverage('physics engine contract (collision / invariants / point-clear)', physicsGreen, 'worker-3 vm suites over real physics.js');
+  recordCoverage('input keymap parsing / sparse-delta format', t1results['test-input.js'], 'worker-4 test-input.js (vm)');
+
   console.log('');
 
   if (tier1Only) {
+    // On --tier1 the whole browser tier is skipped: everything it would have exercised is, honestly,
+    // NOT exercised this run. Say so — a green --tier1 must not read as "the game is fine".
+    recordCoverage('FFA multiplayer mode (host tick + bots)', false, 'tier-2 only; not run under --tier1');
+    recordCoverage('Training Range (per-hero fire + abilities)', false, 'tier-2 only; not run under --tier1');
+    recordCoverage('hero roster driven in a live game', false, 'tier-2 only; not run under --tier1');
+    recordCoverage('scene / overlay cleanup on exit', false, 'tier-2 only; not run under --tier1');
+    recordCoverage('pointer lock', false, 'no net exercises it');
+    recordCoverage('HUD / scoreboard', false, 'no net exercises it');
+    printCoverageInventory();
     printResults(tier1Errors, 0, startTime);
     process.exit(tier1Errors > 0 ? 1 : 0);
     return;
@@ -1294,11 +1620,13 @@ async function main() {
       } catch (e) { return null; }
     }).filter(Boolean);
 
+    recordCoverage('Training Range (per-hero fire + abilities)', heroIds.length > 0, heroIds.length + ' hero(es) available');
     // Test each hero
     for (var hi = 0; hi < heroIds.length; hi++) {
       var hid = heroIds[hi];
       tier2Checks++;
       var result = await testHero(page, collectedErrors, hid);
+      recordCoverage('hero driven in a live game: ' + hid, result.ok, 'Training Range fire + abilities');
       if (result.ok) {
         console.log('  Hero ' + hid + ': fire + abilities OK');
       } else {
@@ -1326,6 +1654,7 @@ async function main() {
     tier2Checks++;
     console.log('');
     var ffaResult = await testFFABoot(browser, port);
+    recordCoverage('FFA multiplayer mode (host tick + AI bot)', ffaResult.ok, 'boot + 60 frames with 1 bot');
     if (ffaResult.ok) {
       console.log('  FFA boot: host + AI bot survived 60 frames OK');
     } else {
@@ -1564,7 +1893,13 @@ async function main() {
     }
   }
 
+  // Systems no net exercises today — stated so a green can be audited, not just trusted.
+  recordCoverage('pointer lock', false, 'no net exercises it (also the source of a benign boot pageerror)');
+  recordCoverage('HUD / scoreboard / kill feed', false, 'no net exercises it');
+  recordCoverage('settings / input-remap UI', false, 'no net exercises it');
+
   console.log('');
+  printCoverageInventory();
   printResults(tier1Errors, tier2Errors, startTime);
   process.exit((tier1Errors + tier2Errors) > 0 ? 1 : 0);
 }
