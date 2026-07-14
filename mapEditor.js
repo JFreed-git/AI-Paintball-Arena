@@ -119,6 +119,9 @@
 
   // Spawn team colors (numeric: 0=none, 1-4=teams)
   var SPAWN_COLORS = { 0: 0xffd700, 1: 0xff4444, 2: 0x4488ff, 3: 0x44cc44, 4: 0xff8800 };
+  var SPAWN_ARROW_LEN = 2.6;      // shaft length of the facing arrow
+  var SPAWN_FACING_SNAP = 5;      // degrees; hold Shift while turning for 45
+  var isRotatingSpawn = false;
   var SPAWN_MODES = ['ffa', 'tdm', 'ctf'];
   var _currentSpawnMode = 'ffa';
 
@@ -324,6 +327,19 @@
     partner.position = srcData.position.slice();
     if (axis === 'z') partner.position[2] = -srcData.position[2];
     else if (axis === 'x') partner.position[0] = -srcData.position[0];
+
+    // Mirror the FACING too, and reflect it rather than copying it.
+    //
+    // This is the bug the whole feature exists to fix, so the editor must not
+    // recreate it: a mirrored map reflects position and — until now — had no
+    // facing to reflect, so both partners kept yaw 0 and exactly one team ended
+    // up staring out of the arena. Copying the facing verbatim would do the same
+    // thing; only reflecting it points both partners INTO the map.
+    if (Object.prototype.hasOwnProperty.call(srcData, 'facing')) {
+      partner.facing = window.mirrorFacing
+        ? window.mirrorFacing(srcData.facing, axis)
+        : srcData.facing;
+    }
   }
 
   function syncSpawnQuadGroup(srcData) {
@@ -628,10 +644,58 @@
       var ring = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.8, 32), ringMat);
       ring.rotation.x = -Math.PI / 2;
       group.add(ring);
+
+      // ── Facing arrow + rotate handle ──
+      // The arrow is the point of the task, not decoration: the operator is going
+      // to eyeball 20+ spawns and turn each one, and a number in a box does not
+      // tell you that a spawn stares at a wall 2.5m away. It must be visible from
+      // the overhead camera they author in.
+      //
+      // Local -Z is forward (yaw 0 faces -Z, matching the engine), so the arrow is
+      // built pointing -Z and the whole group is turned by the spawn's facing.
+      var dirMat = new THREE.MeshBasicMaterial({ color: color });
+      var shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, SPAWN_ARROW_LEN, 8), dirMat);
+      shaft.rotation.x = -Math.PI / 2;          // +Y -> -Z
+      shaft.position.z = -SPAWN_ARROW_LEN / 2;
+      group.add(shaft);
+
+      var head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.1, 12), dirMat);
+      head.rotation.x = -Math.PI / 2;
+      head.position.z = -(SPAWN_ARROW_LEN + 0.55);
+      group.add(head);
+
+      // The grab handle. Dragging THIS turns the spawn; dragging the ring moves it.
+      // Two verbs, two things to grab — no modifier key to remember, because a
+      // modifier is a thing the operator has to be told and this has to be
+      // discoverable by looking at it.
+      var handle = new THREE.Mesh(
+        new THREE.SphereGeometry(0.62, 12, 10),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      handle.position.z = -(SPAWN_ARROW_LEN + 1.4);
+      handle.userData.spawnRotateHandle = true;
+      group.add(handle);
+
       group.position.set(sp.position[0], -0.94, sp.position[2]);
+      group.rotation.y = window.spawnFacingRadians
+        ? window.spawnFacingRadians(sp)
+        : ((sp.facing || 0) * Math.PI / 180);
       group.name = 'EditorGroup';
       editorScene.add(group);
       spawnEntries.push({ mesh: group, data: sp });
+    }
+  }
+
+  // Re-point every spawn marker from its own data. Cheap (a rotation per marker,
+  // no geometry rebuilt), and it is what keeps a mirrored partner's arrow honest
+  // when you turn its twin.
+  function refreshSpawnFacingVisuals() {
+    for (var i = 0; i < spawnEntries.length; i++) {
+      var e = spawnEntries[i];
+      if (!e.mesh || !e.data) continue;
+      e.mesh.rotation.y = window.spawnFacingRadians
+        ? window.spawnFacingRadians(e.data)
+        : ((e.data.facing || 0) * Math.PI / 180);
     }
   }
 
@@ -1629,6 +1693,13 @@
     document.getElementById('epropRotRow').style.display = 'none';
     document.getElementById('epropSpawnTeamRow').style.display = '';
     document.getElementById('epropSpawnTeam').value = data.team || 0;
+    var facingRow = document.getElementById('epropSpawnFacingRow');
+    if (facingRow) {
+      facingRow.style.display = '';
+      // Absent means 0 — show the 0 rather than an empty box, because a blank
+      // field reads as "unset/unknown" when the spawn is in fact firmly facing -Z.
+      document.getElementById('epropSpawnFacing').value = Math.round(data.facing || 0);
+    }
     document.getElementById('epropMirror').style.display = '';
     hideBotRows();
   }
@@ -1749,7 +1820,15 @@
       sp.position[2] = parseFloat(document.getElementById('epropZ').value) || 0;
       var teamSel = document.getElementById('epropSpawnTeam');
       if (teamSel) sp.team = parseInt(teamSel.value, 10) || 0;
-      // Sync linked spawn positions (but NOT team)
+      var facingIn = document.getElementById('epropSpawnFacing');
+      if (facingIn) {
+        var fdeg = parseFloat(facingIn.value);
+        if (!isFinite(fdeg)) fdeg = 0;
+        fdeg = fdeg % 360;
+        if (fdeg < 0) fdeg += 360;
+        sp.facing = fdeg;
+      }
+      // Sync linked spawn positions and facing (but NOT team)
       syncAllLinkedSpawns(sp);
       rebuildSpawnMeshes();
       // Re-select the spawn after rebuild
@@ -2522,9 +2601,13 @@
     var spawnMeshArr = spawnEntries.map(function (e) { return e.mesh; });
     var spawnHits = raycaster.intersectObjects(spawnMeshArr, true);
     if (spawnHits.length > 0) {
+      var hitObj = spawnHits[0].object;
+      // The white ball at the arrow tip is the ROTATE grab; anything else on the
+      // spawn group is the MOVE grab.
+      var grabbedHandle = !!(hitObj.userData && hitObj.userData.spawnRotateHandle);
       for (var si = 0; si < spawnEntries.length; si++) {
-        if (spawnEntries[si].mesh === spawnHits[0].object || isDescendant(spawnHits[0].object, spawnEntries[si].mesh)) {
-          return { spawnEntry: spawnEntries[si] };
+        if (spawnEntries[si].mesh === hitObj || isDescendant(hitObj, spawnEntries[si].mesh)) {
+          return { spawnEntry: spawnEntries[si], rotateHandle: grabbedHandle };
         }
       }
     }
@@ -2802,10 +2885,16 @@
       } else if (hit && hit.spawnEntry) {
         pushUndo();
         selectSpawnEntry(hit.spawnEntry);
-        isDragging = true;
-        dragObjStart.set(hit.spawnEntry.mesh.position.x, hit.spawnEntry.mesh.position.y, hit.spawnEntry.mesh.position.z);
-        var gp = getGroundPoint(e);
-        if (gp) dragGroundStart.copy(gp);
+        if (hit.rotateHandle) {
+          // Turning, not moving. Kept off `isDragging` so the move path can't also
+          // run and drag the spawn out from under the cursor while it turns.
+          isRotatingSpawn = true;
+        } else {
+          isDragging = true;
+          dragObjStart.set(hit.spawnEntry.mesh.position.x, hit.spawnEntry.mesh.position.y, hit.spawnEntry.mesh.position.z);
+          var gp = getGroundPoint(e);
+          if (gp) dragGroundStart.copy(gp);
+        }
         dragStart.set(e.clientX, e.clientY);
       } else if (hit && hit.obj) {
         if (e.shiftKey) {
@@ -2872,6 +2961,35 @@
 
     if (isResizing) {
       updateResize(e);
+      return;
+    }
+
+    // Turning a spawn: it points AT THE CURSOR. Not a drag-delta, not a scrub —
+    // the operator asked to "point it with the mouse", so the arrow goes where the
+    // mouse is and what you see is what gets saved.
+    if (isRotatingSpawn && selectedSpawnEntry) {
+      var gpR = getGroundPoint(e);
+      if (!gpR) return;
+      var sd = selectedSpawnEntry.data;
+      var rdx = gpR.x - sd.position[0];
+      var rdz = gpR.z - sd.position[2];
+      if (rdx * rdx + rdz * rdz < 0.04) return;   // cursor on the spawn: no direction to read
+
+      // forward(yaw) = (-sin yaw, -cos yaw)  =>  yaw = atan2(-dx, -dz)
+      var deg = Math.atan2(-rdx, -rdz) * 180 / Math.PI;
+      var step = e.shiftKey ? 45 : SPAWN_FACING_SNAP;
+      deg = Math.round(deg / step) * step;
+      deg = deg % 360;
+      if (deg < 0) deg += 360;
+
+      sd.facing = deg;
+      syncAllLinkedSpawns(sd);
+      selectedSpawnEntry.mesh.rotation.y = deg * Math.PI / 180;
+      // Mirrored partners turn too, so re-render every marker rather than just this
+      // one — otherwise the partner's arrow silently disagrees with its own data.
+      refreshSpawnFacingVisuals();
+      refreshSelectionVisuals();
+      showSpawnPropsPanel(sd);
       return;
     }
 
@@ -2989,6 +3107,7 @@
     }
     if (isResizing) { endResize(); return; }
     if (isDragging) { isDragging = false; multiDragStarts = []; }
+    if (isRotatingSpawn) { isRotatingSpawn = false; }
   }
 
   function onWheel(e) {

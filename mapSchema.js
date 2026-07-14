@@ -119,6 +119,62 @@
       if (Object.prototype.hasOwnProperty.call(sp, k)) out[k] = sp[k];
     }
     out.team = _convertTeamToNumber(sp.team);
+    // `facing` is deliberately NOT touched here, and both halves of that matter:
+    //
+    //   Not DEFAULTED to 0, because normalizeSpawns runs on every editor save —
+    //   writing `facing: 0` into every spawn would migrate all six shipped maps
+    //   the first time anyone saved any one of them. Absent must stay absent.
+    //
+    //   Not COERCED either. An earlier version of this coerced a non-numeric
+    //   facing to 0 right here, and that silently destroyed the validator's
+    //   ability to report it: validateMap() normalises BEFORE it checks
+    //   (see `byMode` below), so it only ever saw the laundered 0 and its
+    //   spawn.facing check could never fire on any input. The red arm caught it.
+    //   The value is interpreted exactly once, at the boundary, in
+    //   spawnFacingRadians() — which defaults anything non-numeric to 0, so the
+    //   runtime is safe whatever the file says, and the validator still gets to
+    //   see what the file actually said.
+    return out;
+  }
+
+  // The ONE conversion from a spawn's stored `facing` to an engine yaw.
+  //
+  // Stored in DEGREES, matching `object.rotation` in this same format
+  // (mapFormat.js: `var rotY = (obj.rotation || 0) * Math.PI / 180`). Absent
+  // means 0, which is the hardcoded yaw the game already spawns everyone at —
+  // so every existing map keeps its current behaviour with no migration.
+  //
+  // Yaw 0 faces -Z. Forward is (-sin(yaw), 0, -cos(yaw)), matching the engine's
+  // default `forward = (0, 0, -1)` in modeFFA.js.
+  //
+  // Callers must use THIS rather than writing their own `* Math.PI / 180`. Two
+  // copies of a conversion is task 069 (the FOV bounds), which is a live bug in
+  // this repo right now: crosshair.js owns the numbers and menuNavigation.js
+  // re-implements them from memory, and nothing makes them agree.
+  function spawnFacingRadians(sp) {
+    if (!sp) return 0;
+    var deg = isFiniteNum(sp.facing) ? Number(sp.facing) : 0;
+    return deg * Math.PI / 180;
+  }
+
+  // Reflect a facing across the same axis the editor reflects a POSITION across
+  // (mapEditor.js syncSpawnMirrorPartner: 'z' negates position[2], 'x' negates
+  // position[0]).
+  //
+  // This is the arithmetic the format was missing, and it is the whole reason the
+  // wall-facing bug is one-sided: a mirrored map reflects `position` and has never
+  // had a facing to reflect, so on a symmetric map every spawn keeps yaw 0 and
+  // exactly one team ends up pointing out of the arena. Mirroring the position
+  // without mirroring the direction is what MAKES the mirror unfair.
+  //
+  // forward(yaw) = (-sin yaw, -cos yaw), so:
+  //   negate z  ->  (dx, -dz)  ->  yaw' = 180 - yaw
+  //   negate x  ->  (-dx, dz)  ->  yaw' = -yaw
+  function mirrorFacing(deg, axis) {
+    var d = isFiniteNum(deg) ? Number(deg) : 0;
+    var out = (axis === 'x') ? -d : (180 - d);
+    out = out % 360;
+    if (out < 0) out += 360;
     return out;
   }
 
@@ -562,6 +618,15 @@
             ') position must be 3 finite numbers', { mode: mode, spawnId: sLabel });
           continue;
         }
+        // `facing` is optional (absent means 0). But a facing that is PRESENT and
+        // non-numeric is worse than one that is missing: spawnFacingRadians()
+        // silently coerces it to 0, so a typo like "facing": "90" would point the
+        // spawn at the -Z wall and look exactly like a spawn nobody had turned yet.
+        if (Object.prototype.hasOwnProperty.call(sp, 'facing') && !isFiniteNum(sp.facing)) {
+          err('spawn.facing', 'Spawn ' + sLabel + ' (' + mode + ') has a non-numeric facing (' +
+            JSON.stringify(sp.facing) + '); facing is in degrees, and absent means 0',
+            { mode: mode, spawnId: sLabel });
+        }
         if (sp.id != null) {
           if (seenSpawnIds[sp.id]) {
             err('spawn.id.duplicate', 'Duplicate spawn id "' + sp.id + '" in mode ' + mode,
@@ -658,6 +723,8 @@
   var MapSchema = {
     validateMap: validateMap,
     normalizeSpawns: normalizeSpawns,
+    spawnFacingRadians: spawnFacingRadians,
+    mirrorFacing: mirrorFacing,
     collidersForObject: collidersForObject,
     perimeterColliders: perimeterColliders,
     spawnIsEmbedded: spawnIsEmbedded,
@@ -668,6 +735,12 @@
   };
 
   // Dual export: browser (window.*, per project convention) and Node (validate.js).
-  if (typeof window !== 'undefined') window.MapSchema = MapSchema;
+  if (typeof window !== 'undefined') {
+    window.MapSchema = MapSchema;
+    // Bare aliases so mapEditor.js / the game can call these without reaching
+    // through MapSchema, matching how normalizeSpawns is already used.
+    window.spawnFacingRadians = spawnFacingRadians;
+    window.mirrorFacing = mirrorFacing;
+  }
   if (typeof module !== 'undefined' && module.exports) module.exports = MapSchema;
 })();
