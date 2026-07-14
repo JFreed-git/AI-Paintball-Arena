@@ -32,20 +32,26 @@
  * (Crew standard: a weak assertion is worse than no assertion — it certifies the bug
  * as fixed. So these measure real distances against the engine, not "did it return something".)
  *
- * SERVER IDENTITY: this harness connects to an already-running server on :3000. A stale
- * server from a different tree would silently produce a false result, so boot() asserts the
- * page it loaded is a 066+ tree (window.isPointClear present) and FAILS LOUD otherwise. The
- * A/B controls (red on 1dc4ed2, green on the re-cut) are run in one shell block that kills
- * every :3000 server, starts THIS tree, proves identity by served content, tests, then kills.
+ * PORTABLE BY CONSTRUCTION (so task 070 can wire it as `node <file>`): this harness SPAWNS
+ * its own server on a free ephemeral port from THIS directory's server.js and kills it on
+ * exit — it does not depend on an external :3000 server, which was the stale-tree false-green
+ * hazard. It trusts the child only once the child prints its OWN sentinel line naming the
+ * port we asked for (the same signal worker-8/054 hardened startServer around), so a squatter
+ * or a foreign process can't be mistaken for our server. If the runner would rather provide a
+ * server, set TEST_URL and no child is spawned. Exit code is the contract: non-zero = failure.
  *
- * Usage: /opt/homebrew/bin/node server.js   (in another shell)
- *        /opt/homebrew/bin/node test-ffa-spawns.js
+ * Usage: /opt/homebrew/bin/node test-ffa-spawns.js        (self-boots a server)
+ *        TEST_URL=http://localhost:3000 node test-ffa-spawns.js   (use a running server)
  */
 
 const puppeteer = require('puppeteer');
+const { spawn } = require('child_process');
+const net = require('net');
+const path = require('path');
 
-const URL = 'http://localhost:3000';
 const RESULTS = [];
+let SERVER_URL = null;    // set in main(): either TEST_URL or our self-booted ephemeral server
+let serverChild = null;   // the spawned server, killed on exit
 
 // Two players closer than this at spawn are, for practical purposes, inside each other.
 const MIN_SEPARATION = 2.0;
@@ -55,20 +61,76 @@ function pass(t, d) { RESULTS.push({ t, ok: true }); log(`  PASS: ${t}${d ? ' �
 function fail(t, d) { RESULTS.push({ t, ok: false }); log(`  FAIL: ${t}${d ? ' — ' + d : ''}`); }
 function check(c, t, d) { c ? pass(t, d) : fail(t, d); }
 
+// Ask the OS for a free port by binding :0, then handing the number back. Small TOCTOU
+// window before the server grabs it, but this runs alone and it beats guessing a port.
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+// Spawn THIS directory's server.js on `port` and resolve only when the child prints its own
+// sentinel line naming that exact port. A generic 'listening' or a squatter cannot satisfy
+// it (worker-8/054's rule). Rejects loudly if the child exits early or never reports.
+function startServer(port) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
+      cwd: __dirname,
+      env: Object.assign({}, process.env, { PORT: String(port) }),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let settled = false;
+    const onExit = (code) => {
+      if (!settled) { settled = true; reject(new Error('server.js exited early (code ' + code + ') before it was listening')); }
+    };
+    child.on('exit', onExit);
+    const timer = setTimeout(() => {
+      if (!settled) { settled = true; try { child.kill('SIGKILL'); } catch (e) {} reject(new Error('server.js did not report listening on :' + port + ' within 8s')); }
+    }, 8000);
+    child.stdout.on('data', (d) => {
+      const s = d.toString();
+      if (!settled && s.includes('LAN server listening at') && s.includes(':' + port)) {
+        settled = true; clearTimeout(timer); child.removeListener('exit', onExit); resolve(child);
+      }
+    });
+  });
+}
+
+// Kill the child on EVERY exit path — including process.exit() below — or it lingers and
+// becomes the next run's contaminating server.
+process.on('exit', () => { if (serverChild) { try { serverChild.kill('SIGKILL'); } catch (e) {} } });
+
 async function boot(page) {
-  await page.goto(URL, { waitUntil: 'networkidle2' });
+  await page.goto(SERVER_URL, { waitUntil: 'networkidle2' });
   await page.waitForFunction(() => typeof window.startFFAHost === 'function');
   // Served-identity guard: refuse to run against a tree that predates the engine predicate.
-  // A stale :3000 server from another checkout is the classic false result — catch it here,
-  // loudly, instead of producing spawn numbers from the wrong code.
+  // Self-boot already makes the tree ours by construction, but this still catches a build
+  // that somehow lacks the engine predicate, loudly, instead of producing spawn numbers
+  // from the wrong code.
   const hasEngine = await page.evaluate(() => typeof window.isPointClear === 'function');
   if (!hasEngine) {
-    log('  FATAL: connected server has no window.isPointClear — wrong/stale tree on :3000.');
+    log('  FATAL: served page has no window.isPointClear — wrong/stale tree.');
     process.exit(2);
   }
 }
 
 async function main() {
+  // Bring our own server unless the runner handed us one via TEST_URL.
+  if (process.env.TEST_URL) {
+    SERVER_URL = process.env.TEST_URL;
+    log('Using provided server: ' + SERVER_URL);
+  } else {
+    const port = await getFreePort();
+    serverChild = await startServer(port);
+    SERVER_URL = 'http://localhost:' + port;
+    log('Self-booted server on ' + SERVER_URL);
+  }
+
   const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
   const page = await browser.newPage();
   page.on('pageerror', (e) => log('  PAGE_ERROR: ' + e.message));
@@ -190,6 +252,7 @@ async function main() {
     `nearest living player ${rs.nearest === Infinity ? 'n/a' : rs.nearest.toFixed(2) + 'm'} away; need >= ${MIN_SEPARATION}m`);
 
   await browser.close();
+  if (serverChild) { try { serverChild.kill('SIGKILL'); } catch (e) {} serverChild = null; }
 
   const failed = RESULTS.filter((r) => !r.ok);
   log('');
