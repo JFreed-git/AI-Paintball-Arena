@@ -482,6 +482,24 @@ function checkMapSchemaSelfTests() {
     });
   }
 
+  // Authoring spawns for a mode the GAME CANNOT PLAY. The menu derives its mode list
+  // from the spawn keys, so this puts an unplayable option in front of the player.
+  cases++;
+  var deadMode = baseMap();
+  deadMode.spawns.ctf = [
+    { id: 'c1', position: [-15, 0, -15], team: 1 },
+    { id: 'c2', position: [-15, 0, 15], team: 2 }
+  ];
+  if (!MapSchema.validateMap(deadMode).errors.some(function (e) { return e.code === 'spawns.mode.unplayable'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'ctf spawns were not flagged as an unplayable mode',
+      expected: 'spawns.mode.unplayable',
+      found: '(no error — the menu would offer "Capture the Flag" for a mode modeFFA has never heard of)',
+      hint: 'menuNavigation:286 derives supportedModes from Object.keys(normalizeSpawns(spawns)).'
+    });
+  }
+
   // ...and the all-team-0 case must NOT fire: every spawn open to anyone strands nobody.
   cases++;
   var neutral = baseMap();

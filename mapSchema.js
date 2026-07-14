@@ -77,7 +77,14 @@
   }
 
   var KNOWN_TYPES = ['box', 'cylinder', 'halfCylinder', 'sphere', 'ramp', 'wedge', 'lshape', 'arch'];
+  // Modes the map FORMAT can express — the editor authors all three.
   var KNOWN_MODES = ['ffa', 'tdm', 'ctf'];
+
+  // Modes the GAME can actually PLAY. Traced, not assumed: `grep -c ctf modeFFA.js` -> 0.
+  // state.mode is only ever 'ffa' or 'tdm'. There is no flag entity, no capture logic and
+  // no ctf scoring anywhere in the repo. 'ctf' is an AUTHORING CATEGORY and a MENU LABEL
+  // with no game behind it.
+  var PLAYABLE_MODES = ['ffa', 'tdm'];
 
   // Two spawns closer than this are effectively the same point — players
   // materialise inside one another. This is the "players spawned in the same
@@ -642,7 +649,32 @@
       // list. So this is the ONLY way the team filter can put someone on the wrong side,
       // and nothing checked it. It is a property of the DATA, so tier-1 can gate it: no
       // browser, no match, sub-second.
-      if (mode === 'tdm' || mode === 'ctf') {
+      // ── AUTHORING A MODE THE GAME CANNOT PLAY PUTS IT IN THE OPERATOR'S MENU ──
+      //
+      // The menu does not read a mode list. It DERIVES one from the spawn keys:
+      //
+      //   menuNavigation.js:286
+      //     supportedModes: mapData.supportedModes ? mapData.supportedModes
+      //                   : Object.keys(normalizeSpawns(mapData.spawns))
+      //
+      // So authoring ctf spawns in the editor -> 'ctf' appears in supportedModes ->
+      // the menu offers "Capture the Flag" -> the player picks it -> modeFFA receives
+      // mode='ctf', WHICH IT HAS NEVER HEARD OF (zero hits; state.mode is only ffa|tdm).
+      // There is no flag, nothing to capture, and no capture logic anywhere in the repo.
+      //
+      // The editor offers ctf as a spawn category (mapEditor SPAWN_MODES), so this is a
+      // trap the map author walks into by using the tool as designed. Catch it at author
+      // time — it is pure data, so tier-1 sees it with no browser.
+      if (PLAYABLE_MODES.indexOf(mode) === -1) {
+        err('spawns.mode.unplayable', 'Mode ' + mode + ' has spawns, but the GAME CANNOT PLAY IT — ' +
+          'modeFFA only knows ffa and tdm (no flag entity, no capture logic). The menu derives its ' +
+          'mode list from these spawn keys, so authoring them puts an unplayable "' + mode +
+          '" option in front of the player', { mode: mode });
+      }
+
+      // Team-mode spawn coverage. Scoped to the modes the game actually RUNS: the
+      // fallback below is a modeFFA behaviour, and modeFFA never sees ctf.
+      if (mode === 'tdm') {
         var teamsSeen = Object.create(null);
         var anyTeamed = false;
         for (var ti = 0; ti < list.length; ti++) {
