@@ -243,16 +243,27 @@
     // --- Ramp & Wedge: staircase approximation ---
     // Both use the same right-triangle ExtrudeGeometry. Staircase steps allow
     // walking up the slope while blocking side/back entry.
-    // Step count is dynamic: ceil(height / MAX_STEP_HEIGHT) so each step delta
-    // is at most 0.3m. The grounded Y-skip in resolveCollisions3D (feetY +
+    // Step count is dynamic: ceil(height / MAX_STEP_HEIGHT), so each step delta is
+    // at most one step-height. The grounded Y-skip in resolveCollisions3D (feetY +
     // MAX_STEP_HEIGHT >= box.max.y) lets players ascend smoothly.
     // No back wall — the tallest step blocks the steep face, and removing the
     // wall lets players transition smoothly onto adjacent blocks at the top.
+    //
+    // This reads MAX_STEP_HEIGHT straight from physics.js and THROWS if it is not
+    // there. It used to fall back to a literal 0.3. That fallback never fired (in
+    // index.html physics.js always loads first) and was still harmful: a plausible,
+    // never-executed copy of an engine constant is not dead code, it is a TEMPLATE —
+    // two separate workers read a `|| 0.3` out of physics.js this week and built the
+    // wrong player radius on top of it. Silently reshaping every ramp's collider off
+    // a stale guess is worse than refusing to build.
     if (obj.type === 'ramp' || obj.type === 'wedge') {
       var rsx = obj.size[0], rsy = obj.size[1], rsz = obj.size[2];
       var result = [];
-      var maxStep = (typeof window.MAX_STEP_HEIGHT === 'number') ? window.MAX_STEP_HEIGHT : 0.3;
-      var N = Math.max(5, Math.ceil(rsy / maxStep));
+      if (typeof window.MAX_STEP_HEIGHT !== 'number') {
+        throw new Error('mapFormat: physics.js MAX_STEP_HEIGHT is missing — cannot build ramp colliders. ' +
+          'physics.js must load before mapFormat.js.');
+      }
+      var N = Math.max(5, Math.ceil(rsy / window.MAX_STEP_HEIGHT));
 
       for (var i = 0; i < N; i++) {
         var stepHeight = rsy * (N - i - 1) / N;

@@ -8,22 +8,27 @@
  * fall back to hardcoded spawn points that sit INSIDE solid geometry. Players
  * spawned in a wall. See .agent-hub/tasks/archive/2026-07-13/task-044-result.md.
  *
- * The fix has to be checkable without a browser, so this module is deliberately
- * pure arithmetic: no THREE, no DOM, no window. That lets validate.js require()
- * it and check every map in maps/ during --tier1 (<1s, no Puppeteer).
+ * The fix has to be checkable without a browser, so this module carries no THREE
+ * and no DOM. That lets validate.js require() it and check every map in maps/
+ * during --tier1 (<1s, no Puppeteer).
  *
- * It is the single source of truth for two things:
- *   1. normalizeSpawns()  — mapFormat.js delegates to it (was duplicated logic)
- *   2. collidersForObject() — a pure port of mapFormat.js computeColliderForMesh
+ * ── IT DOES NOT DECIDE WHAT IS SOLID. IT ASKS. ─────────────────────────────
+ * "Is a player at (x,z) inside a wall?" is answered by physics.js isPointClear()
+ * — the engine that actually moves players. This module owns no player radius, no
+ * eye height, no floor constant, and no collision predicate. It used to own all
+ * four, and they were wrong, and it certified broken maps while showing green.
+ * See the comment on engine() below for the full autopsy.
  *
- * ── THE COUPLING THAT MATTERS ──────────────────────────────────────────────
- * collidersForObject() must stay in agreement with mapFormat.js's
- * computeColliderForMesh() + buildArenaFromMap()'s mesh placement. If they
- * drift, this validator LIES — it would pass a map whose spawns are actually
- * inside geometry, which is the exact bug it exists to prevent.
- * validate.js tier-2 cross-checks the two implementations against each other in
- * a real browser (checkColliderParity) precisely so drift cannot go unnoticed.
- * If you change collider math in mapFormat.js, change it here too.
+ * ── THE ONE COPY THAT REMAINS, AND HOW IT IS PINNED ────────────────────────
+ * collidersForObject() derives an object's colliders from pure map data. The real
+ * builder (mapFormat.js computeColliderForMesh) derives them from a THREE mesh, so
+ * it cannot run in Node — this is the one thing that could not be delegated away,
+ * and it is therefore the one place this file can still drift from the game.
+ *
+ * It is not left on trust: validate.js tier-2 (checkColliderParity) builds every
+ * arena in a REAL browser through the REAL builder and compares the result to this
+ * function, collider for collider. That test is the only thing standing between
+ * this file and the class of bug it exists to prevent. Do not weaken it.
  *
  * Isolation: IIFE, dual-exported to `window.MapSchema` (browser) and
  * `module.exports` (Node), per the project's module convention.
@@ -31,28 +36,45 @@
 (function () {
   'use strict';
 
-  // Mirrors physics.js / the real entities. Kept as literals because this module
-  // must load in Node, where physics.js (a browser IIFE) cannot.
+  // ── THE ENGINE, OR NOTHING ────────────────────────────────────────────────
+  // This module owns NO physics constants and NO copy of "is this point solid".
+  // It asks physics.js, which is the only authority.
   //
-  // These are NOT free parameters — they are a copy of the engine's, and if they
-  // drift this validator silently starts certifying broken maps. validate.js
-  // tier-2 asserts each one against the LIVE engine value (checkConstantParity).
-  var GROUND_Y = -1;         // physics.js:40
-  var EYE_HEIGHT = 2.0;      // physics.js:43
-  var MAX_STEP_HEIGHT = 0.3; // physics.js:44
-
-  // The player's collision radius. The authority is the ENTITY, not physics.js:
-  // player.js:68 (`this.radius = opts.radius || 0.5`), aiOpponent.js:59,
-  // trainingBot.js:52, modeFFA.js:21 — every real entity is 0.5.
+  // It used to own both, and that is what made it a liability. An earlier version
+  // declared PLAYER_RADIUS = 0.3 (copied from a never-firing fallback in
+  // physics.js, which modelled the map editor's fly-camera, not the player) against
+  // the engine's real 0.5. The result was a 0.2m ring around every collider where a
+  // spawn PASSED validation while the engine considered the player embedded and
+  // teleported them on the first tick. A validator that certifies the bug it exists
+  // to catch is worse than no validator.
   //
-  // The `|| 0.3` fallback in physics.js:204 NEVER FIRES (state is always a Player,
-  // and every Player sets a radius). An earlier version of this file copied that
-  // 0.3, which made the validator model the map editor's debug fly-camera
-  // (resolveCollisions2D, the only 0.3 caller in the repo) instead of the player —
-  // leaving a 0.2m ring around every collider where a spawn PASSED tier-1 while the
-  // engine considered the player embedded and teleported them on the first tick.
-  // A validator that certifies the bug it exists to catch is worse than none.
-  var PLAYER_RADIUS = 0.5;
+  // Re-tuning that number to 0.5 would only have reset the clock. The fix is that
+  // there is nothing left to re-tune: worker-3's task 066 made physics.js loadable
+  // from plain Node (no THREE, no DOM) and exported isPointClear(). So the validator
+  // now gets the ENGINE'S answer, in tier-1, in under a second.
+  //
+  // If physics.js is not reachable this THROWS. It does not fall back and it does
+  // not skip — a silent guard here would restore the exact class of lie this file
+  // exists to kill. Resolved lazily (not at load) so script order cannot capture an
+  // undefined and quietly poison every later call.
+  var _eng = null;
+  function engine() {
+    if (_eng) return _eng;
+    var e = null;
+    if (typeof window !== 'undefined' && typeof window.isPointClear === 'function') {
+      e = window;                       // browser (and the concatenated bundle)
+    } else if (typeof require === 'function') {
+      try { e = require('./physics.js'); } catch (err) { e = null; }   // Node
+    }
+    if (!e || typeof e.isPointClear !== 'function' || typeof e.GROUND_Y !== 'number') {
+      throw new Error(
+        'mapSchema: physics.js is not loaded, so there is no authority on what is solid. ' +
+        'Browser: load physics.js BEFORE mapSchema.js. Node: require it. ' +
+        'This module will not guess — guessing is what shipped players inside walls.');
+    }
+    _eng = e;
+    return _eng;
+  }
 
   var KNOWN_TYPES = ['box', 'cylinder', 'halfCylinder', 'sphere', 'ramp', 'wedge', 'lshape', 'arch'];
   var KNOWN_MODES = ['ffa', 'tdm', 'ctf'];
@@ -209,6 +231,8 @@
   function collidersForObject(obj) {
     if (!obj || !isVec3(obj.position)) return [];
 
+    var GROUND_Y = engine().GROUND_Y;   // the engine's floor, not a copy of it
+
     var type = obj.type === 'halfCylinder' ? 'cylinder' : obj.type;  // legacy alias
     var px = obj.position[0], pz = obj.position[2];
     var yOff = obj.position[1] || 0;
@@ -254,7 +278,7 @@
     if (type === 'ramp' || type === 'wedge') {
       // Staircase approximation — must match computeColliderForMesh exactly.
       var out = [];
-      var N = Math.max(5, Math.ceil(sy / MAX_STEP_HEIGHT));
+      var N = Math.max(5, Math.ceil(sy / engine().MAX_STEP_HEIGHT));
       for (var i = 0; i < N; i++) {
         var stepHeight = (sy * (N - i - 1)) / N;
         if (stepHeight < 0.05) continue;
@@ -319,6 +343,7 @@
 
   /** Perimeter wall colliders — mirrors buildArenaFromMap (0.5 thick, 9999 tall). */
   function perimeterColliders(arena) {
+    var GROUND_Y = engine().GROUND_Y;
     var halfW = (arena.width || 60) / 2;
     var halfL = (arena.length || 90) / 2;
     var TOP = GROUND_Y + 9999;
@@ -337,46 +362,22 @@
   }
 
   /**
-   * True when a player spawning at (x, z, feetY) is embedded in `collider` —
-   * i.e. resolveCollisions3D would push them out on the very first tick.
+   * Can a player spawn here without being embedded in solid geometry?
    *
-   * This mirrors physics.js resolveCollisions3D (the function that actually moves
-   * players) predicate-for-predicate. It deliberately does NOT mirror
-   * resolveCollisions2D, which is the map editor's debug fly-camera and is the
-   * wrong subject — porting that one is what produced the 0.3-radius bug above.
+   * This is a one-line pass-through to the engine ON PURPOSE. There was a
+   * hand-written predicate here — a careful, commented, line-referenced port of
+   * resolveCollisions3D — and it was wrong, twice, in ways no amount of care would
+   * have caught: it modelled the wrong function, then the wrong radius. Even a
+   * CORRECT copy is a liability, because "correct because someone was careful" is
+   * exactly the property that does not survive the next edit, by someone who is not.
    *
-   * A freshly-spawned Player has grounded === true (player.js:65), so the engine's
-   * ySkipTol is MAX_STEP_HEIGHT, not the airborne 0.1. That matters: with 0.1, a
-   * legitimate spawn beside a low ramp step is a false positive — and Arena.json
-   * has 20 ramps.
-   *
-   * validate.js tier-2 asserts this predicate against a REAL resolveCollisions3D
-   * pass for every spawn in every map (checkPredicateParity), so it is checked
-   * against the engine rather than against its own assumptions.
+   * isPointClear() builds a grounded probe player and runs the REAL resolver, so
+   * this inherits AABB, OBB and cylinder handling — including whole categories a
+   * copy can silently omit (worker-1's hand-rolled check missed CYLINDERS entirely,
+   * and Tower.json is built out of radius-12 cylinders).
    */
-  function spawnInsideCollider(x, z, feetY, collider) {
-    var headY = feetY + EYE_HEIGHT;
-    var ySkipTol = MAX_STEP_HEIGHT;   // a spawning player is grounded
-
-    // Standing on top of it — the engine skips these and lets ground detection
-    // handle them, so they are not "inside geometry".
-    if (feetY + ySkipTol >= collider.max.y) return false;
-
-    // Vertical overlap (physics.js:314 / :221 — strict, on headY/feetY).
-    if (headY <= collider.min.y || feetY >= collider.max.y) return false;
-
-    if (collider.isCylinder) {
-      var dx = x - collider.centerX;
-      var dz = z - collider.centerZ;
-      return Math.sqrt(dx * dx + dz * dz) < collider.radius + PLAYER_RADIUS;
-    }
-
-    // AABB expanded by the player radius (physics.js:306-313). Strict inequalities
-    // exactly as the engine writes them: `if (x <= bMinX || x >= bMaxX) continue`.
-    return (
-      x > collider.min.x - PLAYER_RADIUS && x < collider.max.x + PLAYER_RADIUS &&
-      z > collider.min.z - PLAYER_RADIUS && z < collider.max.z + PLAYER_RADIUS
-    );
+  function spawnIsEmbedded(x, z, feetY, colliders) {
+    return !engine().isPointClear(x, z, feetY, { colliders: colliders });
   }
 
   /**
@@ -585,15 +586,20 @@
           continue;   // the perimeter-wall check below would be redundant noise
         }
 
-        // Inside solid geometry (or buried in a perimeter wall).
-        var feetY = GROUND_Y + sy;
-        for (var ci = 0; ci < colliders.length; ci++) {
-          if (spawnInsideCollider(sx, sz, feetY, colliders[ci])) {
-            err('spawn.inside_geometry', 'Spawn ' + sLabel + ' (' + mode + ') at [' + sx + ', ' + sz +
-              '] is inside ' + colliderOwner[ci] + ' — a player spawning here is embedded in solid geometry',
-              { mode: mode, spawnId: sLabel, objectId: colliderOwner[ci] });
-            break;   // one report per spawn is enough
+        // Inside solid geometry (or buried in a perimeter wall). ONE call, and the
+        // engine answers it — see spawnIsEmbedded.
+        var feetY = engine().GROUND_Y + sy;
+        if (spawnIsEmbedded(sx, sz, feetY, colliders)) {
+          // Only now, having a real failure, do we ask WHICH object — re-probing the
+          // engine one collider at a time. Naming the culprit is worth the extra
+          // calls on a path that runs only when a map is already broken.
+          var culprit = '(unknown geometry)';
+          for (var ci = 0; ci < colliders.length; ci++) {
+            if (spawnIsEmbedded(sx, sz, feetY, [colliders[ci]])) { culprit = colliderOwner[ci]; break; }
           }
+          err('spawn.inside_geometry', 'Spawn ' + sLabel + ' (' + mode + ') at [' + sx + ', ' + sz +
+            '] is inside ' + culprit + ' — a player spawning here is embedded in solid geometry',
+            { mode: mode, spawnId: sLabel, objectId: culprit });
         }
       }
 
@@ -641,20 +647,24 @@
     return { errors: errors, warnings: warnings };
   }
 
+  // NOTE what is NOT here: GROUND_Y, EYE_HEIGHT, MAX_STEP_HEIGHT, PLAYER_RADIUS.
+  // They were exported once. Re-exporting a physics constant from a validator is how
+  // a second source of truth gets born — a caller reads MapSchema.PLAYER_RADIUS,
+  // believes it, and now the drift has a customer. Ask physics.js: it owns them.
+  //
+  // MIN/GOOD_SPAWN_SEPARATION stay because they are genuinely OURS: they are a
+  // design rule about how far apart two spawn POINTS should be, not a claim about
+  // the engine's geometry.
   var MapSchema = {
     validateMap: validateMap,
     normalizeSpawns: normalizeSpawns,
     collidersForObject: collidersForObject,
     perimeterColliders: perimeterColliders,
-    spawnInsideCollider: spawnInsideCollider,
+    spawnIsEmbedded: spawnIsEmbedded,
     KNOWN_TYPES: KNOWN_TYPES,
     KNOWN_MODES: KNOWN_MODES,
     MIN_SPAWN_SEPARATION: MIN_SPAWN_SEPARATION,
-    GOOD_SPAWN_SEPARATION: GOOD_SPAWN_SEPARATION,
-    GROUND_Y: GROUND_Y,
-    EYE_HEIGHT: EYE_HEIGHT,
-    MAX_STEP_HEIGHT: MAX_STEP_HEIGHT,
-    PLAYER_RADIUS: PLAYER_RADIUS
+    GOOD_SPAWN_SEPARATION: GOOD_SPAWN_SEPARATION
   };
 
   // Dual export: browser (window.*, per project convention) and Node (validate.js).

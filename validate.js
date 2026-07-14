@@ -400,6 +400,70 @@ function checkMapSchemaSelfTests() {
   expectCode('a missing arena block',
     function (m) { delete m.arena; }, 'arena.missing');
 
+  // ── THE BOUNDARY. This is the bug, pinned, in pure Node. ───────────────────
+  // The fixture box spans x 9..11, so its face is at x=9 and the engine's player
+  // radius is 0.5. A spawn 0.4 from that face is EMBEDDED; a spawn 0.6 from it is
+  // CLEAR. Those two points are what the whole task turns on:
+  //
+  //   - mapSchema once carried its own PLAYER_RADIUS = 0.3 (copied from a
+  //     never-firing physics.js fallback that modelled the map editor's fly-camera).
+  //     At 0.3, the 0.4 spawn reads as CLEAR — and tier-1 waved through a spawn the
+  //     engine would immediately teleport the player out of. It shipped green.
+  //   - Both cases now route through physics.js isPointClear(), so this asserts the
+  //     ENGINE'S answer, not a re-derivation of it.
+  //
+  // Re-introduce ANY hand-rolled radius smaller than the engine's and the first case
+  // goes red. Make the validator paranoid (flag everything) and the second goes red.
+  // A test that only checks the real maps' spawns cannot do this — they all sit
+  // metres from geometry, so the entire 0.2m error band is invisible to them. That
+  // is exactly how the first version of this suite passed on broken code.
+  cases++;
+  var embedded = baseMap();
+  embedded.spawns.ffa[0].position = [8.6, 0, 10];        // 0.4 from the face: inside
+  if (!MapSchema.validateMap(embedded).errors.some(function (e) { return e.code === 'spawn.inside_geometry'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'a spawn 0.4m from a wall face was NOT flagged — the validator is using a player radius smaller than the engine\'s 0.5',
+      expected: 'spawn.inside_geometry (the engine pushes a player out at this distance)',
+      found: '(no error — certified as a valid spawn)',
+      hint: 'This is the exact defect that shipped: a 0.3 radius leaves a 0.2m ring around every collider where tier-1 says clear and the engine says embedded. Do not re-derive the radius — call physics.js isPointClear().'
+    });
+  }
+
+  cases++;
+  var clearance = baseMap();
+  clearance.spawns.ffa[0].position = [8.4, 0, 10];        // 0.6 from the face: clear
+  if (MapSchema.validateMap(clearance).errors.some(function (e) { return e.code === 'spawn.inside_geometry'; })) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'a spawn 0.6m from a wall face WAS flagged as inside geometry — the validator is over-rejecting',
+      expected: 'no error (the engine leaves a player here alone)',
+      found: 'spawn.inside_geometry',
+      hint: 'A validator that rejects legal spawns is not "safe" — it makes map authors distrust it, and the next real hit gets ignored.'
+    });
+  }
+
+  // The copy must not grow back. mapSchema declaring its own physics constant is the
+  // root of every mapSchema bug in this task, and it is invisible at runtime — the
+  // validator keeps showing green while it drifts. So: check the SOURCE. A plausible
+  // value with no owner does not fail, it RECRUITS; the only reliable fix is that
+  // there is nowhere for it to live.
+  cases++;
+  var schemaSrc = fs.readFileSync(path.join(ROOT, 'mapSchema.js'), 'utf8');
+  var redeclared = ['PLAYER_RADIUS', 'EYE_HEIGHT', 'GROUND_Y', 'MAX_STEP_HEIGHT'].filter(function (k) {
+    // `var K = <number>` — a literal. `var K = engine().K` is the correct form and passes.
+    return new RegExp('\\b(var|let|const)\\s+' + k + '\\s*=\\s*-?[0-9.]+').test(schemaSrc);
+  });
+  if (redeclared.length) {
+    addError({
+      category: 'map-schema-selftest',
+      message: 'mapSchema.js re-declares engine physics constants as literals: ' + redeclared.join(', '),
+      expected: 'mapSchema owns no physics constants — it reads them from physics.js via engine()',
+      found: redeclared.join(', ') + ' assigned a numeric literal',
+      hint: 'physics.js is the sole authority. A second copy drifts silently and the validator then certifies wall-spawns while green. Use engine().<CONST>.'
+    });
+  }
+
   // An object id that collides with Object.prototype must NOT report a phantom
   // duplicate (the seen-set has to be prototype-free).
   cases++;
@@ -1035,218 +1099,88 @@ async function main() {
     }
 
     // ── mapSchema vs the ENGINE ──────────────────────────────────────────────
-    // mapSchema re-implements the engine's collider geometry AND its collision
-    // predicate as pure arithmetic, so tier-1 can gate maps without a browser.
-    // If that port drifts, tier-1 silently starts LYING — certifying maps whose
-    // spawns are actually inside geometry, which is the one thing it exists to
-    // prevent. So we check it against the real engine, three ways.
+    // mapSchema gates every map in tier-1, without a browser. If it drifts from the
+    // engine it silently starts LYING — certifying maps whose spawns are inside
+    // geometry, the one thing it exists to prevent. Two things could make it drift,
+    // and each gets its own assertion below.
     //
-    // The first version of this file compared mapSchema only against ITSELF (its
-    // own constants), which is exactly how a wrong PLAYER_RADIUS shipped green.
-    // These assertions compare it against what actually moves players.
+    // WHAT USED TO BE HERE, and why it is gone: two checks that compared mapSchema's
+    // OWN copy of the player radius / eye height / step tolerance, and its OWN
+    // collision predicate, against the live engine. mapSchema no longer HAS a copy
+    // of either — it calls physics.js isPointClear(). Both checks would now assert
+    // that the engine agrees with itself, which is always true and therefore worth
+    // nothing. Deleting the copy is what made the tests unnecessary; keeping a green
+    // tautology around would just be a decoy for the next reader.
 
-    // (1) CONSTANT PARITY — the literals in mapSchema must equal the live engine's.
-    var constParity = await page.evaluate(function () {
-      // The authority for the radius is a real entity, not the physics fallback.
-      var probe = new window.Player({ position: new window.THREE.Vector3(0, 0, 0) });
-      return {
-        engine: {
-          GROUND_Y: window.GROUND_Y,
-          EYE_HEIGHT: window.EYE_HEIGHT,
-          MAX_STEP_HEIGHT: window.MAX_STEP_HEIGHT,
-          PLAYER_RADIUS: probe.radius
-        },
-        schema: {
-          GROUND_Y: window.MapSchema.GROUND_Y,
-          EYE_HEIGHT: window.MapSchema.EYE_HEIGHT,
-          MAX_STEP_HEIGHT: window.MapSchema.MAX_STEP_HEIGHT,
-          PLAYER_RADIUS: window.MapSchema.PLAYER_RADIUS
-        }
+    // (1) DELEGATION — mapSchema must ASK the engine, not decide for itself.
+    // This is the assertion that replaces both deleted ones, and it pins the thing
+    // that actually matters: not "is the copy correct" but "is there a copy at all".
+    // Swap in a spy for isPointClear, run a real validateMap, and require that the
+    // spy was CALLED. Re-introduce a hand-rolled predicate in mapSchema and this
+    // goes red immediately, no matter how correct that predicate happens to be —
+    // because a correct copy is still a copy, and correctness-by-diligence is not a
+    // property that survives the next edit.
+    var delegation = await page.evaluate(function () {
+      var mapData = {
+        name: 'DelegationProbe',
+        arena: { width: 40, length: 40 },
+        objects: [{ id: 'wall', type: 'box', position: [0, 0, 0], size: [4, 4, 4] }],
+        spawns: { ffa: [{ id: 's1', position: [15, 0, 15] }] }
       };
+      var real = window.isPointClear;
+      var calls = 0;
+      window.isPointClear = function () { calls++; return real.apply(this, arguments); };
+      var threw = null;
+      try { window.MapSchema.validateMap(mapData); } catch (e) { threw = String(e); }
+      window.isPointClear = real;
+
+      // A leftover physics constant on the MapSchema export is a second source of
+      // truth waiting for a customer: someone reads MapSchema.PLAYER_RADIUS, trusts
+      // it, and the drift is born. There must be none.
+      var leaked = ['PLAYER_RADIUS', 'GROUND_Y', 'EYE_HEIGHT', 'MAX_STEP_HEIGHT', 'spawnInsideCollider']
+        .filter(function (k) { return window.MapSchema[k] !== undefined; });
+
+      return { calls: calls, threw: threw, leaked: leaked };
     });
-    var constMismatches = [];
-    Object.keys(constParity.engine).forEach(function (k) {
-      if (constParity.engine[k] !== constParity.schema[k]) {
-        constMismatches.push(k + ': engine=' + constParity.engine[k] + ' mapSchema=' + constParity.schema[k]);
-      }
-    });
-    if (constMismatches.length) {
+    if (delegation.threw) {
       tier2Errors++;
       addError({
-        category: 'schema-constant-parity',
-        message: 'mapSchema constants have drifted from the engine: ' + constMismatches.join('; '),
-        expected: 'mapSchema.<CONST> === the live engine value',
-        found: constMismatches.join('; '),
-        hint: 'A wrong PLAYER_RADIUS makes the validator certify spawns the engine considers embedded. Authority for the radius is player.js (Player.radius), not the physics.js fallback.'
+        category: 'schema-delegation',
+        message: 'mapSchema.validateMap threw while checking spawns: ' + delegation.threw,
+        expected: 'validateMap runs against the live engine',
+        found: delegation.threw,
+        hint: 'mapSchema throws by design when physics.js is unreachable. Check the script order in index.html — physics.js must load BEFORE mapSchema.js.'
       });
-      console.log('  Constant parity: ' + constMismatches.length + ' drifted');
-    } else {
-      console.log('  Constant parity: mapSchema == engine OK');
-    }
-
-    // (2) PREDICATE PARITY — the decision that actually matters.
-    // For every spawn in every map: put a real Player at the spawn and run ONE
-    // real resolveCollisions3D pass. The engine moves the player iff it considers
-    // them embedded. Assert mapSchema's spawnInsideCollider agrees. This compares
-    // the validator to the ENGINE rather than to its own assumptions, and it is
-    // what catches a wrong radius or a wrong step tolerance.
-    var predParity = await page.evaluate(function (mapNames) {
-      var EPS = 1e-6;
-      var disagreements = [];
-      var checked = 0;
-
-      return Promise.all(mapNames.map(function (n) {
-        return window.fetchMapData(n).then(function (m) { return { name: n, data: m }; });
-      })).then(function (maps) {
-        maps.forEach(function (entry) {
-          var mapData = entry.data;
-          var arena = window.buildArenaFromMap(mapData, 'ffa');
-          var byMode = window.MapSchema.normalizeSpawns(mapData.spawns);
-
-          // Same collider set the validator reasons about.
-          var schemaColliders = window.MapSchema.perimeterColliders(mapData.arena);
-          (mapData.objects || []).forEach(function (o) {
-            window.MapSchema.collidersForObject(o).forEach(function (c) { schemaColliders.push(c); });
-          });
-
-          Object.keys(byMode).forEach(function (mode) {
-            byMode[mode].forEach(function (sp) {
-              var x = sp.position[0], yOff = sp.position[1] || 0, z = sp.position[2];
-              var feetY = window.MapSchema.GROUND_Y + yOff;
-
-              // What mapSchema says.
-              var schemaSaysInside = false;
-              for (var i = 0; i < schemaColliders.length; i++) {
-                if (window.MapSchema.spawnInsideCollider(x, z, feetY, schemaColliders[i])) {
-                  schemaSaysInside = true;
-                  break;
-                }
-              }
-
-              // What the ENGINE does: a real Player, one real resolveCollisions3D pass.
-              var p = new window.Player({ position: new window.THREE.Vector3(x, feetY + window.EYE_HEIGHT, z) });
-              p.feetY = feetY;
-              p.grounded = true;
-              var x0 = p.position.x, z0 = p.position.z, f0 = p.feetY;
-              window.resolveCollisions3D(p, arena.colliders);
-              var engineMoved = Math.abs(p.position.x - x0) > EPS ||
-                                Math.abs(p.position.z - z0) > EPS ||
-                                Math.abs(p.feetY - f0) > EPS;
-
-              checked++;
-              if (engineMoved !== schemaSaysInside) {
-                disagreements.push(entry.name + ' ' + mode + '/' + (sp.id || '?') +
-                  ' at [' + x + ', ' + z + ']: mapSchema says ' +
-                  (schemaSaysInside ? 'INSIDE' : 'clear') + ' but the engine ' +
-                  (engineMoved ? 'PUSHED THE PLAYER OUT' : 'left them alone'));
-              }
-            });
-          });
-
-          // The authored spawns all sit far from geometry, so comparing ONLY those
-          // proves nothing about the boundary — a wrong PLAYER_RADIUS hides in the
-          // thin ring right around each collider, and every real spawn is well
-          // clear of it. So probe the boundary itself: walk outward from each
-          // object's collider faces through exactly the band where a radius or
-          // step-tolerance error would show up, and require agreement at every step.
-          var probed = 0;
-          (mapData.objects || []).slice(0, 40).forEach(function (obj) {
-            var cs = window.MapSchema.collidersForObject(obj);
-            cs.forEach(function (c) {
-              var pts = [];
-              var OFFS = [0.2, 0.35, 0.45, 0.55, 0.65, 0.8, 1.0];   // straddles both 0.3 and 0.5
-              if (c.isCylinder) {
-                OFFS.forEach(function (d) {
-                  pts.push([c.centerX + c.radius + d, c.centerZ]);
-                  pts.push([c.centerX, c.centerZ + c.radius + d]);
-                });
-              } else {
-                var midX = (c.min.x + c.max.x) / 2, midZ = (c.min.z + c.max.z) / 2;
-                OFFS.forEach(function (d) {
-                  pts.push([c.max.x + d, midZ]);
-                  pts.push([c.min.x - d, midZ]);
-                  pts.push([midX, c.max.z + d]);
-                  pts.push([midX, c.min.z - d]);
-                });
-              }
-
-              pts.forEach(function (pt) {
-                var px = pt[0], pz = pt[1];
-                var feetY = window.MapSchema.GROUND_Y;
-
-                // Skip knife-edge probes. A point sitting EXACTLY on a collider
-                // boundary is not a meaningful test case: both answers are
-                // defensible, and the engine's push-out there is ~1e-15, which is
-                // "inside" by its own test but indistinguishable from not moving.
-                // (These arise for real: an object rotated 180 deg has a face at
-                // -5.000000000000003, because sin(180 deg) is 1.22e-16, not 0.)
-                var R = window.MapSchema.PLAYER_RADIUS;
-                var knifeEdge = false;
-                for (var m0 = 0; m0 < schemaColliders.length; m0++) {
-                  var cc = schemaColliders[m0];
-                  if (feetY + window.MapSchema.MAX_STEP_HEIGHT >= cc.max.y) continue;
-                  if (feetY + window.MapSchema.EYE_HEIGHT <= cc.min.y || feetY >= cc.max.y) continue;
-                  var margin;
-                  if (cc.isCylinder) {
-                    var mdx = px - cc.centerX, mdz = pz - cc.centerZ;
-                    margin = Math.sqrt(mdx * mdx + mdz * mdz) - (cc.radius + R);
-                  } else {
-                    var ox = Math.max(cc.min.x - R - px, px - (cc.max.x + R));
-                    var oz = Math.max(cc.min.z - R - pz, pz - (cc.max.z + R));
-                    margin = Math.max(ox, oz);
-                  }
-                  if (Math.abs(margin) < 1e-3) { knifeEdge = true; break; }
-                }
-                if (knifeEdge) return;
-
-                var sIn = false;
-                for (var i = 0; i < schemaColliders.length; i++) {
-                  if (window.MapSchema.spawnInsideCollider(px, pz, feetY, schemaColliders[i])) { sIn = true; break; }
-                }
-
-                var pp = new window.Player({ position: new window.THREE.Vector3(px, feetY + window.EYE_HEIGHT, pz) });
-                pp.feetY = feetY;
-                pp.grounded = true;
-                var ax = pp.position.x, az = pp.position.z, af = pp.feetY;
-                window.resolveCollisions3D(pp, arena.colliders);
-                var moved = Math.abs(pp.position.x - ax) > EPS ||
-                            Math.abs(pp.position.z - az) > EPS ||
-                            Math.abs(pp.feetY - af) > EPS;
-
-                probed++;
-                checked++;
-                if (moved !== sIn) {
-                  disagreements.push(entry.name + ' probe near ' + obj.id + ' at [' +
-                    px.toFixed(2) + ', ' + pz.toFixed(2) + ']: mapSchema says ' +
-                    (sIn ? 'INSIDE' : 'clear') + ' but the engine ' +
-                    (moved ? 'PUSHED THE PLAYER OUT' : 'left them alone'));
-                }
-              });
-            });
-          });
-
-          if (arena.group && arena.group.parent) arena.group.parent.remove(arena.group);
-        });
-        return { disagreements: disagreements.slice(0, 10), total: disagreements.length, checked: checked };
-      });
-    }, mapNamesForParity);
-
-    if (predParity.total > 0) {
+      console.log('  Delegation: THREW — ' + delegation.threw);
+    } else if (delegation.calls === 0) {
       tier2Errors++;
       addError({
-        category: 'schema-predicate-parity',
-        message: 'mapSchema.spawnInsideCollider disagrees with the engine on ' + predParity.total +
-          ' spawn(s) — tier-1 is certifying spawns the engine would push the player out of',
-        expected: 'spawnInsideCollider(spawn) === (resolveCollisions3D moves a Player placed there)',
-        found: predParity.disagreements.join('; '),
-        hint: 'The validator must mirror resolveCollisions3D (players), NOT resolveCollisions2D (the map editor fly-camera).'
+        category: 'schema-delegation',
+        message: 'mapSchema validated a map with a spawn WITHOUT ever calling isPointClear() — it is deciding what is solid by itself again',
+        expected: 'validateMap delegates every "is this point inside geometry" decision to physics.js isPointClear()',
+        found: '0 calls to window.isPointClear during a full validateMap',
+        hint: 'A hand-rolled collision predicate in mapSchema is the exact defect that shipped players inside walls (r=0.3 vs the engine 0.5). Do not re-derive it — call the engine.'
       });
-      console.log('  Predicate parity: ' + predParity.total + ' disagreement(s) across ' + predParity.checked + ' spawns');
+      console.log('  Delegation: mapSchema NEVER asked the engine');
+    } else if (delegation.leaked.length) {
+      tier2Errors++;
+      addError({
+        category: 'schema-delegation',
+        message: 'mapSchema re-exports engine physics values: ' + delegation.leaked.join(', '),
+        expected: 'MapSchema exports no physics constants and no collision predicate',
+        found: delegation.leaked.join(', '),
+        hint: 'physics.js owns these. A validator that re-exports them invites a caller to trust the copy.'
+      });
+      console.log('  Delegation: leaked ' + delegation.leaked.join(', '));
     } else {
-      console.log('  Predicate parity: ' + predParity.checked + ' spawns, mapSchema == engine OK');
+      console.log('  Delegation: mapSchema asked the engine ' + delegation.calls + 'x, no constants leaked OK');
     }
 
-    // (3) COLLIDER GEOMETRY PARITY — mapSchema's pure port vs the real THREE build.
+    // (2) COLLIDER GEOMETRY PARITY — mapSchema's pure port vs the real THREE build.
+    // THE ONE REMAINING COPY. collidersForObject() re-derives an object's colliders
+    // from map data because the real builder needs a THREE mesh and cannot run in
+    // Node. It is therefore the only place left where this file can drift from the
+    // game, and this test is the only thing standing in the way. Do not weaken it.
     // NOTE: the arena is built ONCE PER MAP here. An earlier version built it once
     // per OBJECT (~160 full arena builds, each with a raycast waypoint grid) and
     // never removed the group from the scene — unbounded scene growth in headless
