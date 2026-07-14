@@ -100,10 +100,22 @@
     for (var eid in this._activeEffects) {
       var effect = _effectRegistry[eid];
       if (effect && effect.onEnd) {
-        // interrupted = true. Every path into here (death, round reset, hero swap) is a
-        // TEARDOWN, not a successful completion. An effect whose onEnd carries a gameplay
-        // side effect (teleporting the player, firing a beam, restoring ammo) must NOT
-        // perform it here — see the `interrupted` contract on registerEffect.
+        // interrupted = true. Every path into here is a TEARDOWN, not a successful completion.
+        // An effect whose onEnd carries a gameplay side effect (teleporting the player, firing
+        // a beam, restoring ammo) must NOT perform it here — see the `interrupted` contract on
+        // registerEffect.
+        //
+        // There are FOUR such paths, and every one converges on this single function. That
+        // convergence is what makes the contract hold everywhere, rather than only where it
+        // happens to have been tested:
+        //   death       update()'s dead-player guard                    -> here
+        //   round end   Player.resetForRound -> am.reset()              -> here
+        //   hero swap   applyHeroToPlayer    -> am.clearAbilities()     -> here
+        //   disconnect  removePlayer -> Player.destroy -> clearAbilities-> here
+        //
+        // This comment used to name three of them. It omitted DISCONNECT — which is the one
+        // path with no test on it, and therefore the one that most needed writing down. A
+        // comment that undercounts its own callers is how a path goes missing.
         effect.onEnd(this._player, this._activeEffects[eid].params, true);
       }
     }
@@ -707,14 +719,32 @@
       for (var i = 0; i < hitCandidates.length; i++) {
         var candidate = hitCandidates[i].entity;
 
-        // Grapple pulls PEOPLE. getAllHitCandidates() also offers deployables (the Drone
-        // Pilot's Command Center and drone) because they are hittable — but they are not
-        // player-shaped, and the pull below moves the target with movePlayerWithCollisions,
-        // which restores the player invariant `position.y === feetY + EYE_HEIGHT`. A
-        // deployable does not hold that invariant: pull one and the Command Center
-        // levitates to eye height while the drone is slammed out of the air. A bolted-down
-        // structure should not be yankable by a hook regardless.
-        if (candidate instanceof DeployableEntity) continue;
+        // Grapple pulls PEOPLE — and this is a POSITIVE test, deliberately, not a blacklist.
+        //
+        // getAllHitCandidates() hands out everything HITTABLE, which is a much bigger set than
+        // everything PULLABLE. Today that includes the Drone Pilot's Command Center and drone
+        // (DeployableEntity) and the Training Range's practice targets (modeFFA.js:992-996).
+        // Neither is player-shaped: the pull below moves the target with
+        // movePlayerWithCollisions, which restores the player invariant
+        // `position.y === feetY + EYE_HEIGHT`. Pull a Command Center and it levitates to eye
+        // height; pull a practice target — which has no `position` and no `feetY` at all — and
+        // `candidate.position.clone()` throws before it even gets that far.
+        //
+        // I originally wrote this as `if (candidate instanceof DeployableEntity) continue;`.
+        // That was the right SHAPE and the wrong SCOPE: a blacklist can only exclude the things
+        // its author happened to think of, and I did not think of the targets. Anything added to
+        // the hit-candidate registry later would silently become grappleable again. So: name what
+        // a grapple target IS, and let everything else fail closed.
+        //
+        // The test is `isPlayerBody` — the ENGINE'S OWN predicate (physics.js:659, set in
+        // player.js:69), and NOT a hand-rolled `instanceof Player`. That matters, because the very
+        // next thing this effect does is hand the target to movePlayerWithCollisions, and the
+        // generic mover THROWS on exactly this flag. Two predicates for one concept is two things
+        // that can drift: an `instanceof` check here would REFUSE a future player-shaped body that
+        // sets isPlayerBody without extending Player — which is precisely the case worker-3's
+        // declared field exists to allow. Ask the same question the mover asks, and the acquisition
+        // filter and the mover's guard cannot disagree.
+        if (candidate.isPlayerBody !== true) continue;
 
         var toTarget = candidate.position.clone().sub(origin);
         var dist = toTarget.length();
@@ -927,9 +957,6 @@
   // ─── Mage Effects ────────────────────────────────────────────────
 
   // Helper: get solids array from active game mode (for raycasting)
-  function _getMageSolids() {
-    return _getActiveSolids();
-  }
 
   // Helper: get horizontal look direction
   // Uses camera.rotation.y directly (same approach as the working dash ability).
@@ -1025,7 +1052,7 @@
     var snapTolerance = params.snapTolerance || 1.5;
     var dir = _getHorizontalLookDir(player);
     var origin = player.position.clone();
-    var solids = _getMageSolids();
+    var solids = _getActiveSolids();
 
     // Binary search for max clear distance before hitting a wall
     var safeDist = maxRange;
@@ -1109,7 +1136,7 @@
 
   function _calcTeleportDestRaw(player, params) {
     var maxRange = params.maxRange || 25;
-    var solids = _getMageSolids();
+    var solids = _getActiveSolids();
 
     // Need THREE and solids for raycasting
     if (typeof THREE === 'undefined' || solids.length === 0) {
@@ -1834,7 +1861,7 @@
 
     var dir = _getFullLookDir(player);
     var origin = player.position.clone();
-    var solids = _getMageSolids();
+    var solids = _getActiveSolids();
 
     if (solids.length > 0) {
       var raycaster = new THREE.Raycaster(origin, dir, 0, castRange);
@@ -2319,18 +2346,6 @@
 
   // ── Drone Pilot helpers ───────────────────────────────────────────
 
-  function _getDPColliders() {
-    return _getActiveColliders();
-  }
-
-  function _getDPSolids() {
-    return _getActiveSolids();
-  }
-
-  function _getDPArena() {
-    return _getActiveArena();
-  }
-
   // ── Drone collision ───────────────────────────────────────────────
   // The drone uses NEITHER physics mover. Not movePlayerWithCollisions — that restores
   // `position.y = feetY + EYE_HEIGHT`, which would yank a flyer down to standing height
@@ -2747,7 +2762,7 @@
     if (player._dpCC) {
       var cc = player._dpCC;
       // Remove colliders from arena
-      var arena = _getDPArena();
+      var arena = _getActiveArena();
       if (arena && arena.colliders) {
         // Remove tagged colliders
         for (var ci = arena.colliders.length - 1; ci >= 0; ci--) {
@@ -2865,7 +2880,7 @@
 
   function _dpToggleDoorCollider(player, open) {
     if (!player._dpCC) return;
-    var arena = _getDPArena();
+    var arena = _getActiveArena();
     if (!arena || !arena.colliders) return;
     var doorCol = player._dpCC.doorCollider;
     if (!doorCol) return;
@@ -2895,7 +2910,7 @@
     player[lastFireKey] = now;
 
     var dir = _getFullLookDir(player);
-    var solids = _getDPSolids();
+    var solids = _getActiveSolids();
     // Filter out CC's own solids so turret/drone don't hit own structure
     var ccSolids = (player._dpCC && player._dpCC.solids) ? player._dpCC.solids : [];
     if (ccSolids.length > 0) {
@@ -2965,7 +2980,7 @@
     player[lastFireKey] = now;
 
     var dir = _getFullLookDir(player);
-    var solids = _getDPSolids();
+    var solids = _getActiveSolids();
     // Filter out CC's own solids so turret/drone don't hit own structure
     var ccSolids = (player._dpCC && player._dpCC.solids) ? player._dpCC.solids : [];
     if (ccSolids.length > 0) {
@@ -3091,7 +3106,7 @@
             eyePos = player.position.clone();
             eyePos.y = player.feetY + eyeH;
           }
-          var solids = _getDPSolids();
+          var solids = _getActiveSolids();
           var raycaster = new THREE.Raycaster(
             eyePos, dir, 0, placementRange + 5
           );
@@ -3153,7 +3168,7 @@
 
         // Overlap check against existing colliders
         if (valid) {
-          var colliders = _getDPColliders();
+          var colliders = _getActiveColliders();
           for (var ci = 0; ci < colliders.length; ci++) {
             var col = colliders[ci];
             if (!col || col._dpCollider) continue;
@@ -3338,7 +3353,7 @@
           var ccColliders = _buildCCColliders(
             { x: dest.x, y: dest.y, z: dest.z }, ccW, ccD, ccH, doorW, doorH, yaw
           );
-          var arena = _getDPArena();
+          var arena = _getActiveArena();
           if (arena && arena.colliders) {
             for (var wi = 0; wi < ccColliders.walls.length; wi++) {
               arena.colliders.push(ccColliders.walls[wi]);
@@ -3540,7 +3555,7 @@
               player._dpDrone = null;
             }
             // Clean up CC
-            var arena = _getDPArena();
+            var arena = _getActiveArena();
             if (arena && arena.colliders) {
               for (var ri = arena.colliders.length - 1; ri >= 0; ri--) {
                 if (arena.colliders[ri]._dpCollider) arena.colliders.splice(ri, 1);
@@ -3722,7 +3737,7 @@
             // front) because _resolveDroneCollisions ZEROES the velocity component it
             // pushes against — re-reading it means the drone stops on contact instead of
             // grinding the rest of the frame's motion into the wall.
-            var dColliders = _getDPColliders();
+            var dColliders = _getActiveColliders();
             var dSpeed = drone.velocity.length();
             var dSubSteps = Math.min(32, Math.max(1, Math.ceil((dSpeed * dtSec) / (DRONE_RADIUS * 0.5))));
             var dSubDt = dtSec / dSubSteps;
@@ -4247,7 +4262,7 @@
   // Clean up a remote player's DP meshes and colliders.
   window.dpCleanupRemote = function (handle) {
     if (!handle) return;
-    var arena = _getDPArena();
+    var arena = _getActiveArena();
     // Remove CC mesh
     if (handle.meshGroup && typeof scene !== 'undefined' && scene) {
       scene.remove(handle.meshGroup);

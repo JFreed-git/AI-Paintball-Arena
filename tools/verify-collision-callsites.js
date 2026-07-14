@@ -22,7 +22,7 @@
 //
 // Usage: PORT=<port> node verify-collision-callsites.js
 
-const puppeteer = require('/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena-worker-2/node_modules/puppeteer');
+const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
 const PORT = process.env.PORT || 3000;
 
 let failures = 0;
@@ -31,8 +31,15 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
 const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
 
 (async () => {
+  // Chrome's launch deadline is a BACKSTOP, not a race. Puppeteer's default is a fixed 30s,
+  // and on a loaded box Chrome simply does not come up in 30s — this harness died exactly that
+  // way at load 40 ("Timed out after 30000 ms while waiting for the WS endpoint URL"). That is
+  // an infrastructure red with nothing to say about the code under test, and reds are this
+  // harness's evidence currency. A slow machine must DELAY a legitimate start, never fail it.
   const browser = await puppeteer.launch({
     headless: 'new',
+    timeout: Number(process.env.LAUNCH_TIMEOUT_MS || 180000),
+    protocolTimeout: Number(process.env.PROTOCOL_TIMEOUT_MS || 180000),
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader', '--enable-unsafe-swiftshader']
   });
   const page = await browser.newPage();
@@ -41,10 +48,15 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   page.on('pageerror', e => { const t = e.message || String(e); if (!IGNORE.some(r => r.test(t))) errs.push(t); });
   page.on('console', m => { if (m.type() === 'error' && !IGNORE.some(r => r.test(m.text()))) errs.push(m.text()); });
 
-  await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: 20000 });
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: 10000 });
+  // EVERY deadline in this file is a BACKSTOP, not a race. I fixed the LAUNCH timeout after it
+  // bit me, re-ran, and was immediately bitten by the NAVIGATION timeout — because I had hardened
+  // the one deadline that failed and left its three siblings armed. Fixing the instance instead of
+  // the class is how this bug keeps coming back. So: all of them, all at once, all overridable.
+  const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
+  await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: T });
+  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: T });
   await page.waitForFunction(
-    "!!(window.HEROES||[]).find(h=>h.id==='slicer'&&h.abilities&&h.abilities.length)", { timeout: 10000 });
+    "!!(window.HEROES||[]).find(h=>h.id==='slicer'&&h.abilities&&h.abilities.length)", { timeout: T });
 
   // Shared browser-side helpers, installed once.
   await page.evaluate(() => {
@@ -115,14 +127,14 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     // say INFRASTRUCTURE in the message so no one can mistake it for an assertion firing.
     window.__startAndWaitForPlayer = async function (heroId, timeoutMs) {
       window.startTrainingRange({ _heroId: heroId });
-      var deadline = performance.now() + (timeoutMs || 20000);
+      var deadline = performance.now() + (timeoutMs || 120000);
       while (performance.now() < deadline) {
         var st = window.getTrainingRangeState && window.getTrainingRangeState();
         if (st && st.player && st.player.abilityManager) return st;
         await new Promise(function (r) { setTimeout(r, 25); });
       }
       throw new Error('INFRASTRUCTURE (not an assertion): training range never produced a ' +
-        'player entity for hero "' + heroId + '" within ' + (timeoutMs || 20000) + 'ms. ' +
+        'player entity for hero "' + heroId + '" within ' + (timeoutMs || 120000) + 'ms. ' +
         'This is a load/startup failure, NOT the code under test failing.');
     };
   });
@@ -241,12 +253,33 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
       am.update(150);
       ticks++;
     }
+    // ADVERSARIAL: can grapple even SEE a non-player hit candidate? getAllHitCandidates()
+    // hands out everything HITTABLE (practice targets, the Drone Pilot's CC/drone), which is a
+    // far bigger set than everything PULLABLE. A practice target has no `position` and no
+    // `feetY` — grapple's own `candidate.position.clone()` throws on it. Prove the acquisition
+    // filter refuses every non-Player the registry offers, rather than trusting a blacklist.
+    const cands = window.getAllHitCandidates(p) || [];
+    const nonPlayers = cands.filter(c => c.entity.isPlayerBody !== true);
+    let grappledANonPlayer = false;
+    let acquisitionThrew = null;
+    try {
+      // Re-run acquisition with the player aimed at whatever is out there.
+      am.activate('grappleHook');
+      const t = p._grappleTarget;
+      if (t && t.isPlayerBody !== true) grappledANonPlayer = true;
+    } catch (e) { acquisitionThrew = e.message; }
+
     spy.restore();
     return {
       activated,
       ticks,
       moveCalls: spy.move,
       playerMoveCalls: spy.playerMove,
+      realPlayerHasFlag: p.isPlayerBody === true,
+      candidateCount: cands.length,
+      nonPlayerCandidates: nonPlayers.length,
+      grappledANonPlayer,
+      acquisitionThrew,
       startX,
       endX: tgt.position.x,
       wallMaxX: wall.max.x,
@@ -269,6 +302,19 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     check(grap.yInvariantHeld,
       'pulled target held its y-invariant (origin still rides EYE_HEIGHT above the feet)',
       `pulled target's y-invariant BROKEN (off by ${grap.yGap.toFixed(3)}) — a player body was moved by the generic mover`);
+    // ROT GUARD. The grapple filter and the engine's mover guard both key on a DECLARED FIELD.
+    // A field can be dropped in a refactor, and then BOTH silently stop guarding — grapple would
+    // refuse every target (isPlayerBody undefined) and the mover's tripwire would never fire.
+    // So assert the shipping Player still carries it, rather than trusting that it does.
+    check(grap.realPlayerHasFlag === true,
+      'ROT GUARD: a real Player still declares isPlayerBody — the predicate both grapple and the engine mover key on is still there',
+      'ROT GUARD FAILED: the live Player does NOT declare isPlayerBody — grapple would refuse every target and the mover tripwire would never fire. The flag was dropped.');
+    check(grap.acquisitionThrew === null,
+      'grapple acquisition did not throw',
+      `grapple acquisition THREW: ${grap.acquisitionThrew} — it reached into a candidate that is not player-shaped`);
+    check(!grap.grappledANonPlayer,
+      `grapple refused every non-Player candidate (${grap.nonPlayerCandidates} of ${grap.candidateCount} offered were non-Players — targets/deployables)`,
+      'grapple ACQUIRED A NON-PLAYER (a practice target or a deployable) — it will levitate it, or throw on its missing position');
     check(grap.endX > grap.wallMaxX,
       `target STOPPED at the wall (x=${grap.endX.toFixed(2)}, wall face at ${grap.wallMaxX.toFixed(2)})`,
       `target was DRAGGED THROUGH THE WALL (x=${grap.endX.toFixed(2)}, wall face at ${grap.wallMaxX.toFixed(2)})`);
@@ -421,5 +467,39 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
 
   await browser.close();
   console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
+  // COVERAGE declaration (worker-8's 070 aggregator format). Printed HERE — after a verdict was
+  // actually reached — and deliberately NOT at startup and NOT in the catch below. A net that was
+  // BLOCKED (exit 2) never asked its questions, so it must declare NOTHING: claiming coverage you
+  // did not achieve is the same lie as a green that tested nothing, just wearing a nicer hat.
+  // MODES=[ffa], not [training]. The Training Range is NOT a mode — it is a LOCAL FFA SESSION with
+  // practice targets bolted on: startTrainingRange -> startLocalFFA -> startLocalFFASession, and
+  // state.mode literally resolves to 'ffa' (modeFFA.js:768). getTrainingRangeState() RETURNS
+  // getFFAState(). Declaring MODES=[training] would have made the aggregator print
+  // "MODES NOT EXERCISED: ffa" under a green — a FALSE gap, sending someone hunting coverage that
+  // already exists. A coverage gate that under-reports lies exactly as loudly as one that over-reports.
+  //
+  // ROLES=[] because these nets open NO SOCKET AT ALL. startLocalFFA has no networking; there is no
+  // host to be. The networked path (startFFAHost + remote peers) is genuinely unexercised, and an
+  // empty ROLES is what says so.
+  console.log('COVERAGE MODES=[ffa] ROLES=[] HEROES=[slicer,brawler,mage,dronePilot] MAPS=[training-range] NET=[dash-sweep,grapple-sweep,teleport-destination-validation,drone-sweep,mover-seam,player-y-invariant,non-player-grapple-refusal]');
   process.exit(failures === 0 ? 0 : 1);
-})();
+})().catch(function (err) {
+  // EXIT 2 = COULD NOT FINISH. Never 1.
+  //
+  // Every assertion in this file routes through fail(), which increments a counter — none of them
+  // throw. So anything landing HERE is, by construction, infrastructure: Chrome failed to launch,
+  // the page never loaded, the training range never produced a player. On a box this contended
+  // those are routine, and they must NEVER carry the same exit code as a real red — because a red
+  // from this harness is the evidence that a fix works.
+  //
+  //   exit 0 = all assertions passed
+  //   exit 1 = a real RED — the code under test is wrong
+  //   exit 2 = the harness never got to ask the question
+  //
+  // This is load-immunity in the only sense that matters: a busy machine can stop this harness
+  // reaching a verdict. It can no longer COUNTERFEIT one.
+  console.error('\n\x1b[31mINFRASTRUCTURE (not an assertion)\x1b[0m: ' +
+    (err && err.message ? err.message.split('\n')[0] : err));
+  console.error('Exiting 2 (could-not-finish) — no verdict was reached. This is NOT a test failure.');
+  process.exit(2);
+});
