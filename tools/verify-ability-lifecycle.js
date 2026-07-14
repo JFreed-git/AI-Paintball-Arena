@@ -219,6 +219,11 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
 
   await browser.close();
   console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
+  // COVERAGE declaration (worker-8's 070 aggregator format). Printed HERE — after a verdict was
+  // actually reached — and deliberately NOT at startup and NOT in the catch below. A net that was
+  // BLOCKED (exit 2) never asked its questions, so it must declare NOTHING: claiming coverage you
+  // did not achieve is the same lie as a green that tested nothing, just wearing a nicer hat.
+  console.log('COVERAGE MODES=[training] ROLES=[host] HEROES=[mage,marksman,dronePilot] MAPS=[training-range] NET=[interrupted-contract-on-death,corpse-cannot-fire,dead-player-stops-ticking,stale-ammo-restore,ability-sounds-registered]');
   process.exit(failures === 0 ? 0 : 1);
 })().catch(function (err) {
   // exit 0 = passed | exit 1 = a real RED | exit 2 = COULD NOT FINISH.
