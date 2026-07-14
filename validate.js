@@ -1243,17 +1243,17 @@ function runCommittedSuite(relPath, category, context) {
       context: context,
       hint: 'Wired by explicit path — a missing file means the contract it guards is unchecked. Restore the file or remove the wiring; never let it silently skip.'
     });
-    return { ok: false, summary: 'MISSING' };
+    return { ok: false, summary: 'MISSING', coverage: null, ran: false };
   }
   var res = spawnSync(NODE_BIN, [abs], { cwd: ROOT, encoding: 'utf8', timeout: 180000 });
   var out = (res.stdout || '') + (res.stderr || '');
   if (res.error) {
     addError({ category: category, message: relPath + ' could not be spawned: ' + res.error.message, context: context, code: tailLines(out, 10) });
-    return { ok: false, summary: 'SPAWN ERROR' };
+    return { ok: false, summary: 'SPAWN ERROR', coverage: null, ran: false };
   }
   if (res.signal) {
     addError({ category: category, message: relPath + ' killed by signal ' + res.signal + ' (timeout or crash, not a clean exit)', context: context, code: tailLines(out, 12) });
-    return { ok: false, summary: 'KILLED (' + res.signal + ')' };
+    return { ok: false, summary: 'KILLED (' + res.signal + ')', coverage: parseCoverageDecl(res.stdout), ran: true };
   }
   if (res.status !== 0) {
     // Exit-code convention (worker-7): a net exits 2 for a deadline/precondition failure (it could
@@ -1277,9 +1277,9 @@ function runCommittedSuite(relPath, category, context) {
         ? 'CANNOT SHIP, CANNOT SEE. exit 2 = the net never reached its assertions (a deadline, or a broken precondition). That is NOT "the box choked, ignore it" — a bug that stops the game booting BLOCKS instead of REDs, so this may be the most severe class of bug we have, indistinguishable from load from here. Investigate every BLOCKED as if it were the frame-one crash. Never green, never a skip, never a "re-run later" list.'
         : 'The net reported a real failure — its own output is above. Fix the engine it pins, not the test.'
     });
-    return { ok: false, summary: isBlocked ? '🛑 BLOCKED (exit 2 — could not verify)' : 'exit ' + res.status };
+    return { ok: false, summary: isBlocked ? '🛑 BLOCKED (exit 2 — could not verify)' : 'exit ' + res.status, coverage: parseCoverageDecl(res.stdout), ran: true };
   }
-  return { ok: true, summary: lastNonEmptyLine(res.stdout) };
+  return { ok: true, summary: lastNonEmptyLine(res.stdout), coverage: parseCoverageDecl(res.stdout), ran: true };
 }
 
 // Enforce the tier-1/tier-2 class boundary mechanically: reject a tier-1 net that carries a
@@ -1386,6 +1386,97 @@ function printCoverageAbsenceGrep() {
   }
 }
 
+// ── The coverage AGGREGATOR (leader msg-0811: consume the nets' own COVERAGE lines) ──
+// The v1 inventory above is validate.js's OWN assertion about what each net covers — a hardcoded
+// assumption that rots the moment a net changes and nobody edits the mirror here. The aggregator
+// inverts the trust: each net prints ONE self-describing line —
+//   COVERAGE MODES=[ffa,tdm] ROLES=[host] HEROES=[mage] MAPS=[Arena] NET=[check-a,check-b]
+// — and the runner UNIONS those declarations and diffs them against the product's derived universe,
+// naming what NO net touches. Two failure modes it must tell apart (worker-4's msg-0808):
+//   * a net that declares an EMPTY axis (MODES=[]) — a VALID, audited zero ("I test nothing here").
+//   * a net that prints NO coverage line at all — an UNAUDITED hole. "A net that reports no coverage
+//     and a net that doesn't exist look identical to the gate": we surface it loudly instead.
+var netDeclarations = [];   // { path, ran, ok, decl:{modes,roles,heroes,maps,net}|null }
+function parseCoverageDecl(stdout) {
+  var lines = String(stdout == null ? '' : stdout).split('\n');
+  var line = null;
+  for (var i = lines.length - 1; i >= 0; i--) { if (/^\s*COVERAGE\b/.test(lines[i])) { line = lines[i]; break; } }
+  if (line === null) return null;             // NO line — distinct from an empty declaration.
+  function axis(name) {
+    var m = new RegExp(name + '=\\[([^\\]]*)\\]').exec(line);
+    if (!m) return [];
+    return m[1].split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s.length; });
+  }
+  return { modes: axis('MODES'), roles: axis('ROLES'), heroes: axis('HEROES'), maps: axis('MAPS'), net: axis('NET') };
+}
+function deriveHeroIds() {
+  // Playable heroes = heroes/*.json MINUS _global.json (shared defaults, not a selectable hero). The
+  // id is the file basename (verified: brawler.json carries "id":"brawler").
+  try {
+    return fs.readdirSync(path.join(ROOT, 'heroes'))
+      .filter(function (f) { return /\.json$/.test(f) && f !== '_global.json'; })
+      .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
+  } catch (e) { return []; }
+}
+function deriveMapNames() {
+  try {
+    return fs.readdirSync(path.join(ROOT, 'maps'))
+      .filter(function (f) { return /\.json$/.test(f); })
+      .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
+  } catch (e) { return []; }
+}
+function deriveNetworkRoles() {
+  // The network-role namespace the game OWNS is the `isHost` boolean (ffaState.isHost /
+  // _lobbyState.isHost). isHost===true is the authoritative HOST; the false branch (`!isHost`, and
+  // `isNonHostClient` in abilities.js) is the CLIENT, which runs its OWN predicted/reconciled code no
+  // net drives. Two roles, DERIVED from the one boolean the game switches on — not a hardcoded pair;
+  // if the product ever dropped the host/client split, this axis would vanish with it.
+  return /\bisHost\b/.test(productJsSrc()) ? ['host', 'client'] : [];
+}
+function printCoverageAggregator() {
+  console.log('── Coverage aggregator (nets self-declare; the runner cross-checks the product) ──');
+  console.log('  Each net prints one COVERAGE line; the runner unions them and names what NO net touches.');
+  console.log('  An empty axis is a VALID declaration (an audited zero); a net with NO line is an unaudited hole.\n');
+
+  var undeclared = [];
+  for (var i = 0; i < netDeclarations.length; i++) {
+    var d = netDeclarations[i];
+    if (!d.ran) continue;                     // missing/spawn-fail already hard-failed the run above.
+    if (d.decl === null) { undeclared.push(d.path); continue; }
+    console.log('  declared   ' + d.path + '  →  MODES=' + d.decl.modes.length + ' ROLES=' + d.decl.roles.length +
+      ' HEROES=' + d.decl.heroes.length + ' MAPS=' + d.decl.maps.length + ' NET=' + d.decl.net.length);
+  }
+  if (undeclared.length) {
+    console.log('');
+    for (var u = 0; u < undeclared.length; u++) {
+      console.log('  ⚠ NO COVERAGE LINE  ' + undeclared[u] + ' — ran green but declared nothing; a green you cannot audit.');
+    }
+    console.log('    (a net that declares no coverage and a net that does not exist look identical to the gate.)');
+  }
+
+  function union(key) {
+    var set = {};
+    netDeclarations.forEach(function (d) { if (d.ran && d.decl) d.decl[key].forEach(function (v) { set[v] = true; }); });
+    return Object.keys(set).sort();
+  }
+  function axisReport(label, universe, declared, loudPrefix) {
+    var untouched = universe.filter(function (x) { return declared.indexOf(x) === -1; });
+    console.log('');
+    console.log('  ' + label + ' — product universe: ' + (universe.length ? universe.join(', ') : '(none derived)'));
+    console.log('    exercised by nets: ' + (declared.length ? declared.join(', ') : '(none)'));
+    if (untouched.length) console.log('    ' + loudPrefix + untouched.join(', '));
+  }
+  axisReport('MODES', deriveProductModes(), union('modes'), '>>> MODES NOT EXERCISED: ');
+  // ROLES is MANDATORY (leader): a host-only green is silent about half the network contract — the
+  // client's own predicted/reconciled path never ran. Today no net declares EITHER role, so both are
+  // named; once the tier-2 FFA nets declare ROLES=[host], the leader's target line stands alone:
+  // ">>> NETWORK ROLE NOT EXERCISED: client".
+  axisReport('ROLES (network)', deriveNetworkRoles(), union('roles'), '>>> NETWORK ROLE NOT EXERCISED: ');
+  axisReport('HEROES', deriveHeroIds(), union('heroes'), '>>> HEROES NOT EXERCISED: ');
+  axisReport('MAPS', deriveMapNames(), union('maps'), '>>> MAPS NOT EXERCISED: ');
+  console.log('');
+}
+
 function printCoverageInventory() {
   console.log('── Coverage inventory ──');
   console.log('  A green with no inventory is a green you cannot audit.\n');
@@ -1405,6 +1496,8 @@ function printCoverageInventory() {
   // Standard 39: derive the product's mode × match-flag vocabulary and flag what no net touches.
   printCoverageAbsenceGrep();
   console.log('');
+  // The aggregator: consume the nets' OWN self-declared COVERAGE lines and diff against the product.
+  printCoverageAggregator();
 }
 
 // ── Section F: main() ──
@@ -1480,6 +1573,7 @@ async function main() {
     tier1Checks++;
     var t1res = runCommittedSuite(TIER1_NET_SUITES[t1], 'tier1-net', 'committed tier-1 net (pure Node, load-immune)');
     t1results[TIER1_NET_SUITES[t1]] = t1res.ok;
+    netDeclarations.push({ path: TIER1_NET_SUITES[t1], ran: t1res.ran, ok: t1res.ok, decl: t1res.coverage });
     console.log('  Net ' + TIER1_NET_SUITES[t1] + ': ' + (t1res.ok ? (t1res.summary || 'OK') : t1res.summary));
   }
   tier1Errors += (errors.length - errorsBefore);
