@@ -189,7 +189,16 @@ test('H3: a key held BEFORE the settings overlay opens stops driving the player'
 });
 
 test('H3: a one-shot armed before an overlay opens is flushed, not queued up', (w) => {
-  press(w, 'KeyQ');           // ability1 armed
+  // PRECONDITION, and it is load-bearing: both assertions below are "ability1 is false",
+  // which is ALSO what you get if the press never armed anything. Without this, an unbound
+  // Q or a dead handler makes this test pass while exercising nothing at all.
+  // (INPUT_STATE is script-scoped, not a property of the global object, so it cannot be read
+  // from here — the arming is proved through the public API instead. Reading it CONSUMES the
+  // one-shot, hence the second press to re-arm.)
+  press(w, 'KeyQ');
+  eq(w.getInputState().ability1, true, 'precondition: pressing Q must arm ability1');
+
+  press(w, 'KeyQ');           // re-arm; the overlay opens with the one-shot pending
   w.setGameplayInputBlocked('settings', true);
   w.isSettingsOpen = () => true;
   eq(w.getInputState().ability1, false, 'ability must not fire while settings is open');
@@ -269,6 +278,9 @@ test('H8: getKeyLabelForAction follows a rebind (the HUD stops lying)', (w) => {
 
 test('H8: an unbound action reports "--" rather than a phantom default', (w) => {
   const map = w.resolveKeymap(null);
+  // Positive control: a function stubbed to ALWAYS return '--' would satisfy the assertion
+  // below. Pin a real label first, so '--' means "unbound" and not "the lookup is dead".
+  eq(w.getKeyLabelForAction('jump'), 'Space', 'control: a BOUND action must return its real label');
   eq(w.getKeyLabelForAction('nonexistentAction'), '--', 'unbound action should read --');
   assert(map, 'keymap resolved');
 });
