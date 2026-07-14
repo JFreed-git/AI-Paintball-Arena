@@ -1,0 +1,289 @@
+/**
+ * test-ffa-spawn-assignment.js — the operator's bug, in a net.
+ *
+ * THE BUG, in their words: "in FFA players could spawn in the same spawn as each
+ * other off of start." modeFFA assigns spawns round-robin —
+ * `state.spawnsFFA[index % state.spawnsFFA.length]` — so on a 4-spawn map an
+ * 8-player lobby wraps and HALF THE PLAYERS MATERIALISE INSIDE THE OTHER HALF.
+ * Reproduced numerically on the integration tip: Player 1 and Bot 4 both at
+ * [-46.5, -46.5]. Zero metres apart.
+ *
+ * WHY THIS FILE EXISTS AND mapSchema DOESN'T COVER IT. mapSchema (tier-1) checks the
+ * map DATA — that the spawn POINTS are far enough apart and numerous enough. It is
+ * correct, it is green, and IT CANNOT SEE THIS BUG, because the data can be perfectly
+ * valid while the code that hands the data out still puts two players on one point.
+ * The validator answers "are the spawns good?"; the operator asked "do players spawn
+ * on top of each other?". Those are different questions and only one of them was
+ * being asked. This file asks the other one, of the REAL GAME.
+ *
+ * So it drives an actual FFA match — real host path, real lobby AI slots, real
+ * spawn assignment — and reads back where every player physically ended up.
+ *
+ * TWO CASES, TWO OWNERS. Keep them separate: collapsing them lets one fix's green
+ * hide the other's red.
+ *   A) enough spawns  -> every player on a distinct point.   Needs the 8-spawn map
+ *                                                            data (task 060).
+ *   B) NOT enough spawns (overflow) -> must fail LOUDLY, never silently stack.
+ *                                                            Needs the assignment
+ *                                                            fix (task 059).
+ * (B) is the one that actually recurs: no amount of spawn authoring survives a
+ * lobby one player larger than the map.
+ *
+ * Run: node tests/test-ffa-spawn-assignment.js
+ * Exit code is the contract. 0 = pass, non-zero = fail. No arguments — nothing here
+ * takes a path, so a runner cannot silently redirect it at a different tree.
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const http = require('http');
+const { spawn } = require('child_process');
+
+const REPO = path.resolve(__dirname, '..');           // __dirname-relative: cwd-proof
+const puppeteer = require(path.join(REPO, 'node_modules', 'puppeteer'));
+
+const MAP = 'Arena';
+const PLAYERS = 8;            // case A: a full lobby
+const OVERFLOW_PLAYERS = 9;   // case B: one more player than the map can seat
+const MIN_SEPARATION = 2.0;   // closer than this and players are inside one another
+
+let failures = 0;
+function fail(msg) { failures++; console.log('  FAIL  ' + msg); }
+function pass(msg) { console.log('  ok    ' + msg); }
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.on('error', reject);
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+}
+
+/**
+ * Start OUR server and PROVE the socket we are about to trust is serving OUR tree.
+ *
+ * Port 3000 is a single shared resource across ten worktrees. A verifier that
+ * defaults to it can have its server die on EADDRINUSE and then cheerfully talk to
+ * SOMEONE ELSE'S — testing their code and reporting the result as ours. That is not
+ * hypothetical; it nearly failed a correct branch in this batch.
+ *
+ * "A process exists" and "the server on the port I am about to trust is mine" are
+ * DIFFERENT FACTS. So: ephemeral port, wait for our own child's "listening", and
+ * then assert on the SOCKET — pull modeFFA.js off the wire and require it to be
+ * byte-identical to the one on disk. Anything else is a hard failure, never a
+ * fallback, because silently using a stranger's server is the bug.
+ */
+async function startProvenServer() {
+  if (fs.existsSync(path.join(REPO, 'bundle.min.js'))) {
+    throw new Error('bundle.min.js exists — server.js serves the BUNDLE in preference to source, ' +
+      'so this would test a stale artifact instead of the code under test. Remove it.');
+  }
+
+  const port = await freePort();
+  const server = spawn(process.execPath, ['server.js'], {
+    cwd: REPO, env: Object.assign({}, process.env, { PORT: String(port) }),
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let stderr = '';
+  server.stderr.on('data', d => { stderr += d; });
+
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(
+      'our server never announced "listening" on ' + port + '\n' + stderr)), 10000);
+    server.stdout.on('data', d => {
+      if (d.toString().includes('listening')) { clearTimeout(timer); resolve(); }
+    });
+    server.on('exit', code => reject(new Error(
+      'our server exited (code ' + code + ') before listening on ' + port +
+      ' — refusing to run against a server we did not start.\n' + stderr)));
+  });
+
+  const served = await new Promise((resolve, reject) => {
+    http.get('http://127.0.0.1:' + port + '/modeFFA.js', res => {
+      if (res.statusCode !== 200) return reject(new Error('GET /modeFFA.js -> ' + res.statusCode));
+      let b = ''; res.on('data', c => b += c); res.on('end', () => resolve(b));
+    }).on('error', reject);
+  });
+  const onDisk = fs.readFileSync(path.join(REPO, 'modeFFA.js'), 'utf8');
+  if (served.trim() !== onDisk.trim()) {
+    throw new Error('the server on port ' + port + ' is NOT serving this checkout — ' +
+      'modeFFA.js on the wire differs from modeFFA.js on disk. Refusing to report its answers as ours.');
+  }
+
+  return { port, server };
+}
+
+/** Start a real FFA match with `total` players (1 human + bots) and report where they landed. */
+async function runMatch(page, mapName, total) {
+  return page.evaluate(async (mapName, total) => {
+    const mapData = await window.fetchMapData(mapName);
+
+    window.ffaClearAISlots();
+    const heroes = ['marksman', 'brawler', 'mage', 'slicer'];
+    const aiConfigs = [];
+    for (let i = 0; i < total - 1; i++) {
+      window.ffaAddAISlot(heroes[i % heroes.length], 'Medium', 0);
+      aiConfigs.push({ hero: heroes[i % heroes.length], difficulty: 'Medium', team: 0 });
+    }
+
+    window.startFFAHost('spawn-assignment-test', {
+      mapName: mapName, mapData: mapData, mode: 'ffa',
+      maxPlayers: total, aiConfigs: aiConfigs, killLimit: 99, rounds: 1
+    });
+
+    await new Promise(r => setTimeout(r, 6000));   // let the round start and everyone spawn
+
+    const st = window.getFFAState();
+    const out = [];
+    if (st && st.players) {
+      Object.keys(st.players).forEach(k => {
+        const e = st.players[k];
+        const p = (e && (e.entity || e.player)) || e;
+        if (p && p.position) {
+          out.push({ id: e.name || k, x: +p.position.x.toFixed(3), z: +p.position.z.toFixed(3) });
+        }
+      });
+    }
+    // The AUTHORED spawn points, straight from the map data — so we can tell a player
+    // standing on a designed spawn from one the allocator improvised.
+    const authored = ((mapData.spawns && mapData.spawns.ffa) || []).map(s => ({
+      x: +s.position[0].toFixed(3), z: +s.position[2].toFixed(3)
+    }));
+
+    return {
+      players: out,
+      spawnPoints: authored,
+      spawnCount: (st && st.spawnsFFA) ? st.spawnsFFA.length : -1,
+      mapSpawnCount: authored.length
+    };
+  }, mapName, total);
+}
+
+/** Closest pair of players, so a stack shows up as 0.00m rather than as a vibe. */
+function closestPair(players) {
+  let best = Infinity, who = '';
+  for (let i = 0; i < players.length; i++) {
+    for (let j = i + 1; j < players.length; j++) {
+      const d = Math.hypot(players[i].x - players[j].x, players[i].z - players[j].z);
+      if (d < best) { best = d; who = players[i].id + ' / ' + players[j].id; }
+    }
+  }
+  return { dist: best, who: who };
+}
+
+(async () => {
+  let started = null, browser = null;
+  try {
+    started = await startProvenServer();
+    console.log('FFA spawn assignment — server on ' + started.port + ', serving this checkout (modeFFA.js verified on the wire)\n');
+
+    browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--enable-unsafe-swiftshader'] });
+    const page = await browser.newPage();
+
+    // Anything the game shouts is evidence. Case B turns on whether failing to seat
+    // everyone is LOUD or SILENT, so we have to be listening before it happens.
+    const loud = [];
+    page.on('pageerror', e => loud.push(String(e)));
+    page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') loud.push(m.text()); });
+
+    await page.goto('http://127.0.0.1:' + started.port, { waitUntil: 'networkidle2' });
+    await page.waitForFunction(() => typeof window.startFFAHost === 'function', { timeout: 20000 });
+
+    // ── CASE A — enough spawns: nobody shares a point ────────────────────────────
+    console.log('CASE A — ' + PLAYERS + ' players on ' + MAP + ' (needs >= ' + PLAYERS + ' spawns; task 060)');
+    loud.length = 0;
+    const a = await runMatch(page, MAP, PLAYERS);
+
+    if (a.players.length !== PLAYERS) {
+      fail('expected ' + PLAYERS + ' players in the match, got ' + a.players.length);
+    } else {
+      const cp = closestPair(a.players);
+      a.players.forEach(p => console.log('          ' + String(p.id).padEnd(20) + ' [' + p.x + ', ' + p.z + ']'));
+
+      // THE HARD INVARIANT — the operator's bug itself. Never negotiable.
+      if (cp.dist < MIN_SEPARATION) {
+        fail('TWO PLAYERS SHARE A SPAWN: ' + cp.who + ' are ' + cp.dist.toFixed(2) +
+          'm apart. This is the operator\'s bug, live.');
+      } else {
+        pass('no two players share a point (closest pair ' + cp.dist.toFixed(2) + 'm)');
+      }
+
+      // SPAWN QUALITY — a different defect, with a different owner, and the reason
+      // 059 alone is not the whole fix.
+      //
+      // 059's allocator will not stack players: when it runs out of authored spawn
+      // points it IMPROVISES a nearby clear position. That is the right failure mode
+      // and it genuinely kills the crash-shaped bug. But an improvised position is not
+      // a DESIGNED one — with 4 authored spawns and 8 players, half the lobby lands on
+      // points nobody chose, and the closest pair comes in around 2.6m. Legal (they are
+      // not inside each other) and awful (in a paintball match that is point-blank).
+      // mapSchema itself calls anything under 8m a poor spread.
+      //
+      // So: assert that every player is standing ON an authored spawn. That is what the
+      // 8-spawn map data (task 060) delivers and what no allocator can invent.
+      const authored = (a.spawnPoints || []);
+      const improvised = a.players.filter(p =>
+        !authored.some(s => Math.hypot(p.x - s.x, p.z - s.z) < 1.0));
+
+      if (a.mapSpawnCount >= PLAYERS && !improvised.length) {
+        pass('all ' + PLAYERS + ' players on AUTHORED spawn points (closest pair ' +
+          cp.dist.toFixed(2) + 'm)');
+      } else if (cp.dist < MIN_SEPARATION) {
+        // Players are stacked, so the allocator is not relocating anyone — it is still
+        // wrapping the modulo. Do NOT describe this as an improvisation/spread problem;
+        // on this tree it is the stacking bug, and the check above already named it.
+        fail(MAP + ' authors only ' + a.mapSpawnCount + ' ffa spawns for a ' + PLAYERS +
+          '-player lobby AND the allocator is placing players on top of each other rather ' +
+          'than relocating them. Both halves are missing here: the assignment fix (059) and ' +
+          'the 8-spawn map data (060).');
+      } else {
+        fail(MAP + ' authors only ' + a.mapSpawnCount + ' ffa spawns for a ' + PLAYERS +
+          '-player lobby, so the allocator improvised ' + improvised.length +
+          ' position(s) that no designer chose (closest pair ' + cp.dist.toFixed(2) + 'm). ' +
+          'Players are not stacked — the allocator (059) guarantees that — but they are not on ' +
+          'designed spawns either, and landing 2-3m from an enemy at round start is its own ' +
+          'defect. This is the map DATA half: task 060 authors 8 spawns, 46.5m apart.');
+      }
+    }
+
+    // ── CASE B — overflow: more players than spawns must be LOUD, never silent ────
+    // This is the case that survives any amount of spawn authoring. Whatever the map
+    // seats, a lobby one player bigger will wrap the modulo — so the engine has to
+    // SAY SO rather than quietly put two people in the same place.
+    //
+    // Deliberately NOT coupled to how 059 signals it (throw / console.error / refuse
+    // to start). The contract is observable: it may not stack players AND stay quiet.
+    console.log('\nCASE B — overflow: ' + OVERFLOW_PLAYERS + ' players, map seats ' + (a.mapSpawnCount) + ' (task 059)');
+    loud.length = 0;
+    const b = await runMatch(page, MAP, OVERFLOW_PLAYERS);
+    const bcp = closestPair(b.players);
+    const stacked = b.players.length > 1 && bcp.dist < MIN_SEPARATION;
+    const complained = loud.some(m => /spawn/i.test(m));
+
+    console.log('          players: ' + b.players.length + ', closest pair: ' +
+      (bcp.dist === Infinity ? 'n/a' : bcp.dist.toFixed(2) + 'm (' + bcp.who + ')') +
+      ', engine complained about spawns: ' + (complained ? 'YES' : 'no'));
+
+    if (stacked && !complained) {
+      fail('OVERFLOW IS SILENT: ' + bcp.who + ' are ' + bcp.dist.toFixed(2) + 'm apart and the engine ' +
+        'said NOTHING. More players than spawns must fail LOUDLY — a silent modulo wrap is exactly ' +
+        'how the operator ended up watching players materialise inside each other.');
+    } else if (stacked && complained) {
+      fail('players are stacked (' + bcp.who + ', ' + bcp.dist.toFixed(2) + 'm) even though the engine ' +
+        'complained. Warning about the bug is not the same as not shipping it.');
+    } else {
+      pass('overflow handled: no two players share a point' + (complained ? ' and the engine said so loudly' : ''));
+    }
+
+    console.log('\n' + (failures === 0 ? 'PASS' : 'FAIL') + ' — ' + failures + ' failure(s)');
+  } catch (err) {
+    console.error('\nHARNESS ERROR (this is a hard failure, not a skip):\n  ' + err.message);
+    failures++;
+  } finally {
+    if (browser) await browser.close();
+    if (started && started.server) started.server.kill();
+  }
+  process.exit(failures === 0 ? 0 : 1);
+})();
