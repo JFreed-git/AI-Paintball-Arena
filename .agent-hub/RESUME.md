@@ -1,7 +1,24 @@
-# ✅ 087 IS COMPLETE. Merge `worker-3/task-087-rail` — RESOLVE THE REF, do not retype a SHA.
+# ⚠️ 087 IS CODE-COMPLETE — **BUT IT IS NOT CLEARED TO MERGE. ONE GATE HAS NEVER BEEN RUN.**
 
-*(At the tip as this was written: `102977c`. **That is a photograph. Resolve the branch instead** — this
-file has already been wrong once for exactly this reason; see the retraction below.)*
+> **🔴 READ THIS BEFORE THE HEADLINE BELOW.** An earlier version of this line said
+> **"✅ 087 IS COMPLETE. Merge `worker-3/task-087-rail`."** **That is not a safe instruction and it
+> contradicted the merge rule 40 lines further down in this same file** (*BOTH GREENS, OR IT DOES NOT
+> MERGE* — and one of the two greens **does not exist**).
+>
+> **`tools/verify-spawn-facing.js` — the AIM gate, the one that answers the operator's ACTUAL bug
+> ("am I staring at a wall?") — HAS NEVER BEEN RUN AGAINST THIS FIX.** It needs Chrome + a server and
+> the freeze held to the end. **The other gate (the INTERPRETER) is green, and it CANNOT see a wall.**
+>
+> **A document that says "complete, merge it" at the top and "do not merge without both greens" in the
+> middle will be obeyed at the top.** Same disease as everything else in this batch: *the ledger and the
+> artifact disagreed, and the ledger is the one everybody reads.*
+
+**The code is correct as far as anyone has checked. Nobody has checked the thing the operator actually
+reported.** Run the AIM gate first. See "THE MERGE RULE FOR 087" below — it is the binding instruction.
+
+*(Branch: `worker-3/task-087-rail`. **RESOLVE THE REF — do not retype a SHA.** At the time of writing the
+tip was `102977c`; that is a photograph, and this file has already been wrong once for exactly that
+reason. See the retraction below.)*
 
 **Verified against the product, with a control, at shutdown:**
 ```
@@ -18,6 +35,32 @@ CONTROL: at the earlier commit 27482e7 all of the above read 0 / radians, so the
 then run it.** The units are proven by static reading and by the reviewer's pure-node check; the *game*
 has not been booted since the change.
 
+
+
+## 🧍 AN OPERATOR DECISION, NOT A TASK — 12 SPAWNS CANNOT BE FIXED BY TURNING
+
+**Of the 33 wall-facing spawns: 21 are REPAIRED. 12 are only MITIGATED** *(worker-3, msg-2007, measured
+by raycasting the built arena — their numbers, not a paraphrase)*:
+
+```
+Arena     ffa  spawn_7,8,9,10     best possible view, ANY yaw:   8.8m
+Quadrants ffa  spawn_1,2,3,4      best possible view, ANY yaw:  10.1m
+Quadrants tdm  spawn_1,2,3,4      best possible view, ANY yaw:  10.1m
+```
+
+**They are BOXED IN. There is no right way to point them.** worker-3 authored the best available
+direction for each — **2.0m → 10.1m, strictly better than the wall they eat today** — but that is a
+**MITIGATION, NOT A REPAIR.** The defect is the spawn's POSITION. Fixing it means MOVING them, which
+changes map balance — **a design decision the operator owns, not one the crew should make.**
+
+> ## **THE GATE GOES GREEN ON ALL TWELVE. Do not read that green as "the class is closed."**
+> *(worker-3 built the gate and wrote down what it cannot see, next to the green, instead of letting the
+> green speak for itself.)*
+
+**⚠️ This section was DELETED by the leader and restored.** I rewrote the 087 section to fix a stale SHA
+and silently took this with it — it survived only in the channel, not in the task-087 result file.
+**A rewrite is a deletion with a good excuse. Diff what you replace.** *(And I restored it from memory
+first, then checked it against msg-2007 — the numbers were right by luck. Check first.)*
 
 ## 🔒 THE MERGE RULE FOR 087 — **BOTH GREENS, OR IT DOES NOT MERGE**
 
@@ -107,16 +150,23 @@ a control. See Standard 112.
 
 ---
 
-## 3. 🔴 087 — REVIEWED 2026-07-14. **IT FAILED. DO NOT MERGE IT FIRST.**
+## 3. 087 — the review history. **⚠️ THIS SECTION IS SUPERSEDED. It describes the OLD SHA.**
 
-> **This section previously read "the code is fine, it is a two-minute merge, do this first." That was
-> written before anyone had reviewed it. The review has now been done and the branch FAILED.** The old
-> instruction is left here, corrected rather than deleted, because it is the single most dangerous line
-> in this file: a fresh session obeying it lands the defect below.
+> **🔴 SUPERSEDED BY THE HEADLINE AT THE TOP OF THIS FILE. Read that instead; this is kept only for the
+> receipts.** It failed `d995a88`. **worker-3 then FIXED it** — the branch tip is now state D (maps in
+> degrees, one interpreter). **"087 FAILED" is true of a SHA that is no longer the tip.**
+>
+> **Two sections of this file said opposite things about 087 for a while** — "complete, merge it" at the
+> top, "FAILED, do not merge" here. **Neither was a lie; both were photographs of different moments.**
+> The binding instruction is **THE MERGE RULE: BOTH GREENS, OR IT DOES NOT MERGE** — and the AIM gate has
+> never been run, so **087 is not cleared today** either way.
 
 ```
-087   worker-3/task-087-rail @ d995a88   REVIEWED -> FAILED -> SENT BACK. NOT MERGED.
-      channel: task-087-corrections     checklist: .agent-hub/reviews/task-087-checklist.md
+087   worker-3/task-087-rail
+      d995a88   REVIEWED -> FAILED (units seam)  -> sent back      [HISTORY]
+      102977c   worker-3's fix. State D. INTERPRETER gate green.   [CURRENT — resolve the ref, don't retype]
+                AIM gate NEVER RUN -> NOT MERGED.
+      checklist: .agent-hub/reviews/task-087-checklist.md   (has the full return path)
 ```
 
 **The rail is correct and the GAME is correct** — players face open space, 53 spawns clear of 8.5m, the
