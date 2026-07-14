@@ -195,6 +195,55 @@ function resolveCollisions2D(position, radius, aabbs, feetY) {
   }
 }
 
+// Choose which of a box's 6 faces to push the player out along.
+// Returns 'up' | 'down' | 'xPos' | 'xNeg' | 'zPos' | 'zNeg'.
+//
+// Shared by the AABB and OBB paths below. It used to exist as two copies, and when the
+// OBB path was added the copy silently inherited the teleport bug — hence one function.
+//
+// Surface-snap bias: when the feet are within MAX_STEP_HEIGHT of a block's top, prefer
+// snapping UP onto it over pushing sideways. This stops two adjacent blocks from fighting
+// each other and jittering the player at their shared edge.
+//
+// The bias is gated on NOT RISING. A player moving upward into the side of a block must be
+// stopped by the wall, not yanked onto its roof — without the gate, walking into a crate and
+// jumping snaps the feet onto the crate top mid-arc, zeroes the jump's upward velocity, and
+// leaves the player hovering outside the crate face. That is the "teleport up".
+// The gate is safe for both cases the bias exists to serve, because both have
+// verticalVelocity <= 0: a grounded player stepping onto a ledge has exactly 0, and a player
+// falling onto a block edge has < 0. Only the rising case is excluded.
+function pickPushAxis(state, penXPos, penXNeg, penZPos, penZNeg, penDown, penUp) {
+  var rising = state.verticalVelocity > 0;
+
+  if (!rising && penUp <= MAX_STEP_HEIGHT && penUp < penDown) return 'up';
+
+  // While rising, the block top is not an eligible face: pushing the player up is exactly
+  // the teleport being prevented. Ceilings and walls stay eligible.
+  var minPen = Math.min(penXPos, penXNeg, penZPos, penZNeg, penDown);
+  if (!rising) minPen = Math.min(minPen, penUp);
+
+  // Precedence on ties matches the original resolver: down, up, then the lateral faces.
+  if (minPen === penDown) return 'down';
+  if (!rising && minPen === penUp) return 'up';
+  if (minPen === penXPos) return 'xPos';
+  if (minPen === penXNeg) return 'xNeg';
+  if (minPen === penZPos) return 'zPos';
+  return 'zNeg';
+}
+
+// Apply the vertical outcomes of pickPushAxis. Horizontal push-out differs between AABB
+// (world axes) and OBB (local axes, rotated back), so each caller handles its own.
+function applyVerticalPush(state, axis, box) {
+  if (axis === 'up') {
+    state.feetY = box.max.y;
+    state.verticalVelocity = 0;
+    state.grounded = true;
+  } else { // 'down' — ceiling
+    state.feetY = box.min.y - EYE_HEIGHT - 1e-3;
+    if (state.verticalVelocity > 0) state.verticalVelocity = 0;
+  }
+}
+
 // Unified 3D AABB collision resolver: handles walls, ceilings, and block-tops using
 // minimum-penetration-axis resolution. Replaces the separate ceiling and XZ resolvers.
 // Blocks are solid volumes — if the player is inside one, push out along whichever
@@ -267,30 +316,17 @@ function resolveCollisions3D(state, colliders) {
         var penDown = headY - box.min.y;
         var penUp = box.max.y - feetY;
 
-        // Surface-snap bias
-        if (penUp <= MAX_STEP_HEIGHT && penUp < penDown) {
-          state.feetY = box.max.y;
-          state.verticalVelocity = 0;
-          state.grounded = true;
-          resolved = true;
-          continue;
-        }
+        // Same decision function as the AABB path — see pickPushAxis for the rising gate.
+        var obbAxis = pickPushAxis(state, penLPosX, penLNegX, penLPosZ, penLNegZ, penDown, penUp);
 
-        var minPen = Math.min(penLPosX, penLNegX, penLPosZ, penLNegZ, penDown, penUp);
-
-        if (minPen === penDown) {
-          state.feetY = box.min.y - EYE_HEIGHT - 1e-3;
-          if (state.verticalVelocity > 0) state.verticalVelocity = 0;
-        } else if (minPen === penUp) {
-          state.feetY = box.max.y;
-          state.verticalVelocity = 0;
-          state.grounded = true;
+        if (obbAxis === 'up' || obbAxis === 'down') {
+          applyVerticalPush(state, obbAxis, box);
         } else {
           // Push-out in local space, then rotate back to world space
           var pushLocalX = 0, pushLocalZ = 0;
-          if (minPen === penLPosX) { pushLocalX = penLPosX + 1e-6; }
-          else if (minPen === penLNegX) { pushLocalX = -(penLNegX + 1e-6); }
-          else if (minPen === penLPosZ) { pushLocalZ = penLPosZ + 1e-6; }
+          if (obbAxis === 'xPos') { pushLocalX = penLPosX + 1e-6; }
+          else if (obbAxis === 'xNeg') { pushLocalX = -(penLNegX + 1e-6); }
+          else if (obbAxis === 'zPos') { pushLocalZ = penLPosZ + 1e-6; }
           else { pushLocalZ = -(penLNegZ + 1e-6); }
           // Rotate push vector back to world space
           state.position.x += box.cos * pushLocalX - box.sin * pushLocalZ;
@@ -321,34 +357,16 @@ function resolveCollisions3D(state, colliders) {
       var penDown = headY - box.min.y;          // push down (ceiling hit)
       var penUp = box.max.y - feetY;            // push up (land on top)
 
-      // Surface-snap bias: when feet are close to a block's top surface,
-      // prefer snapping up onto it rather than pushing in X/Z (prevents
-      // edge-of-block oscillation where two adjacent blocks fight each other)
-      if (penUp <= MAX_STEP_HEIGHT && penUp < penDown) {
-        state.feetY = box.max.y;
-        state.verticalVelocity = 0;
-        state.grounded = true;
-        resolved = true;
-        continue;
-      }
+      // Same decision function as the OBB path — see pickPushAxis for the rising gate.
+      var axis = pickPushAxis(state, penPosX, penNegX, penPosZ, penNegZ, penDown, penUp);
 
-      // Find minimum penetration
-      var minPen = Math.min(penPosX, penNegX, penPosZ, penNegZ, penDown, penUp);
-
-      if (minPen === penDown) {
-        // Ceiling: push player down so head clears block bottom
-        state.feetY = box.min.y - EYE_HEIGHT - 1e-3;
-        if (state.verticalVelocity > 0) state.verticalVelocity = 0;
-      } else if (minPen === penUp) {
-        // Landing on block top: push player up
-        state.feetY = box.max.y;
-        state.verticalVelocity = 0;
-        state.grounded = true;
-      } else if (minPen === penPosX) {
+      if (axis === 'up' || axis === 'down') {
+        applyVerticalPush(state, axis, box);
+      } else if (axis === 'xPos') {
         state.position.x = bMaxX + 1e-6;
-      } else if (minPen === penNegX) {
+      } else if (axis === 'xNeg') {
         state.position.x = bMinX - 1e-6;
-      } else if (minPen === penPosZ) {
+      } else if (axis === 'zPos') {
         state.position.z = bMaxZ + 1e-6;
       } else {
         state.position.z = bMinZ - 1e-6;
@@ -521,7 +539,80 @@ function updateFullPhysics(state, input, arena, dt) {
     }
   }
 
+  // 8b. Hard arena containment — the backstop that makes leaving the map impossible even
+  // when the player has cleared the perimeter wall (see clampToArenaBounds).
+  clampToArenaBounds(state, arena);
+
   // 9. Set eye-height position
+  state.position.y = state.feetY + EYE_HEIGHT;
+}
+
+// --- Arena containment -------------------------------------------------------------
+// Half-extents of the playable area, as declared by whichever builder made the arena.
+// Returns null when the arena declares no bounds — the clamp is then skipped rather than
+// guessing an arena size.
+function getArenaBounds(arena) {
+  var ud = arena && arena.group && arena.group.userData;
+  if (!ud) return null;
+  if (typeof ud.arenaHalfW !== 'number' || typeof ud.arenaHalfL !== 'number') return null;
+  return { halfW: ud.arenaHalfW, halfL: ud.arenaHalfL };
+}
+
+// Hard containment: a player must never finish a frame outside the arena.
+//
+// The perimeter walls are the intended barrier, but a barrier is only as good as the
+// collision that enforces it: a sprint-jump off a tall block clears the wall entirely
+// (resolveCollisions3D skips any collider once the feet are above its top), and once
+// outside, getGroundHeight()'s GROUND_Y fallback hands the escapee an infinite invisible
+// floor to stand on — so nothing ever brings them back.
+//
+// This is the backstop that makes leaving the map impossible regardless of HOW the player
+// got out. It sits OUTSIDE the walls (halfW - radius is beyond their inner face), so it
+// never binds during normal play and cannot be felt as an invisible wall — it only catches
+// someone who is already past the geometry.
+function clampToArenaBounds(state, arena) {
+  var b = getArenaBounds(arena);
+  if (!b) return;
+  var r = state.radius || 0.3;
+  var maxX = Math.max(0, b.halfW - r);
+  var maxZ = Math.max(0, b.halfL - r);
+  if (state.position.x > maxX) state.position.x = maxX;
+  else if (state.position.x < -maxX) state.position.x = -maxX;
+  if (state.position.z > maxZ) state.position.z = maxZ;
+  else if (state.position.z < -maxZ) state.position.z = -maxZ;
+}
+
+// Displace an entity horizontally WITH collision resolution, substepped so that no single
+// step can cross a collider.
+//
+// Any code that writes state.position directly bypasses the collision pass entirely. The
+// Slicer's dash moves at 50 u/s: at the 0.05s dt clamp that is a 2.5-unit step, far enough
+// to cross a wall's ~1.5-unit radius-expanded band in one frame, so the discrete overlap
+// test in resolveCollisions3D never sees an overlap and the player lands on the far side.
+// Substepping keeps every step short enough that the overlap test cannot miss the collider.
+//
+// Use this for ANY ability-driven displacement (dash, knockback, grapple pull) instead of
+// `state.position.x += ...`.
+function moveWithCollisions(state, dx, dz, arena) {
+  var dist = Math.sqrt(dx * dx + dz * dz);
+  if (!(dist > 1e-9)) return;
+
+  var radius = state.radius || 0.3;
+  // Half the player radius: small enough that the player always overlaps a collider on some
+  // substep before reaching its far side. Capped so a pathological delta can't spin forever.
+  var maxStep = Math.max(0.05, radius * 0.5);
+  var steps = Math.min(32, Math.ceil(dist / maxStep));
+  var sx = dx / steps;
+  var sz = dz / steps;
+  var colliders = (arena && Array.isArray(arena.colliders)) ? arena.colliders : null;
+
+  for (var i = 0; i < steps; i++) {
+    state.position.x += sx;
+    state.position.z += sz;
+    if (colliders) resolveCollisions3D(state, colliders);
+  }
+
+  clampToArenaBounds(state, arena);
   state.position.y = state.feetY + EYE_HEIGHT;
 }
 
@@ -553,3 +644,10 @@ window.resolveCollisions2D = resolveCollisions2D;
 window.resolveCollisions3D = resolveCollisions3D;
 window.updateFullPhysics = updateFullPhysics;
 window.hasBlockingBetween = hasBlockingBetween;
+window.getArenaBounds = getArenaBounds;
+window.clampToArenaBounds = clampToArenaBounds;
+// Ability-driven displacement MUST go through this rather than writing position directly,
+// or it bypasses collision and tunnels through walls at high speed / low framerate.
+window.moveWithCollisions = moveWithCollisions;
+// Exported for tests: the collision decision function, pure over a plain state object.
+window.pickPushAxis = pickPushAxis;

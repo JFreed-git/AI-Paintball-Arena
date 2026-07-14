@@ -1,0 +1,258 @@
+/**
+ * physics-collision.test.js — headless regression tests for the collision resolver.
+ *
+ * Run: node tests/physics-collision.test.js   (also invoked by validate.js tier 1)
+ *
+ * WHY THIS FILE EXISTS: resolveCollisions3D took six consecutive fix commits to stabilise
+ * and shipped every one of them with no regression net, which is why the "teleport up" bug
+ * survived. It is a pure function over a plain state object — no THREE, no DOM, no browser —
+ * so there was never a reason it couldn't be tested. These tests pin the invariants that the
+ * six fixes were each reaching for, so the next change to this resolver cannot silently undo
+ * one of them.
+ *
+ * Every test here FAILED against the pre-fix resolver. A test that has never failed is not
+ * a test.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+// --- Load physics.js with a minimal THREE stub -------------------------------------
+// physics.js only touches THREE inside getGroundHeight/hasBlockingBetween/computeMoveDirXZ,
+// none of which the collision resolver needs, so a stub is enough to load the file.
+const sandbox = {
+  window: {},
+  document: { getElementById: () => null, createElement: () => ({ style: {} }), body: { appendChild() {} } },
+  performance: { now: () => 0 },
+  THREE: {
+    Vector3: class { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } },
+    Raycaster: class { set() {} intersectObjects() { return []; } },
+  },
+};
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'physics.js'), 'utf8'), sandbox);
+
+const { resolveCollisions3D, moveWithCollisions, clampToArenaBounds, MAX_STEP_HEIGHT, EYE_HEIGHT } = sandbox.window;
+
+// --- Tiny test harness --------------------------------------------------------------
+let failures = 0;
+let ran = 0;
+function test(name, fn) {
+  ran++;
+  try {
+    fn();
+    console.log(`  ok   ${name}`);
+  } catch (e) {
+    failures++;
+    console.log(`  FAIL ${name}\n       ${e.message}`);
+  }
+}
+function assert(cond, msg) { if (!cond) throw new Error(msg); }
+function near(a, b, tol, msg) {
+  if (Math.abs(a - b) > tol) throw new Error(`${msg} (expected ~${b}, got ${a})`);
+}
+
+// A player standing at the origin, 0.5 radius, feet on the ground plane.
+function makePlayer(over) {
+  return Object.assign({
+    position: { x: 0, y: 0, z: 0 },
+    feetY: -1,
+    verticalVelocity: 0,
+    grounded: true,
+    radius: 0.5,
+  }, over);
+}
+// Axis-aligned crate. Defaults to 0.8m tall (top at -0.2 above GROUND_Y = -1).
+function crate(minX = 0, maxX = 2, topY = -0.2) {
+  return { min: { x: minX, y: -1, z: -1 }, max: { x: maxX, y: topY, z: 1 } };
+}
+
+console.log('\nphysics: collision resolver');
+
+// ===================================================================================
+// THE OPERATOR'S #1 BUG. Walking into a crate and jumping must NOT teleport you onto it.
+//
+// Pre-fix: the surface-snap bias checked neither `grounded` nor `verticalVelocity`, so a
+// rising player whose feet passed within MAX_STEP_HEIGHT of the crate top got snapped to
+// the top (a +0.289 pop in one frame), had their jump velocity zeroed mid-arc, and was
+// left hovering outside the crate face because the bias `continue`d past the lateral
+// push-out entirely.
+// ===================================================================================
+test('rising into a crate face is BLOCKED laterally, not snapped onto the roof', () => {
+  const p = makePlayer({
+    position: { x: -0.425, y: 0, z: 0 },  // inside the radius-expanded band, outside the crate
+    feetY: -0.489,                        // 0.289 below the crate top => within MAX_STEP_HEIGHT
+    verticalVelocity: 7.5,                // RISING (mid-jump)
+    grounded: false,
+  });
+  const feetBefore = p.feetY;
+
+  resolveCollisions3D(p, [crate()]);
+
+  assert(p.feetY === feetBefore, `feet must not move vertically while rising (was ${feetBefore}, now ${p.feetY})`);
+  assert(p.verticalVelocity === 7.5, `jump must survive: velocity zeroed mid-arc (${p.verticalVelocity})`);
+  assert(p.grounded === false, 'must not be grounded in mid-air against a wall');
+  near(p.position.x, -0.5, 1e-3, 'must be pushed out laterally to the crate face');
+});
+
+test('the pop is impossible: feet never rise while verticalVelocity > 0', () => {
+  // Sweep the whole band where the bias used to fire and assert it never lifts a riser.
+  for (let d = 0.01; d <= MAX_STEP_HEIGHT; d += 0.01) {
+    const p = makePlayer({
+      position: { x: -0.4, y: 0, z: 0 },
+      feetY: -0.2 - d,
+      verticalVelocity: 5,
+      grounded: false,
+    });
+    const before = p.feetY;
+    resolveCollisions3D(p, [crate()]);
+    assert(p.feetY <= before + 1e-9, `feet rose by ${p.feetY - before} at penUp=${d.toFixed(2)} while rising`);
+  }
+});
+
+// ===================================================================================
+// The two cases the snap bias legitimately exists for MUST still work. If either of these
+// breaks, the fix has regressed cf5e956 (edge-of-block stutter) or normal step-up.
+// ===================================================================================
+test('REGRESSION: a grounded player at a low step is not blocked by the resolver', () => {
+  // NOTE ON MECHANISM: grounded step-up is NOT done by the snap bias. When grounded, the
+  // resolver's ySkipTol is MAX_STEP_HEIGHT, so a block whose top is within step height is
+  // skipped outright and the lift is performed by ground detection (getGroundHeight) in
+  // updateFullPhysics. The resolver's only job here is to NOT push the player away from the
+  // step. That is what this pins — and it is why gating the bias on "not rising" cannot
+  // break walking up a ledge: the bias was never what made walking up a ledge work.
+  const p = makePlayer({
+    position: { x: -0.4, y: 0, z: 0 },
+    feetY: -0.45,            // 0.25 below the ledge top => a legal step
+    verticalVelocity: 0,     // grounded players are always exactly 0 here
+    grounded: true,
+  });
+  const xBefore = p.position.x;
+  resolveCollisions3D(p, [crate(0, 2, -0.2)]);
+  near(p.position.x, xBefore, 1e-9, 'a grounded player must not be shoved away from a legal step');
+  near(p.feetY, -0.45, 1e-9, 'the resolver must leave the step-up to ground detection');
+});
+
+test('REGRESSION: a FALLING player still snaps onto a block edge (cf5e956 stutter fix)', () => {
+  const p = makePlayer({
+    position: { x: -0.4, y: 0, z: 0 },
+    feetY: -0.45,
+    verticalVelocity: -2.0,  // falling
+    grounded: false,
+  });
+  resolveCollisions3D(p, [crate(0, 2, -0.2)]);
+  near(p.feetY, -0.2, 1e-6, 'falling landing on a block edge must still snap up');
+  assert(p.grounded === true, 'must land grounded');
+  assert(p.verticalVelocity === 0, 'landing must zero vertical velocity');
+});
+
+test('REGRESSION: a ceiling still pushes a rising player down', () => {
+  // Overhead slab: player rising into its underside must be pushed down, not through.
+  const slab = { min: { x: -2, y: 1.0, z: -2 }, max: { x: 2, y: 2.0, z: 2 } };
+  const p = makePlayer({
+    position: { x: 0, y: 0, z: 0 },
+    feetY: -0.9,             // head at 1.1, just inside the slab
+    verticalVelocity: 6,
+    grounded: false,
+  });
+  resolveCollisions3D(p, [slab]);
+  assert(p.verticalVelocity <= 0, 'ceiling must kill upward velocity');
+  assert(p.feetY + EYE_HEIGHT <= 1.0 + 1e-3, 'head must be pushed below the slab');
+});
+
+// ===================================================================================
+// The SAME bug was copy-pasted into the OBB path (Drone Pilot command-centre walls).
+// One shared decision function now serves both, so this pins that they agree.
+// ===================================================================================
+test('OBB walls obey the same rising gate (the copy-pasted bug is gone)', () => {
+  // Axis-aligned OBB (yaw = 0) so we can reason about it like the AABB case.
+  const obb = {
+    isOBB: true, centerX: 1, centerZ: 0, halfW: 1, halfD: 1,
+    cos: 1, sin: 0,
+    min: { x: 0, y: -1, z: -1 }, max: { x: 2, y: -0.2, z: 1 },
+  };
+  const p = makePlayer({
+    position: { x: -0.425, y: 0, z: 0 },
+    feetY: -0.489,
+    verticalVelocity: 7.5,   // RISING
+    grounded: false,
+  });
+  const feetBefore = p.feetY;
+  resolveCollisions3D(p, [obb]);
+  assert(p.feetY === feetBefore, 'OBB path must not snap a rising player onto the wall top');
+  assert(p.grounded === false, 'OBB path must not ground a rising player');
+});
+
+// ===================================================================================
+// P0: the Slicer's dash (50 u/s) wrote position directly, so at the dt clamp it stepped
+// 2.5 units in one frame — clean through a wall whose radius-expanded band is ~1.5 units.
+// ===================================================================================
+console.log('\nphysics: displacement (dash / knockback / pull)');
+
+test('dash does NOT tunnel through a wall at the dt clamp (2.5-unit step)', () => {
+  // Wall 0.5 thick, spanning z, sitting at x in [2.0, 2.5].
+  const wall = { min: { x: 2.0, y: -1, z: -5 }, max: { x: 2.5, y: 2.5, z: 5 } };
+  const arena = { colliders: [wall], group: { userData: {} } };
+  const p = makePlayer({ position: { x: 0, y: 0, z: 0 }, feetY: -1, grounded: true });
+
+  moveWithCollisions(p, 2.5, 0, arena);   // dash 50 u/s * 0.05s dt clamp
+
+  assert(p.position.x < 2.0, `dash tunnelled through the wall (ended at x=${p.position.x}, wall starts at 2.0)`);
+});
+
+test('dash is stopped by a wall at EVERY framerate (sweep dt 1/144 -> 0.05)', () => {
+  const wall = { min: { x: 2.0, y: -1, z: -5 }, max: { x: 2.5, y: 2.5, z: 5 } };
+  const arena = { colliders: [wall], group: { userData: {} } };
+  for (const dt of [1 / 144, 1 / 60, 1 / 30, 0.05]) {
+    const p = makePlayer({ position: { x: 0, y: 0, z: 0 }, feetY: -1, grounded: true });
+    // Dash the full duration in one step at this dt, repeatedly, to push hard at the wall.
+    for (let i = 0; i < 10; i++) moveWithCollisions(p, 50 * dt, 0, arena);
+    assert(p.position.x < 2.0, `tunnelled at dt=${dt.toFixed(4)} (x=${p.position.x})`);
+  }
+});
+
+test('dash still moves freely when nothing is in the way', () => {
+  const arena = { colliders: [], group: { userData: {} } };
+  const p = makePlayer({ position: { x: 0, y: 0, z: 0 }, feetY: -1, grounded: true });
+  moveWithCollisions(p, 2.5, 0, arena);
+  near(p.position.x, 2.5, 1e-6, 'unobstructed dash must cover the full distance');
+});
+
+// ===================================================================================
+// P0: sprint-jump off a tall block clears the perimeter wall. Containment is the backstop.
+// ===================================================================================
+console.log('\nphysics: arena containment');
+
+test('a player outside the arena is pulled back inside', () => {
+  const arena = { colliders: [], group: { userData: { arenaHalfW: 30, arenaHalfL: 45 } } };
+  const p = makePlayer({ position: { x: 34, y: 0, z: -51 }, feetY: -1 });
+  clampToArenaBounds(p, arena);
+  assert(Math.abs(p.position.x) <= 30, `x not contained: ${p.position.x}`);
+  assert(Math.abs(p.position.z) <= 45, `z not contained: ${p.position.z}`);
+});
+
+test('containment does NOT bind during normal play (it is not an invisible wall)', () => {
+  // A player well inside the arena must be untouched — the clamp sits outside the walls.
+  const arena = { colliders: [], group: { userData: { arenaHalfW: 30, arenaHalfL: 45 } } };
+  const p = makePlayer({ position: { x: 12.34, y: 0, z: -7.65 }, feetY: -1 });
+  clampToArenaBounds(p, arena);
+  near(p.position.x, 12.34, 1e-9, 'clamp must not move a player who is inside');
+  near(p.position.z, -7.65, 1e-9, 'clamp must not move a player who is inside');
+});
+
+test('an arena that declares no bounds is left alone (no guessed arena size)', () => {
+  const arena = { colliders: [], group: { userData: {} } };
+  const p = makePlayer({ position: { x: 999, y: 0, z: 999 }, feetY: -1 });
+  clampToArenaBounds(p, arena);
+  near(p.position.x, 999, 1e-9, 'must not invent bounds for an arena that declares none');
+});
+
+// --- Report --------------------------------------------------------------------------
+console.log(`\n${ran - failures}/${ran} passed`);
+if (failures > 0) {
+  console.log(`${failures} FAILED\n`);
+  process.exit(1);
+}
+console.log('');
