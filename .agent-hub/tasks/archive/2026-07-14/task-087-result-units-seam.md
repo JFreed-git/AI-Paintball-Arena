@@ -1,5 +1,36 @@
 # Task 087 — the units seam, corrected
 
+---
+
+## 🔴 TO RUN THE AIM GATE YOU MUST MERGE 087 **AND** 078 FIRST. NO SINGLE BRANCH CAN RUN IT.
+
+**The last thing anyone said about this task was "the aim gate is runnable now — run it on 087's tree."
+That instruction opens Dock icons on the operator's machine.** Measured, per branch:
+
+```
+                            087's degrees maps   launcher is opt-in-only
+worker-3/task-087-rail            YES                   NO  <- opens the operator's real Chrome
+worker-8/task-078                 no                    YES
+integration/fix-batch-1           no                    NO
+```
+
+- **On 087's tree** the maps are right, but `tests/harness-server.js:253` still launches
+  `channel:'chrome'` unconditionally — **that is the bug that ended the 2026-07-14 session.**
+- **On 078's tree** the launcher is safe, but the maps still hold the OLD facings — so the gate would
+  grade the wrong tree and return a green about nothing. *(worker-8 saw this and refused to run it. They
+  were right.)*
+
+> ## **The aim gate asks "does a player spawn looking at the map?" That question needs 087's MAPS and 078's LAUNCHER in the same working tree, and today they are on two different branches. Merge both, then ask.**
+
+**`BOTH GREENS OR IT DOES NOT MERGE` is unchanged** — this only says where the second green can honestly
+be obtained. Before you run it, confirm the launcher on the tree you are standing on:
+
+```
+grep -c "HARNESS_REAL_CHROME" tests/harness-server.js    # 0 = it will open real Chrome. STOP.
+```
+
+---
+
 ## Branch: `worker-3/task-087-rail` — **RESOLVE THE REF. Do not retype a SHA out of this file.**
 
 **Line 3 of this file used to say "tip is `102977c`" and it was wrong within the hour** — twice, because
