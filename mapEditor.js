@@ -1188,15 +1188,11 @@
       if (axis === 'z') mirPos[2] = -mirPos[2];
       else if (axis === 'x') mirPos[0] = -mirPos[0];
 
-      var partnerData = {
-        id: 'spawn_' + (_nextSpawnId++),
-        position: mirPos,
-        team: 0,
+      var spawns = getOrCreateCurrentSpawns();   // adding the mirrored partner
+      pushPartnerSpawn(spawns, spData, mirPos, axis, {
         mirrorPairId: mpId,
         mirrorAxis: axis
-      };
-      var spawns = getOrCreateCurrentSpawns();   // adding the mirrored partner
-      spawns.push(partnerData);
+      });
       rebuildSpawnMeshes();
       // Re-select original
       for (var si = 0; si < spawnEntries.length; si++) {
@@ -2041,6 +2037,70 @@
     updateStatusBar();
   }
 
+  // ── Team assignment for mirrored / quad partner spawns ──────────────────────────
+  //
+  // A team-mode map has ONE team axis: the axis whose sign separates the two teams. Every
+  // shipped TDM map obeys this — Arena and Tower split on Z (team 1 at z<0, team 2 at z>0,
+  // and BOTH x-sides of a base carry the SAME team: x=±3.5 are both team 1); Quadrants
+  // splits on X. So a partner reflected ACROSS the team axis belongs to the other team, and
+  // one reflected along the perpendicular axis stays on its own team.
+  //
+  // "Give the partner the opposite team" is therefore WRONG: applied to an x-mirror on
+  // Arena it drops a team-2 spawn into team 1's back line.
+  //
+  // Partners used to be hard-coded `team: 0`. That is not "teamless" — modeFFA's
+  // spawnCandidates() treats team 0 as ANY team (a wildcard), so in TDM those points were
+  // claimable by BOTH sides and a player could spawn inside the enemy base.
+
+  // Which axis separates team 1 from team 2 in the spawns placed so far? null = the map
+  // does not say yet (the first mirrored pair is what establishes it).
+  function deriveTeamAxis(spawns) {
+    var t1 = [], t2 = [];
+    for (var i = 0; i < spawns.length; i++) {
+      if (spawns[i].team === 1) t1.push(spawns[i].position);
+      else if (spawns[i].team === 2) t2.push(spawns[i].position);
+    }
+    if (!t1.length || !t2.length) return null;
+    var AXES = [{ key: 'x', idx: 0 }, { key: 'z', idx: 2 }];
+    for (var a = 0; a < AXES.length; a++) {
+      var idx = AXES[a].idx;
+      var min1 = Infinity, max1 = -Infinity, min2 = Infinity, max2 = -Infinity;
+      for (var p = 0; p < t1.length; p++) { min1 = Math.min(min1, t1[p][idx]); max1 = Math.max(max1, t1[p][idx]); }
+      for (var q = 0; q < t2.length; q++) { min2 = Math.min(min2, t2[q][idx]); max2 = Math.max(max2, t2[q][idx]); }
+      if (max1 < min2 || max2 < min1) return AXES[a].key;   // cleanly separated -> the team axis
+    }
+    return null;
+  }
+
+  // The team a mirrored/quad partner must carry: same side of the team axis as its primary
+  // -> same team; opposite side -> the other team. A teamless (FFA) primary stays teamless.
+  // axisHint is the symmetry the user is applying; it is consulted only until the map has
+  // both teams on it to derive from. Quad declares BOTH symmetries at once, so it passes no
+  // hint and falls back to Z — the axis Arena, Tower and the editor's own default map use.
+  function spawnPartnerTeam(primaryTeam, primaryPos, partnerPos, spawns, axisHint) {
+    if (primaryTeam !== 1 && primaryTeam !== 2) return 0;
+    var axis = deriveTeamAxis(spawns) || axisHint || 'z';
+    var idx = (axis === 'x') ? 0 : 2;
+    var sameSide = (primaryPos[idx] < 0) === (partnerPos[idx] < 0);
+    return sameSide ? primaryTeam : (primaryTeam === 1 ? 2 : 1);
+  }
+
+  // The ONE place a partner spawn is created. Every mirror/quad partner goes through here,
+  // so a partner's team cannot be hard-coded by hand — which is exactly how they all ended
+  // up as team-0 wildcards.
+  function pushPartnerSpawn(spawns, primary, partnerPos, axisHint, props) {
+    var data = {
+      id: 'spawn_' + (_nextSpawnId++),
+      position: partnerPos,
+      team: spawnPartnerTeam(primary.team, primary.position, partnerPos, spawns, axisHint)
+    };
+    for (var k in props) {
+      if (Object.prototype.hasOwnProperty.call(props, k)) data[k] = props[k];
+    }
+    spawns.push(data);
+    return data;
+  }
+
   function placeSpawnAt(worldX, worldZ) {
     pushUndo();
     var spawns = getOrCreateCurrentSpawns();   // genuinely adding — create the mode array
@@ -2079,10 +2139,7 @@
         var pairId = generateSpawnMirrorPairId();
         spawnData.mirrorPairId = pairId;
         spawnData.mirrorAxis = 'x';
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [-sx, 0, sz],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [-sx, 0, sz], 'x', {
           mirrorPairId: pairId,
           mirrorAxis: 'x'
         });
@@ -2091,36 +2148,25 @@
         var pairIdZ = generateSpawnMirrorPairId();
         spawnData.mirrorPairId = pairIdZ;
         spawnData.mirrorAxis = 'z';
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [sx, 0, -sz],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [sx, 0, -sz], 'z', {
           mirrorPairId: pairIdZ,
           mirrorAxis: 'z'
         });
       } else {
-        // Full quad: 4 spawns
+        // Full quad: 4 spawns. Quad declares both symmetries, so no axis hint — the team
+        // axis is derived from the map if it has one, else Z (see spawnPartnerTeam).
         var qgId = generateSpawnQuadGroupId();
         spawnData.quadGroupId = qgId;
         spawnData.quadRole = 'original';
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [-sz, 0, sx],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [-sz, 0, sx], null, {
           quadGroupId: qgId,
           quadRole: 'rot90'
         });
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [-sx, 0, -sz],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [-sx, 0, -sz], null, {
           quadGroupId: qgId,
           quadRole: 'rot180'
         });
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [sz, 0, -sx],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [sz, 0, -sx], null, {
           quadGroupId: qgId,
           quadRole: 'rot270'
         });
@@ -2135,10 +2181,7 @@
         var mirPos = [sx, 0, sz];
         if (mirrorMode === 'z') mirPos[2] = -sz;
         else if (mirrorMode === 'x') mirPos[0] = -sx;
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: mirPos,
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, mirPos, mirrorMode, {
           mirrorPairId: mpId,
           mirrorAxis: mirrorMode
         });
