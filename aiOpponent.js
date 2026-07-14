@@ -466,14 +466,21 @@ class AIOpponent {
 
   _computePathToPosition(target) {
     if (!this.waypoints || this.waypoints.length === 0) {
-      this._currentPath = [];
+      // No nav graph — head straight for the real target instead of nowhere.
+      this._currentPath = [target.clone()];
       this._pathIndex = 0;
       return;
     }
     var startIdx = this._findNearestWaypointIndex(this.position);
     var goalIdx = this._findNearestWaypointIndex(target);
     var pathIndices = this._astar(startIdx, goalIdx);
-    this._currentPath = pathIndices.map(function (i) { return this.waypoints[i].clone(); }.bind(this));
+    var path = pathIndices.map(function (i) { return this.waypoints[i].clone(); }.bind(this));
+    // Always finish on the real target position, not just its nearest waypoint.
+    // When start and goal snap to the same waypoint, _astar returns a single node
+    // (or [] on a disconnected graph); without this final leg the bot oscillates
+    // on that waypoint making zero progress and re-runs a full A* every frame.
+    path.push(target.clone());
+    this._currentPath = path;
     this._pathIndex = 0;
   }
 
@@ -522,6 +529,51 @@ class AIOpponent {
     return result.normalize();
   }
 
+  // --- Helper: build projectile/melee collision targets ---
+  // In FFA the bot must be able to hit ANY living player its shot passes through,
+  // not just the one it aimed at. Collide against every alive multi-target (with
+  // per-entity hit segments), carrying each target's entity so onHit can attribute
+  // damage to whoever was actually struck. Falls back to the single ctx target for
+  // the 1v1 duel / training-range path where no multi-target list is set.
+  _buildHitTargets(ctx) {
+    var targets = [];
+    var entities = [];
+    var list = (this._multiTargets && this._multiTargets.length > 0) ? this._multiTargets : null;
+    if (list) {
+      for (var i = 0; i < list.length; i++) {
+        var t = list[i];
+        if (!t || t.alive === false || !t.entity) continue;
+        if (t.entity.alive === false) continue; // died between list-build and this shot
+        var segs = (typeof t.entity.getHitSegments === 'function') ? t.entity.getHitSegments() : null;
+        if (segs && segs.length > 0) {
+          targets.push({ segments: segs, entity: t.entity });
+        } else if (t.position) {
+          targets.push({ position: t.position, radius: t.radius || 0.35, entity: t.entity });
+        } else {
+          continue;
+        }
+        entities.push(t.entity);
+      }
+    }
+    if (targets.length === 0) {
+      // Single-target fallback: the aimed ctx target (duel / training range).
+      if (ctx.playerSegments && ctx.playerSegments.length > 0) {
+        targets.push({ segments: ctx.playerSegments, entity: ctx.playerEntity || null });
+        if (ctx.playerEntity) entities.push(ctx.playerEntity);
+      } else if (ctx.playerPos) {
+        targets.push({ position: ctx.playerPos, radius: ctx.playerRadius || 0.35, entity: ctx.playerEntity || null });
+      }
+    }
+    return { targets: targets, entities: entities };
+  }
+
+  // Resolve the entity actually struck (passed by sharedFireWeapon to onHit) so
+  // damage lands on the hit player, not the one the bot happened to aim at.
+  _resolveHitEntity(target, ctx) {
+    if (target) return target.entity || target;
+    return ctx.playerEntity;
+  }
+
   // --- Helper: Shooting logic ---
 
   _tryMelee(ctx) {
@@ -538,14 +590,9 @@ class AIOpponent {
       var origin = this.eyePos;
       var dir = ctx.playerPos.clone().sub(origin).normalize();
       var aimDir = this._applyAimError(dir, this._aimErrorRad);
-      var aiTargets = [];
-      var aiEntities = [];
-      if (ctx.playerSegments && ctx.playerSegments.length > 0) {
-        aiTargets.push({ segments: ctx.playerSegments });
-        if (ctx.playerEntity) aiEntities.push(ctx.playerEntity);
-      } else {
-        aiTargets.push({ position: ctx.playerPos, radius: ctx.playerRadius || 0.35 });
-      }
+      var _hit = this._buildHitTargets(ctx);
+      var aiTargets = _hit.targets;
+      var aiEntities = _hit.entities;
 
       var self = this;
       sharedFireWeapon(w, origin, aimDir, {
@@ -555,7 +602,7 @@ class AIOpponent {
         worldPos: this.position,
         onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
           var mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
-          if (ctx.onPlayerHit) ctx.onPlayerHit(w.damage * mult, ctx.playerEntity);
+          if (ctx.onPlayerHit) ctx.onPlayerHit(w.damage * mult, self._resolveHitEntity(target, ctx));
         }
       });
 
@@ -574,19 +621,14 @@ class AIOpponent {
     var origin = this.eyePos;
     var dir = ctx.playerPos.clone().sub(origin).normalize();
 
-    var meleeTargets = [];
-    if (ctx.playerSegments && ctx.playerSegments.length > 0) {
-      meleeTargets.push({ segments: ctx.playerSegments });
-    } else {
-      meleeTargets.push({ position: ctx.playerPos, radius: ctx.playerRadius || 0.35 });
-    }
+    var meleeTargets = this._buildHitTargets(ctx).targets;
 
     var self = this;
     sharedMeleeAttack(w, origin, dir, {
       solids: this.arena.solids,
       targets: meleeTargets,
       onHit: function (target, point, dist, totalDamage) {
-        if (ctx.onPlayerHit) ctx.onPlayerHit(totalDamage, ctx.playerEntity);
+        if (ctx.onPlayerHit) ctx.onPlayerHit(totalDamage, self._resolveHitEntity(target, ctx));
       }
     });
 
@@ -627,15 +669,11 @@ class AIOpponent {
       // Apply aim error: AI intentionally aims slightly off-target
       var aimDir = this._applyAimError(perfectDir, this._aimErrorRad);
       var self = this;
-      // Build target with segments if available, else fall back to position+radius
-      var aiTargets = [];
-      var aiTargetEntities = [];
-      if (ctx.playerSegments && ctx.playerSegments.length > 0) {
-        aiTargets.push({ segments: ctx.playerSegments });
-        if (ctx.playerEntity) aiTargetEntities.push(ctx.playerEntity);
-      } else {
-        aiTargets.push({ position: ctx.playerPos, radius: ctx.playerRadius || 0.35 });
-      }
+      // Collide against every living target the shot can pass through (FFA), not
+      // just the aimed one; each carries its entity for correct hit attribution.
+      var _hit = this._buildHitTargets(ctx);
+      var aiTargets = _hit.targets;
+      var aiTargetEntities = _hit.entities;
       var spread = sprinting ? (this.weapon.sprintSpreadRad || this.weapon.spreadRad) : this.weapon.spreadRad;
       var fireOpts = {
         spreadOverride: spread,
@@ -645,7 +683,7 @@ class AIOpponent {
         tracerColor: (typeof this.weapon.tracerColor === 'number') ? this.weapon.tracerColor : 0xffee66,
         worldPos: this.position,
         onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
-          if (ctx.onPlayerHit) ctx.onPlayerHit(self.weapon.damage * (damageMultiplier || 1.0), ctx.playerEntity);
+          if (ctx.onPlayerHit) ctx.onPlayerHit(self.weapon.damage * (damageMultiplier || 1.0), self._resolveHitEntity(target, ctx));
         }
       };
       var result;
