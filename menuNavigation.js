@@ -69,16 +69,33 @@ function bindUI() {
   const fovValue = document.getElementById('fovValue');
 
   if (fovInput && fovValue) {
+    // crosshair.js owns camera.fov and therefore owns its bounds. Take them from it rather than
+    // restating them here — a second copy of 50/110 is a second source of truth, and the one that
+    // silently disagrees the day someone widens the engine's range. crosshair.js loads first
+    // (index.html) and bindUI() runs later still, so these are always present; if they are not,
+    // that is a script-order regression and it must be loud, not papered over with a literal.
+    if (typeof window.clampFOV !== 'function') {
+      throw new Error('menuNavigation: crosshair.js has not exported the FOV contract (clampFOV). ' +
+                      'Check script order in index.html — crosshair.js must load before menuNavigation.js.');
+    }
+    const clampFOV = window.clampFOV;
+
+    // The slider's range comes FROM the engine. index.html's min/max attributes are only a
+    // pre-paint placeholder; these two lines are what make the control agree by construction.
+    fovInput.min = String(window.FOV_MIN);
+    fovInput.max = String(window.FOV_MAX);
+
     let savedFov = null;
     try { savedFov = localStorage.getItem('fov'); } catch (e) { console.warn('menuNavigation: failed to read fov from localStorage', e); }
 
-    // Default to current camera FOV if available, else 75
-    let fov = (typeof camera !== 'undefined' && camera && camera.isPerspectiveCamera) ? camera.fov : 75;
+    let fov = (typeof camera !== 'undefined' && camera && camera.isPerspectiveCamera)
+      ? camera.fov
+      : window.FOV_FALLBACK;
 
     if (savedFov !== null) {
       const parsed = parseFloat(savedFov);
       if (!Number.isNaN(parsed)) {
-        fov = Math.min(110, Math.max(50, parsed));
+        fov = clampFOV(parsed);
       }
     }
 
@@ -96,7 +113,7 @@ function bindUI() {
     if (typeof window.setDefaultFOV === 'function') window.setDefaultFOV(fov);
 
     fovInput.addEventListener('input', () => {
-      const newFov = Math.min(110, Math.max(50, parseFloat(fovInput.value) || 75));
+      const newFov = clampFOV(fovInput.value);
       fovValue.textContent = String(Math.round(newFov));
       if (typeof camera !== 'undefined' && camera && camera.isPerspectiveCamera) {
         camera.fov = newFov;
