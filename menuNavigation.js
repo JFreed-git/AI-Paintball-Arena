@@ -280,6 +280,12 @@ function bindUI() {
 
     var defaultMapData = typeof getDefaultMapData === 'function' ? getDefaultMapData() : null;
     var defaultEntry = {
+      // `id` is the map's IDENTITY (what the game loads and what a client re-fetches by).
+      // `name` is a LABEL for humans. They are not the same thing, and conflating them is what
+      // sent 'Default Arena' — a name no map file has — down the wire as a map id: the host was
+      // fine (its data is preloaded), but every CLIENT joining the room fetched /api/maps/Default%20Arena,
+      // took a 404, and fell back to the built-in arena. It reached the right arena by accident.
+      id: '__default__',
       name: 'Default Arena',
       mapData: defaultMapData,
       maxPlayers: defaultMapData ? (typeof getMapMaxPlayers === 'function' ? getMapMaxPlayers(defaultMapData) : 2) : 6,
@@ -301,6 +307,10 @@ function bindUI() {
       names.forEach(function (name) {
         fetchMapData(name).then(function (mapData) {
           entries.push({
+            // `name` here is the map FILE's id (fetchMapList -> /api/maps/<id>); mapData.name is
+            // only its display label. They coincide for every map on disk today, which is exactly
+            // why the distinction was invisible until the built-in arena broke it.
+            id: name,
             name: mapData.name || name,
             mapData: mapData,
             maxPlayers: typeof getMapMaxPlayers === 'function' ? getMapMaxPlayers(mapData) : 2,
@@ -440,7 +450,9 @@ function bindUI() {
       ? getMapMaxPlayers(_gameSetupSelected.mapData, selectedMode)
       : _gameSetupSelected.maxPlayers;
     window.gameSetupConfig = {
-      mapName: _gameSetupSelected.name,
+      // mapName carries the IDENTITY (fetchable id); mapLabel carries the human-facing text.
+      mapName: _gameSetupSelected.id || _gameSetupSelected.name,
+      mapLabel: _gameSetupSelected.name,
       mapData: _gameSetupSelected.mapData,
       mode: selectedMode,
       rounds: roundsInput ? parseInt(roundsInput.value, 10) || 3 : 3,
@@ -717,7 +729,7 @@ function lobbyShowAsHost() {
   var mapNameEl = document.getElementById('lobbyMapName');
   var modeBadgeEl = document.getElementById('lobbyModeBadge');
   var roomIdEl = document.getElementById('lobbyRoomId');
-  if (mapNameEl) mapNameEl.textContent = cfg.mapName || 'Default Arena';
+  if (mapNameEl) mapNameEl.textContent = cfg.mapLabel || cfg.mapName || 'Default Arena';
   if (modeBadgeEl) modeBadgeEl.textContent = (cfg.mode || 'ffa').toUpperCase();
   if (roomIdEl) roomIdEl.textContent = window._lobbyState.roomId;
 
@@ -738,6 +750,7 @@ function lobbyShowAsHost() {
     killLimit: cfg.killLimit || 10,
     maxPlayers: maxPlayers,
     mapName: cfg.mapName || '__default__',
+    mapLabel: cfg.mapLabel || cfg.mapName || 'Default Arena',
     rounds: cfg.rounds || 3,
     mode: cfg.mode || 'ffa',
     noRespawns: !!cfg.noRespawns,
@@ -799,7 +812,7 @@ window.lobbyJoinRoom = function (roomId, onError) {
 
     var mapNameEl = document.getElementById('lobbyMapName');
     var modeBadgeEl = document.getElementById('lobbyModeBadge');
-    if (mapNameEl) mapNameEl.textContent = (res.settings && res.settings.mapName) || 'Game';
+    if (mapNameEl) mapNameEl.textContent = (res.settings && (res.settings.mapLabel || res.settings.mapName)) || 'Game';
     if (modeBadgeEl) modeBadgeEl.textContent = 'FFA';
 
     var readyBtn = document.getElementById('lobbyReadyBtn');
@@ -1473,6 +1486,7 @@ function launchFFAFromLobby() {
     var settings = {
       killLimit: cfg.killLimit || 10,
       mapName: cfg.mapName || '__default__',
+      mapLabel: cfg.mapLabel || cfg.mapName || 'Default Arena',
       mapData: cfg.mapData || null,
       mode: cfg.mode || 'ffa',
       rounds: cfg.rounds || 3,

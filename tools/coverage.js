@@ -61,7 +61,24 @@ async function installCoverageCollector(page) {
     window.__covRecord = function (requestedMap) {
       var getState = window.getTrainingRangeState || window.getFFAState;
       var st = getState && getState();
-      if (!st || !st.player) return null;          // no player exists -> the run drove NOTHING
+      if (!st) return null;                        // no session at all -> the run drove NOTHING
+
+      // ── THE MAP AXIS IS RECORDED FIRST, AND IT IS NOT GATED ON THE HERO AXIS. ──────────────
+      // It used to be. Both axes sat behind `return null` guards for the PLAYER and the HERO, and
+      // that was invisible while this file only ever ran against the training range, which stamps
+      // a hero on its player at start.
+      //
+      // MEASURED IN FFA (task 082): the local player EXISTS and its `_heroId` is UNDEFINED — FFA
+      // assigns heroes through its own select flow, later. So `getHeroById(undefined)` does not
+      // resolve, the hero guard returns null, and this function RECORDED NOTHING AT ALL — no hero
+      // AND NO MAP — for every FFA run. Pointed at FFA (which is exactly what 078 does), the
+      // collector would have reported MAPS=[] and HEROES=[] and called it a clean, quiet zero.
+      //
+      // A map standing up is a FACT ABOUT THE ARENA. It does not become less true because nobody
+      // has picked a hero yet. Two independent axes must fail independently.
+      recordMapAxis(st, requestedMap);
+
+      if (!st.player) return null;                 // no player -> nothing to say about heroes
 
       // The player's own stamp is the REQUESTED id and cannot be trusted (heroes.js:402).
       // Ask the engine whether that id names a hero that actually exists.
@@ -111,19 +128,46 @@ async function installCoverageCollector(page) {
       // belongs: __startAndWaitForPlayer REFUSES (exit 2) when the requested map did not build
       // the arena, because every assertion after that point would be measuring the wrong arena.
       //
-      // RESIDUAL GAP, stated rather than papered over: this confirms that A json map built the
-      // arena, not WHICH one. The map's identity is genuinely not observable from the page. The
-      // real fix is one line of game code — `state.mapName = mapName` in _doStartLocal — which I
-      // am flagging, not making, on a night the operator is playing.
-      var arenaGroup = window.scene && (window.scene.getObjectByName('PaintballArena') ||
-                                        window.scene.getObjectByName('TrainingRangeArena'));
-      var jsonMapBuilt = !!(arenaGroup && arenaGroup.name === 'PaintballArena');
-      window.__cov.mapLoadFailed = !jsonMapBuilt;
-      if (jsonMapBuilt && requestedMap && window.__cov.maps.indexOf(requestedMap) === -1) {
-        window.__cov.maps.push(requestedMap);
-      }
+      // ── RESOLVED (task 082). THE GAME NOW SAYS IT. WE NO LONGER GUESS. ─────────────────────
+      // Every derivation above failed for the same reason: the scene is a CONSEQUENCE of the
+      // load, and a consequence cannot name its cause. mapFormat.js:407 names the group
+      // 'PaintballArena' for every json map AND for the built-in default, so `jsonMapBuilt` was
+      // never able to answer "which map" — and in FFA it could not even answer "did it load",
+      // because the FFA fallback builds through the SAME builder and produces the SAME group
+      // name. Pointed at FFA, the old check would have recorded a requested map that 404'd as
+      // COVERED — a map that never loaded, reported as tested.
+      //
+      // modeFFA declares the outcome at the build site, which is the only place that knows it:
+      //   st.mapName        what IS STANDING ('__default__' for the built-in; null if no map
+      //                     file is standing at all). NEVER a requested-but-absent name.
+      //   st.mapLoadFailed  you asked for Tower and are playing on something else.
+      //
+      // We record what STOOD UP, not what was asked for. Those are the same string on the happy
+      // path and different strings on exactly the path that used to lie.
+      //
+      // HARD FAILURE, NOT A SILENT GUARD: a state with no mapName field at all means the game is
+      // older than 082 (or the declaration was deleted). We must not silently fall back to the
+      // scene-group guess — that would quietly restore the bug while printing green. Record
+      // nothing, and let __startAndWaitForPlayer refuse.
       return resolved.id;
     };
+
+    /**
+     * Record the MAP axis from the game's own declaration. Called before any hero logic and
+     * independently of it — see __covRecord.
+     */
+    function recordMapAxis(st, requestedMap) {
+      var declared = Object.prototype.hasOwnProperty.call(st, 'mapName');
+      window.__cov.mapDeclarationMissing = !declared;
+      window.__cov.mapLoadFailed = declared ? !!st.mapLoadFailed : true;
+      var standing = declared ? st.mapName : null;
+      if (standing && window.__cov.maps.indexOf(standing) === -1) {
+        window.__cov.maps.push(standing);
+      }
+      // requestedMap is now only a cross-check: if the caller says it drove Tower and the game
+      // says Tower is not standing, the run measured the wrong arena and the caller must refuse.
+      window.__cov.mapMismatch = !!(requestedMap && standing && requestedMap !== standing);
+    }
 
     /**
      * Start the range and WAIT FOR THE PLAYER — then record what was actually built.
@@ -144,6 +188,24 @@ async function installCoverageCollector(page) {
         var st = window.getTrainingRangeState && window.getTrainingRangeState();
         if (st && st.player && st.player.abilityManager) {
           var recorded = window.__covRecord('training-range');
+          if (window.__cov.mapDeclarationMissing) {
+            // The game did not DECLARE which map is standing (task 082's `state.mapName`). We
+            // will not guess it from the scene — that guess is the bug 082 deleted, and reviving
+            // it here would print a confident green about an arena nobody identified.
+            throw new Error('INFRASTRUCTURE (not an assertion): the game state carries no ' +
+              'mapName field. modeFFA declares it at every arena build site (task 082); a state ' +
+              'without it means the declaration was removed or this build predates it. Refusing ' +
+              'to fall back to guessing the map from the scene group — that guess recorded maps ' +
+              'that never loaded.');
+          }
+          if (window.__cov.mapMismatch) {
+            // The game says a DIFFERENT map is standing than the one this net asked for. Not a
+            // load failure (something did stand up) — a disagreement, and every check below
+            // would be measuring an arena the net did not choose.
+            throw new Error('INFRASTRUCTURE (not an assertion): asked for map "training-range" ' +
+              'and the game reports "' + window.__cov.maps.join(',') + '" standing. The checks ' +
+              'below would run against a map this net did not select.');
+          }
           if (window.__cov.mapLoadFailed) {
             // The requested map's JSON did NOT build the arena — modeTraining's _onMapFail stood
             // the built-in default up instead. Every check below would be measuring a DIFFERENT

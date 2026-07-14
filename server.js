@@ -605,7 +605,7 @@ app.get('/api/rooms', (req, res) => {
       hostName: room.playerNames.get(room.hostId) || 'Host',
       playerCount: room.players.size + (room.aiSlots ? room.aiSlots.length : 0),
       maxPlayers: room.settings.maxPlayers || 8,
-      mapName: room.settings.mapName || 'Random',
+      mapName: room.settings.mapLabel || room.settings.mapName || 'Random',
       mode: 'FFA'
     });
   });
@@ -848,6 +848,10 @@ function sanitizeSettings(s) {
   };
   if (s.mode && typeof s.mode === 'string' && VALID_MODES.indexOf(s.mode) !== -1) out.mode = s.mode;
   if (s.mapName && typeof s.mapName === 'string') out.mapName = s.mapName.substring(0, 100);
+  // mapName is the map's ID (a client re-fetches the map by it); mapLabel is what humans read.
+  // The room browser shows the label — without this passthrough the whitelist drops it and the
+  // browser falls back to displaying the raw id ('__default__') to players.
+  if (s.mapLabel && typeof s.mapLabel === 'string') out.mapLabel = s.mapLabel.substring(0, 100);
   return out;
 }
 

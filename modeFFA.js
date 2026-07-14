@@ -21,6 +21,13 @@
   // Player radius lives in ONE place — physics.js (window.PLAYER_RADIUS). Do not re-declare
   // it here; a local `var PLAYER_RADIUS = 0.5` was the last duplicate of the engine's number
   // (task 066). Read window.PLAYER_RADIUS at the point of use instead.
+
+  // The built-in arena's map id. It is a REAL, PLAYABLE map with no .json file — it is what
+  // loads when the player picks nothing — and validate.js:1669 derives it by grepping THIS FILE
+  // for the literal below. Removing the last '__default__' literal from modeFFA.js silently
+  // drops it from the legal map universe, and the over-claim guard then convicts an honest net
+  // that reports it. (Standard 59.)
+  var DEFAULT_MAP_ID = '__default__';
   var WALK_SPEED = 4.5;
   var SPRINT_SPEED = 8.5;
   var SNAPSHOT_RATE = 33;       // ms between snapshots (~30Hz)
@@ -3020,6 +3027,40 @@
     return _playerColors[(_colorIdx++) % _playerColors.length];
   }
 
+  /**
+   * Record which arena ACTUALLY stood up, on the state, at the moment it stands up.
+   *
+   * Nothing downstream can work this out for itself. `settings.mapName` is the map that was
+   * REQUESTED, and a failed fetch quietly substitutes the built-in arena under that same name —
+   * so a reader of settings.mapName is reading an intention, not an outcome. Reading the scene
+   * instead is no better: mapFormat.js names the group 'PaintballArena' for every json map AND
+   * for the built-in default alike, so the group name says "some map built this", never which.
+   *
+   * The build site is the only place that knows, so the build site says it:
+   *
+   *   state.mapName        the map that IS STANDING — a real map id, or '__default__' for the
+   *                        built-in arena, or null when a caller supplied its own arena and no
+   *                        map file is standing at all. NEVER a requested-but-absent name.
+   *   state.mapRequested   what was asked for.
+   *   state.mapLoadFailed  the two disagree: you asked for Tower and got the built-in arena.
+   *
+   * The last one is the point. Without it, "the player chose the built-in arena" and "the player
+   * chose Tower and silently got the built-in arena" are the same state — which is how a map that
+   * never loaded got reported as covered.
+   */
+  function declareMapIdentity(st, requestedId, standingId) {
+    var asked = requestedId || DEFAULT_MAP_ID;
+    st.mapRequested = asked;
+    st.mapName = standingId || null;
+    st.mapLoadFailed = (asked !== DEFAULT_MAP_ID) && (st.mapName !== asked);
+    if (st.mapLoadFailed) {
+      console.warn('MAP FALLBACK: "' + asked + '" did not load — the built-in arena is standing in ' +
+                   'its place. state.mapName is ' + (st.mapName === null ? 'null' : '"' + st.mapName + '"') +
+                   ': the requested map is NOT what you are playing on.');
+    }
+    return st.mapName;
+  }
+
   function startFFASession(settings, mapData) {
     // Defensive cleanup: remove any leftover arena groups from the scene
     if (typeof scene !== 'undefined' && scene) {
@@ -3037,9 +3078,12 @@
 
     // Build arena with mode-specific spawns
     var gameMode = (settings && settings.mode) || 'ffa';
-    state.arena = (mapData && typeof buildArenaFromMap === 'function')
+    var requestedMap = settings && settings.mapName;
+    var mapBuiltTheArena = !!(mapData && typeof buildArenaFromMap === 'function');
+    state.arena = mapBuiltTheArena
       ? buildArenaFromMap(mapData, gameMode)
       : (typeof buildArenaFromMap === 'function' ? buildArenaFromMap(getDefaultMapData(), gameMode) : buildPaintballArenaSymmetric());
+    declareMapIdentity(state, requestedMap, mapBuiltTheArena ? requestedMap : DEFAULT_MAP_ID);
 
     // Populate spawnsFFA with team info from arena spawnsList
     state.spawnsFFA = [];
@@ -3220,9 +3264,14 @@
     function setupClient(mapData) {
       // Build arena with mode-specific spawns
       var gameMode = (clientSettings && clientSettings.mode) || 'ffa';
-      state.arena = (mapData && typeof buildArenaFromMap === 'function')
+      var mapBuiltTheArena = !!(mapData && typeof buildArenaFromMap === 'function');
+      state.arena = mapBuiltTheArena
         ? buildArenaFromMap(mapData, gameMode)
         : (typeof buildArenaFromMap === 'function' ? buildArenaFromMap(getDefaultMapData(), gameMode) : buildPaintballArenaSymmetric());
+      // The client builds its OWN arena from the room's map name. If its fetch fails while the
+      // host's succeeded, the two are standing on different geometry — so this declaration is
+      // also the only place that fact is recorded on the client.
+      declareMapIdentity(state, mapName, mapBuiltTheArena ? mapName : DEFAULT_MAP_ID);
 
       // Populate spawnsFFA with team info from arena spawnsList
       state.spawnsFFA = [];
@@ -3418,11 +3467,19 @@
     // Build arena
     if (settings && settings._prebuiltArena) {
       state.arena = settings._prebuiltArena;
+      // A caller handed us a finished arena — modeTraining does this after ITS map load failed,
+      // standing up its own built-in range. No map file is standing, and it is not the built-in
+      // FFA arena either, so there is no honest id to claim: mapName stays null. The requested
+      // name still travels (modeTraining passes it) so mapLoadFailed can say what was asked for.
+      declareMapIdentity(state, settings.mapName, null);
     } else {
       var gameMode = 'ffa';
-      state.arena = (mapData && typeof buildArenaFromMap === 'function')
+      var requestedMap = settings && settings.mapName;
+      var mapBuiltTheArena = !!(mapData && typeof buildArenaFromMap === 'function');
+      state.arena = mapBuiltTheArena
         ? buildArenaFromMap(mapData, gameMode)
         : (typeof buildArenaFromMap === 'function' ? buildArenaFromMap(getDefaultMapData(), gameMode) : buildPaintballArenaSymmetric());
+      declareMapIdentity(state, requestedMap, mapBuiltTheArena ? requestedMap : DEFAULT_MAP_ID);
     }
 
     // Populate spawnsFFA

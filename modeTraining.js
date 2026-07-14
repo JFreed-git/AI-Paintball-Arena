@@ -212,6 +212,11 @@
       }
 
       _doStartLocal({
+        // The map we ASKED for — it did not load, which is why we are standing up the built-in
+        // range instead. Passing it lets the session declare `mapLoadFailed` against the right
+        // name; without it the fallback is indistinguishable from "no map was ever requested".
+        // (_prebuiltArena short-circuits before any fetch, so this cannot trigger a second one.)
+        mapName: mapName,
         trainingMode: true,
         allowHeroSwitch: true,
         killLimit: Infinity,
