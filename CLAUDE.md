@@ -16,15 +16,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 > ### ⚠️ What `npm test` actually covers — and what it does not
 >
-> `npm test` runs **`validate.js` and nothing else**: tier-1 static checks, then a Puppeteer smoke
-> test that boots the Training Range once per hero, boots a solo FFA host with one AI bot, and
-> checks exit cleanup. **Its pass/fail signal is "did the page throw an uncaught error"** — it does
-> not assert that a shot was fired, that a bot moved, or that a player landed where it should.
+> `npm test` runs **`validate.js` and nothing else**: tier-1 static checks, then the four tier-1 net
+> suites below, then a Puppeteer smoke test that boots the Training Range once per hero, boots a solo
+> FFA host with one AI bot, and checks exit cleanup. **The smoke test's pass/fail signal is "did the
+> page throw an uncaught error"** — it does not assert that a shot was fired, that a bot moved, or
+> that a player landed where it should.
 >
-> **There are 14 committed test suites in this repo. `npm test` runs NONE of them.**
-> `test-input.js`, `test-modes.js`, `test-ffa-{spawns,lifecycle}.js`, `test-ai-{bots,nav}.js`,
-> `tests/physics-*.test.js` (4), `tools/verify-*.js` (4) — all real, all passing, **all unwired.**
-> Run them directly (`node test-input.js`); each exits non-zero on failure.
+> **There are 15 committed test suites in this repo. `npm test` runs 4 of them.**
+> **Wired** (`TIER1_NET_SUITES` in `validate.js` — pure Node, no browser, load-immune):
+> `tests/physics-{collision,invariants,pointclear}.test.js` and `test-input.js`.
+> **NOT wired, and therefore run by nothing:** `tests/physics-walking.test.js`, `test-modes.js`,
+> `test-ffa-{spawns,lifecycle}.js`, `test-ai-{bots,nav}.js`, and all five `tools/verify-*.js`.
+> They are real and they pass — **run them directly** (`node test-modes.js`); each exits non-zero on
+> failure. **If you wire one up, edit `TIER1_NET_SUITES` and update this block.**
 >
 > **Not covered by anything, as of this writing:** pointer lock, ADS/FOV, the HUD, LAN with a
 > second machine, TDM, and the `noRespawns` win condition.
