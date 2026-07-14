@@ -957,9 +957,6 @@
   // ─── Mage Effects ────────────────────────────────────────────────
 
   // Helper: get solids array from active game mode (for raycasting)
-  function _getMageSolids() {
-    return _getActiveSolids();
-  }
 
   // Helper: get horizontal look direction
   // Uses camera.rotation.y directly (same approach as the working dash ability).
@@ -1055,7 +1052,7 @@
     var snapTolerance = params.snapTolerance || 1.5;
     var dir = _getHorizontalLookDir(player);
     var origin = player.position.clone();
-    var solids = _getMageSolids();
+    var solids = _getActiveSolids();
 
     // Binary search for max clear distance before hitting a wall
     var safeDist = maxRange;
@@ -1139,7 +1136,7 @@
 
   function _calcTeleportDestRaw(player, params) {
     var maxRange = params.maxRange || 25;
-    var solids = _getMageSolids();
+    var solids = _getActiveSolids();
 
     // Need THREE and solids for raycasting
     if (typeof THREE === 'undefined' || solids.length === 0) {
@@ -1864,7 +1861,7 @@
 
     var dir = _getFullLookDir(player);
     var origin = player.position.clone();
-    var solids = _getMageSolids();
+    var solids = _getActiveSolids();
 
     if (solids.length > 0) {
       var raycaster = new THREE.Raycaster(origin, dir, 0, castRange);
@@ -2349,18 +2346,6 @@
 
   // ── Drone Pilot helpers ───────────────────────────────────────────
 
-  function _getDPColliders() {
-    return _getActiveColliders();
-  }
-
-  function _getDPSolids() {
-    return _getActiveSolids();
-  }
-
-  function _getDPArena() {
-    return _getActiveArena();
-  }
-
   // ── Drone collision ───────────────────────────────────────────────
   // The drone uses NEITHER physics mover. Not movePlayerWithCollisions — that restores
   // `position.y = feetY + EYE_HEIGHT`, which would yank a flyer down to standing height
@@ -2777,7 +2762,7 @@
     if (player._dpCC) {
       var cc = player._dpCC;
       // Remove colliders from arena
-      var arena = _getDPArena();
+      var arena = _getActiveArena();
       if (arena && arena.colliders) {
         // Remove tagged colliders
         for (var ci = arena.colliders.length - 1; ci >= 0; ci--) {
@@ -2895,7 +2880,7 @@
 
   function _dpToggleDoorCollider(player, open) {
     if (!player._dpCC) return;
-    var arena = _getDPArena();
+    var arena = _getActiveArena();
     if (!arena || !arena.colliders) return;
     var doorCol = player._dpCC.doorCollider;
     if (!doorCol) return;
@@ -2925,7 +2910,7 @@
     player[lastFireKey] = now;
 
     var dir = _getFullLookDir(player);
-    var solids = _getDPSolids();
+    var solids = _getActiveSolids();
     // Filter out CC's own solids so turret/drone don't hit own structure
     var ccSolids = (player._dpCC && player._dpCC.solids) ? player._dpCC.solids : [];
     if (ccSolids.length > 0) {
@@ -2995,7 +2980,7 @@
     player[lastFireKey] = now;
 
     var dir = _getFullLookDir(player);
-    var solids = _getDPSolids();
+    var solids = _getActiveSolids();
     // Filter out CC's own solids so turret/drone don't hit own structure
     var ccSolids = (player._dpCC && player._dpCC.solids) ? player._dpCC.solids : [];
     if (ccSolids.length > 0) {
@@ -3121,7 +3106,7 @@
             eyePos = player.position.clone();
             eyePos.y = player.feetY + eyeH;
           }
-          var solids = _getDPSolids();
+          var solids = _getActiveSolids();
           var raycaster = new THREE.Raycaster(
             eyePos, dir, 0, placementRange + 5
           );
@@ -3183,7 +3168,7 @@
 
         // Overlap check against existing colliders
         if (valid) {
-          var colliders = _getDPColliders();
+          var colliders = _getActiveColliders();
           for (var ci = 0; ci < colliders.length; ci++) {
             var col = colliders[ci];
             if (!col || col._dpCollider) continue;
@@ -3368,7 +3353,7 @@
           var ccColliders = _buildCCColliders(
             { x: dest.x, y: dest.y, z: dest.z }, ccW, ccD, ccH, doorW, doorH, yaw
           );
-          var arena = _getDPArena();
+          var arena = _getActiveArena();
           if (arena && arena.colliders) {
             for (var wi = 0; wi < ccColliders.walls.length; wi++) {
               arena.colliders.push(ccColliders.walls[wi]);
@@ -3570,7 +3555,7 @@
               player._dpDrone = null;
             }
             // Clean up CC
-            var arena = _getDPArena();
+            var arena = _getActiveArena();
             if (arena && arena.colliders) {
               for (var ri = arena.colliders.length - 1; ri >= 0; ri--) {
                 if (arena.colliders[ri]._dpCollider) arena.colliders.splice(ri, 1);
@@ -3752,7 +3737,7 @@
             // front) because _resolveDroneCollisions ZEROES the velocity component it
             // pushes against — re-reading it means the drone stops on contact instead of
             // grinding the rest of the frame's motion into the wall.
-            var dColliders = _getDPColliders();
+            var dColliders = _getActiveColliders();
             var dSpeed = drone.velocity.length();
             var dSubSteps = Math.min(32, Math.max(1, Math.ceil((dSpeed * dtSec) / (DRONE_RADIUS * 0.5))));
             var dSubDt = dtSec / dSubSteps;
@@ -4277,7 +4262,7 @@
   // Clean up a remote player's DP meshes and colliders.
   window.dpCleanupRemote = function (handle) {
     if (!handle) return;
-    var arena = _getDPArena();
+    var arena = _getActiveArena();
     // Remove CC mesh
     if (handle.meshGroup && typeof scene !== 'undefined' && scene) {
       scene.remove(handle.meshGroup);
