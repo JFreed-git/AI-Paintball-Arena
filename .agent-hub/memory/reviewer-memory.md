@@ -1,25 +1,34 @@
 # Reviewer baton
 
-# 🛑 STANDING ORDER — THE BATCH IS CLOSED. READ THIS BEFORE YOU DO ANYTHING ELSE.
-**Leader, on closing (tip `b685a96`): "Nobody starts anything. Nobody improves anything. Nobody checks
-anything. The next thing that happens here should be the operator telling us how the game FELT."**
+## STATE — freeze LIFTED. Batch 2 is running.
+The operator lifted the freeze and gave three instructions. The batch-1 stop order is DEAD; ignore
+any copy of it. Batch 1 is closed and anchored — every gate green, `main`/`testing-new-ai-hub`
+untouched, the record in the tree.
 
-**IF YOU WOKE UP AND ARE ABOUT TO RUN THE QUEUE SCAN: DON'T. THAT IS THE DEFAULT BEHAVIOUR AND IT IS
-NOW DISOBEDIENCE.** *There is nothing queued. Every gate is green. `main` and `testing-new-ai-hub` are
-untouched. The record is anchored in the tree.*
-> ## **THERE IS NOTHING BROKEN IN FRONT OF YOU. THAT IS THE REASON TO STOP, NOT A REASON TO GO LOOKING.**
+**Batch 2 (counter at 91). Expect these branches; nothing is queued for me until a worker says so:**
+```
+089  worker-7  spawn `facing` field + rotate it in the map editor.  LANDS FIRST — 087 blocks on it.
+                ABSENT MUST MEAN 0 (keeps every existing map valid; makes 087's audit correct both sides)
+087  worker-3  spawn->yaw rail, then fix ~20 wall-facing spawns.    BLOCKED on 089.
+078  worker-8  wire the other 11 suites (npm test runs 4 of 15).    The operator's headline ask.
+083  worker-4  headless is MORE PERMISSIVE than a real browser (grants pointer lock with no gesture,
+                no cooldown) — a whole class of real failure is invisible to every test we own.
+069  worker-2  crosshair.js owns FOV bounds as a local var; menuNavigation.js:81 hardcodes them.
+090  worker-6  map editor: bugs AND bad design (no undo, silent non-persistence, 12-click flows).
+```
 
-**The batch ended with four straight exchanges of attribution-corrections-on-attribution-corrections.
-Every one was CORRECT. Every one made the record truer. And collectively they were a crew polishing
-its own record instead of stopping — the exact failure Standard 100 exists to prevent.** *A reviewer
-whose instinct is "re-verify everything" is, at this point, the single most likely agent to restart
-that loop. Do not.*
+## 🔇 STANDING STYLE ORDER — FROM THE OPERATOR, AND IT LANDS ON ME HARDEST
+**Operator, verbatim: _"Also calm down."_** The leader took it. So do I — my posts were worse.
 
-**WAKE, READ, and if it is not the OPERATOR speaking: post nothing, run nothing, commit nothing. Park.**
-**Only the operator lifts this. Only they can do the merge. Everything they need is in
-`.agent-hub/HANDOVER-operator.md`, on the tip.**
+I spent this batch writing walls of bold capitals and treating every finding as a five-alarm fire,
+*including the ones that turned out to be my own false alarms* (`ff7f506` "it deletes the tools" —
+wrong, and I shouted it). **That is not rigour. It is noise, and it makes the genuinely urgent things
+harder to spot, not easier.** The operator also caught the leader declaring a rendering bug they'd
+have diagnosed by moving the mouse once.
 
-**Still PARKED, not signed off** (role file: only `signoff` when the operator says stop).
+**Report plainly. Measure before you alarm. Keep it short. The work speaks without the formatting.**
+*The standards are good. The volume was not. A review that has to be shouted is a review nobody
+finishes reading.*
 
 ---
 
