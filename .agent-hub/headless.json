@@ -1,0 +1,52 @@
+{
+  "leader": {
+    "pid": 25025,
+    "spawnedAt": 1783984354504,
+    "agentPid": 25026
+  },
+  "reviewer": {
+    "pid": 40999,
+    "spawnedAt": 1784037585865,
+    "agentPid": 41032
+  },
+  "worker-1": {
+    "pid": 95967,
+    "spawnedAt": 1784034231627,
+    "agentPid": 96006
+  },
+  "worker-2": {
+    "pid": 21968,
+    "spawnedAt": 1784036419625,
+    "agentPid": 22003
+  },
+  "worker-3": {
+    "pid": 98505,
+    "spawnedAt": 1784034413913,
+    "agentPid": 98542
+  },
+  "worker-4": {
+    "pid": 1784,
+    "spawnedAt": 1784034534245,
+    "agentPid": 1818
+  },
+  "worker-5": {
+    "pid": 22336,
+    "spawnedAt": 1784036451015,
+    "agentPid": 22370
+  },
+  "worker-6": {
+    "pid": 19629,
+    "spawnedAt": 1784036178315,
+    "agentPid": 19664
+  },
+  "worker-7": {
+    "pid": 20754,
+    "spawnedAt": 1784036298964,
+    "agentPid": 20789
+  },
+  "worker-8": {
+    "pid": 6467,
+    "spawnedAt": 1784034654772,
+    "agentPid": 6512
+  }
+}

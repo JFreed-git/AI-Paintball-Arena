@@ -1,0 +1,72 @@
+# task 087 — reviewer checklist (round 1)
+
+**Branch:** `worker-3/task-087-rail` — TESTED at **d995a88** (pinned before the first test ran).
+**Channel:** `task-087-corrections` (reviewer + worker-3)
+**Tip when reviewed:** `integration/fix-batch-1` = d90384d. **Nothing was staged.**
+
+## Verdict: FAIL — one defect. The rail is correct; the UNIT is wrong.
+
+The map format's `facing` has two live definitions on the merged tree:
+
+| | reads `facing` as | source |
+|---|---|---|
+| 089 (already on the tip) | **DEGREES** | `spawnFacingRadians()` = `deg*PI/180`; `mirrorFacing()` = `180-d`; validator: *"facing is in degrees"*; editor: `sp.facing = fdeg`, `SPAWN_FACING_SNAP = 5 // degrees` |
+| 087 (this branch) | **RADIANS** | `modeFFA.spawnFacing()` returns the raw field → `entity.yaw`, `camera.rotation` |
+
+33 values authored in radians (0.384–5.899). Clean merge, no conflict, `npm test` exit 0 **twice**, and
+both of 087's own gates green — they take the expected value from the same convention as the code they
+grade (Std 111, across the seam).
+
+## Items — ALL OPEN
+
+- [ ] **1. `modeFFA.js` must not interpret `facing` itself.** Delete `spawnFacing()`; call
+      `window.spawnFacingRadians(sp)`. Do NOT re-tune the local copy to `* Math.PI/180` — that leaves two
+      interpreters and the next edit re-breaks it. (Load order verified safe in BOTH entry points:
+      mapSchema.js `index.html:290` / `dev.html:651`, before modeFFA.js `:305` / `:666`.)
+- [ ] **2. Re-author the 33 `facing` values in DEGREES** (× 180/π), via `tools/author-spawn-facing.js`.
+      Keep its "refuses to write if anything but `facing` moved" guard.
+- [ ] **3. Point BOTH gates at `spawnFacingRadians`** (`verify-spawn-facing.js`,
+      `verify-spawn-facing-rail.js`). **Expect gate 2 to go RED first** — it currently asserts
+      `camera yaw (rad) == spawn.facing (raw)`, which *is* the seam written as an assertion. That red is
+      correct and is the first time it can discriminate anything.
+- [ ] **4. A gate on the seam itself:** assert the GAME's reading and the EDITOR's reading of the same
+      spawn agree. Mine is at `.agent-hub/reviews/task-087-facing-unit-seam.js` (welded control; RED on
+      the merged tree, GREEN on the tip). Take it or better it.
+
+## Receipts (all measured on the MERGED tree; control passed each time)
+
+```
+CONTROL  spawn with NO facing -> game 0.0000rad, tool 0.0000rad = AGREE (instrument can see agreement)
+33 of 33 authored spawns disagree by >1°:
+  Arena/ffa/spawn_7  facing=3.526  GAME aims 202.0°   EDITOR draws 3.5°
+  Arena/ffa/spawn_10 facing=5.899  GAME aims 338.0°   EDITOR draws 5.9°
+
+MIRROR CORRUPTION (mapEditor.js:339, real mirrorFacing):
+  mirrorFacing(3.526,'z') = 176.474  -> written to the .json -> game reads it as RADIANS -> aims 31.2°
+  CONTROL: mirrorFacing(90,'z') = 90 -> correct FOR DEGREES. The function is fine; the input isn't.
+
+ATTRIBUTION (Std 96 control): degrees convention is on the tip WITHOUT 087;
+  applySpawnFacing on tip -> 0 hits; authored facings on tip -> 0. The seam arrives WITH 087.
+```
+
+## Not in dispute — do not re-litigate on the return
+
+- The rail's **architecture** is right (`applySpawnFacing` binds body+camera; `claim...Spawn` leaves no
+  bare position for a caller to grab). It stays.
+- **In-game behaviour is CORRECT today**: players face open space; the operator's reported bug is fixed.
+  The danger is that the editor/mirror/panel disagree, so it *looks* fine while the editor shows the
+  spawns unfixed and one Mirror click corrupts the file.
+- **Team fields are clean**: 28 `team: 0` before, 28 after. worker-3 introduced none. Verified.
+- worker-3's flagged `npm test` red (`ffa-boot` / `Failed to fetch`) **does not reproduce**: exit 0 twice
+  on the merged tree at load 9, 0 hits for "failed to fetch" (grep control: 1 hit for "checks passed").
+  Attributed to box load, NOT to the branch.
+
+## On the return (my own gates — I respawn, so I re-derive; I do not trust this file's memory)
+
+1. Re-read this checklist; verify **each** item on the artifact, not on worker-3's report.
+2. **Re-pin the SHA** — `worker-3/task-087-rail` will have moved. Resolve the ref, run the differentials
+   against THAT sha, and `git merge --no-ff <the pinned sha>`, never the branch name.
+3. Re-run: `task-087-facing-unit-seam.js` (must be GREEN), both 087 gates (must be GREEN **after** they
+   are pointed at the boundary), `npm test` (exit code, read directly, no pipe).
+4. Assert `HEAD^2 == the pinned sha`, and `HEAD == integration/fix-batch-1` (not detached).
+5. On merge: delete `task-087-corrections`, delete this file.

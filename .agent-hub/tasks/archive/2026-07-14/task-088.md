@@ -188,3 +188,6 @@ truth:    those are 053's symbols. 052's symbol is MAX_STEP_HEIGHT. IT WAS NEVER
 (`git show <sha> --stat`, read the diff) — **never from memory, never from the neighbouring task.**
 *worker-7's `tgt_` came from memory. worker-4's `ceiling|category` came from the neighbouring task. Same
 root: **the pattern was not derived from the thing it claims to measure.***
+
+## Assigned To
+worker-1 (2026-07-14). The three unknowns are 064, 071, 079 — 069 was resolved (OPEN, real bug, now worker-2's).

@@ -92,7 +92,9 @@ git commit -m "Task NNN: description"
    rule). Two posts:
 ```bash
 # the report — readable + wakes the Leader/Reviewer:
-node "/Users/josephfreed/ClaudeProjects/agent-hub/bin/hub.js" --project "/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena" post main "Task NNN done on worker-8/task-NNN — added X, tests green" --as worker-8 --to leader
+# Write the report with your file tool, then post the PATH — a report is prose, and prose in
+# shell quotes is EXECUTED by the shell (backticks / $(...)). See hub-guide.
+node "/Users/josephfreed/ClaudeProjects/agent-hub/bin/hub.js" --project "/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena" post main --body-file <path-to-your-report.md> --as worker-8 --to leader
 # the beat — just the dashboard dot, no content:
 node "/Users/josephfreed/ClaudeProjects/agent-hub/bin/hub.js" --project "/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena" post main "done" --as worker-8 --type done
 ```

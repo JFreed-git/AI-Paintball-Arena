@@ -30,6 +30,11 @@
   var spawnEntries = []; // { mesh, data (ref into mapData.spawns[i]) }
   var selectedSpawnEntry = null;
   var _nextSpawnId = 1;
+  // task-091 (B4): these were assigned with no `var` in recalcNextSpawnMirrorIds(),
+  // which in non-strict code created implicit window globals and broke this module's
+  // IIFE isolation. Declared here; recalcNextSpawnMirrorIds() still seeds them.
+  var _nextSpawnMirrorPairId = 1;
+  var _nextSpawnQuadGroupId = 1;
 
   // Training targets
   var targetEntries = [];       // { mesh, data }
@@ -44,6 +49,9 @@
 
   // Clipboard
   var clipboard = null; // array of cloned object data
+  // task-091 (D2): 'object' | 'spawn' — pasteClipboard routes by this so a copied
+  // spawn re-IDs into the spawn arrays instead of being pasted as geometry.
+  var clipboardKind = null;
 
   // Mirror symmetry: 'off', 'z', 'x', 'quad'
   var mirrorMode = 'z';
@@ -122,6 +130,13 @@
   var SPAWN_ARROW_LEN = 2.6;      // shaft length of the facing arrow
   var SPAWN_FACING_SNAP = 5;      // degrees; hold Shift while turning for 45
   var isRotatingSpawn = false;
+  // task-091 (B1): a plain select-click used to pushUndo(), so the 50-deep undo
+  // stack filled with no-op selection snapshots and Ctrl+Z read as "broken". We now
+  // snapshot on the FIRST move of a drag/turn instead. Reset on mouseup.
+  var _dragUndoPushed = false;
+  // task-091 (D1): true once the map has unsaved edits (set in pushUndo, cleared on
+  // save/load/new). Gates the Exit-button confirm so one click can't bin an hour's work.
+  var _dirty = false;
   var SPAWN_MODES = ['ffa', 'tdm', 'ctf'];
   var _currentSpawnMode = 'ffa';
 
@@ -437,6 +452,7 @@
     window.editorActive = true;
     playerMode = false;
     mapData = getDefaultMapData();
+    _dirty = false;   // task-091 (D1): a freshly-opened editor is clean (also clears any stale flag from a prior session)
     // Normalize spawns to per-mode format
     mapData.spawns = normalizeSpawns(mapData.spawns);
     _currentSpawnMode = 'ffa';
@@ -521,6 +537,14 @@
       });
     }
   };
+
+  // task-091 (D1): the Exit button used to call stopEditor() directly, binning
+  // unsaved edits with no prompt (while New already confirms). Guard it here.
+  // stopEditor() itself stays prompt-free for programmatic teardown (e.g. a match start).
+  function requestExitEditor() {
+    if (_dirty && !confirm('Exit the editor? Unsaved changes will be lost.')) return;
+    stopEditor();
+  }
 
   function stopEditor() {
     if (!editorActive) return;
@@ -2289,6 +2313,60 @@
   }
 
   function duplicateSelected() {
+    // task-091 (D2): a selected spawn duplicates too (Ctrl+D). Mirrors the object
+    // branches below but uses the spawn id/group generators; JSON-clone carries the
+    // 089 `facing` field. Offset +2/+2 like objects so the copy lands next to the source.
+    if (selectedSpawnEntry) {
+      pushUndo();
+      var ssrc = selectedSpawnEntry.data;
+      var sSpawns = getOrCreateCurrentSpawns();
+      var sFirst = null;
+      if (ssrc.quadGroupId) {
+        var nSqg = generateSpawnQuadGroupId();
+        var sGroup = [ssrc].concat(findSpawnQuadGroupData(ssrc));
+        for (var sg = 0; sg < sGroup.length; sg++) {
+          var sc = JSON.parse(JSON.stringify(sGroup[sg]));
+          sc.id = 'spawn_' + (_nextSpawnId++);
+          sc.position[0] += 2; sc.position[2] += 2;
+          sc.quadGroupId = nSqg;
+          delete sc.mirrorPairId; delete sc.mirrorAxis;
+          sSpawns.push(sc);
+          if (sg === 0) sFirst = sc;
+        }
+      } else {
+        var sPartner = findSpawnMirrorPartner(ssrc);
+        if (sPartner) {
+          var nSmp = generateSpawnMirrorPairId();
+          var sc1 = JSON.parse(JSON.stringify(ssrc));
+          sc1.id = 'spawn_' + (_nextSpawnId++);
+          sc1.position[0] += 2; sc1.position[2] += 2;
+          sc1.mirrorPairId = nSmp;
+          var sc2 = JSON.parse(JSON.stringify(sPartner));
+          sc2.id = 'spawn_' + (_nextSpawnId++);
+          sc2.position[0] += 2; sc2.position[2] += 2;
+          sc2.mirrorPairId = nSmp;
+          sSpawns.push(sc1); sSpawns.push(sc2);
+          sFirst = sc1;
+        } else {
+          var sc0 = JSON.parse(JSON.stringify(ssrc));
+          sc0.id = 'spawn_' + (_nextSpawnId++);
+          sc0.position[0] += 2; sc0.position[2] += 2;
+          delete sc0.mirrorPairId; delete sc0.mirrorAxis;
+          delete sc0.quadGroupId; delete sc0.quadRole;
+          sSpawns.push(sc0);
+          sFirst = sc0;
+        }
+      }
+      rebuildSpawnMeshes();
+      if (sFirst) {
+        for (var sfi = 0; sfi < spawnEntries.length; sfi++) {
+          if (spawnEntries[sfi].data === sFirst) { selectSpawnEntry(spawnEntries[sfi]); break; }
+        }
+      }
+      updateStatusBar();
+      return;
+    }
+
     if (!selectedObj) return;
     pushUndo();
     var src = selectedObj.data;
@@ -2344,6 +2422,25 @@
   // ── Copy / Paste ──
 
   function copySelected() {
+    // task-091 (D2): copy a selected spawn (and its linked mirror/quad partners).
+    if (selectedSpawnEntry) {
+      var sItems = [];
+      var sSeen = {};
+      var sd0 = selectedSpawnEntry.data;
+      sSeen[sd0.id] = true;
+      sItems.push(JSON.parse(JSON.stringify(sd0)));
+      var sPart = findSpawnMirrorPartner(sd0);
+      if (sPart && !sSeen[sPart.id]) { sSeen[sPart.id] = true; sItems.push(JSON.parse(JSON.stringify(sPart))); }
+      var sQ = findSpawnQuadGroupData(sd0);
+      for (var sqi = 0; sqi < sQ.length; sqi++) {
+        if (!sSeen[sQ[sqi].id]) { sSeen[sQ[sqi].id] = true; sItems.push(JSON.parse(JSON.stringify(sQ[sqi]))); }
+      }
+      clipboard = sItems;
+      clipboardKind = 'spawn';
+      showEditorToast('Copied ' + sItems.length + ' spawn' + (sItems.length > 1 ? 's' : ''));
+      return;
+    }
+
     if (selectedObjects.length === 0) return;
     var items = [];
     var seen = {};
@@ -2368,6 +2465,7 @@
       }
     }
     clipboard = items;
+    clipboardKind = 'object';   // task-091 (D2): route paste back to geometry
     showEditorToast('Copied ' + items.length + ' object' + (items.length > 1 ? 's' : ''));
   }
 
@@ -2382,6 +2480,32 @@
     var baseObj = clipboard[0];
     var offsetX = snapToGrid(gp.x - baseObj.position[0]);
     var offsetZ = snapToGrid(gp.z - baseObj.position[2]);
+
+    // task-091 (D2): a spawn clipboard pastes into the CURRENT spawn mode, re-IDing
+    // spawn ids and the smp_/sqg_ groups (not the object mp_/qg_ generators).
+    if (clipboardKind === 'spawn') {
+      var pSpawns = getOrCreateCurrentSpawns();
+      var pSmp = {}, pSqg = {};
+      var pFirst = null;
+      for (var pi = 0; pi < clipboard.length; pi++) {
+        var s = JSON.parse(JSON.stringify(clipboard[pi]));
+        s.id = 'spawn_' + (_nextSpawnId++);
+        s.position[0] += offsetX; s.position[2] += offsetZ;
+        if (s.mirrorPairId) { if (!pSmp[s.mirrorPairId]) pSmp[s.mirrorPairId] = generateSpawnMirrorPairId(); s.mirrorPairId = pSmp[s.mirrorPairId]; }
+        if (s.quadGroupId) { if (!pSqg[s.quadGroupId]) pSqg[s.quadGroupId] = generateSpawnQuadGroupId(); s.quadGroupId = pSqg[s.quadGroupId]; }
+        pSpawns.push(s);
+        if (pi === 0) pFirst = s;
+      }
+      rebuildSpawnMeshes();
+      if (pFirst) {
+        for (var pfi = 0; pfi < spawnEntries.length; pfi++) {
+          if (spawnEntries[pfi].data === pFirst) { selectSpawnEntry(spawnEntries[pfi]); break; }
+        }
+      }
+      updateStatusBar();
+      showEditorToast('Pasted');
+      return;
+    }
 
     // Map old IDs to new IDs, old mirrorPairIds to new, old quadGroupIds to new
     var idMap = {};
@@ -2522,6 +2646,7 @@
     undoStack.push(JSON.stringify(mapData));
     if (undoStack.length > MAX_UNDO) undoStack.shift();
     redoStack = [];
+    _dirty = true;   // task-091 (D1): any real mutation marks the map unsaved
   }
 
   function undo() {
@@ -2731,7 +2856,7 @@
       if (playerMode) exitPlayerMode(); else enterPlayerMode();
     });
     addUI('editorSettings', 'click', onSettingsOpen);
-    addUI('editorExit', 'click', stopEditor);
+    addUI('editorExit', 'click', requestExitEditor);   // task-091 (D1): confirm if unsaved
     addUI('epropDelete', 'click', deleteSelected);
     addUI('epropMirror', 'click', mirrorSelected);
 
@@ -2883,15 +3008,13 @@
     if (currentTool === 'select') {
       var hit = getHitObject(e);
       if (hit && hit.targetEntry) {
-        pushUndo();
-        selectTargetEntry(hit.targetEntry);
+        selectTargetEntry(hit.targetEntry);   // task-091 (B1): undo pushed on first move, not on select
         isDragging = true;
         dragObjStart.set(hit.targetEntry.data.position[0], 0, hit.targetEntry.data.position[2]);
         var gpT = getGroundPoint(e);
         if (gpT) dragGroundStart.copy(gpT);
         dragStart.set(e.clientX, e.clientY);
       } else if (hit && hit.botEntry) {
-        pushUndo();
         selectBotEntry(hit.botEntry, hit.waypointIndex);
         isDragging = true;
         if (hit.waypointIndex >= 0) {
@@ -2905,7 +3028,6 @@
         if (gpB) dragGroundStart.copy(gpB);
         dragStart.set(e.clientX, e.clientY);
       } else if (hit && hit.spawnEntry) {
-        pushUndo();
         selectSpawnEntry(hit.spawnEntry);
         if (hit.rotateHandle) {
           // Turning, not moving. Kept off `isDragging` so the move path can't also
@@ -2923,7 +3045,6 @@
           // Shift+click: toggle multi-select
           toggleObjectInSelection(hit.obj);
         } else {
-          pushUndo();
           selectObject(hit.obj);
         }
         isDragging = true;
@@ -3004,6 +3125,7 @@
       deg = deg % 360;
       if (deg < 0) deg += 360;
 
+      if (!_dragUndoPushed) { pushUndo(); _dragUndoPushed = true; }   // task-091 (B1): snapshot on first turn
       sd.facing = deg;
       syncAllLinkedSpawns(sd);
       selectedSpawnEntry.mesh.rotation.y = deg * Math.PI / 180;
@@ -3021,6 +3143,7 @@
 
       var dx = gp.x - dragGroundStart.x;
       var dz = gp.z - dragGroundStart.z;
+      if (!_dragUndoPushed) { pushUndo(); _dragUndoPushed = true; }   // task-091 (B1): snapshot on first drag move
 
       if (selectedTargetEntry) {
         var ntx = snapToGrid(dragObjStart.x + dx);
@@ -3130,6 +3253,7 @@
     if (isResizing) { endResize(); return; }
     if (isDragging) { isDragging = false; multiDragStarts = []; }
     if (isRotatingSpawn) { isRotatingSpawn = false; }
+    _dragUndoPushed = false;   // task-091 (B1): arm the next drag/turn for its own snapshot
   }
 
   function onWheel(e) {
@@ -3161,6 +3285,9 @@
     }
 
     var k = e.key.toLowerCase();
+    // task-091 (D1): Ctrl/Cmd+S saves. Placed before the fly WASD handler so 's' with
+    // a modifier doesn't also register as a fly key.
+    if ((e.ctrlKey || e.metaKey) && k === 's') { onSave(); e.preventDefault(); return; }
     if (k === 'w') flyKeys.w = true;
     if (k === 'a') flyKeys.a = true;
     if (k === 's') flyKeys.s = true;
@@ -3277,6 +3404,7 @@
     }
 
     saveMapToServer(name, mapData).then(function () {
+      _dirty = false;   // task-091 (D1): saved => clean
       showEditorToast('Saved: ' + name);
     }).catch(function () { alert('Failed to save map.'); });
   }
@@ -3322,6 +3450,7 @@
       rebuildEditorScene();
       loadPanel.classList.add('hidden');
       syncSettingsUI();
+      _dirty = false;   // task-091 (D1): a just-loaded map matches disk
       showEditorToast('Loaded: ' + name);
     }).catch(function () { alert('Failed to load map.'); });
   }
@@ -3354,6 +3483,7 @@
       document.getElementById('esMapName').value = 'new-map';
       rebuildEditorScene();
       settingsPanel.classList.add('hidden');
+      _dirty = false;   // task-091 (D1): reset to a fresh clean map after delete
       showEditorToast('Deleted: ' + name);
     }).catch(function () { alert('Failed to delete.'); });
   }
@@ -3385,6 +3515,7 @@
     document.getElementById('esMapName').value = 'new-map';
     rebuildEditorScene();
     syncSettingsUI();
+    _dirty = false;   // task-091 (D1): a brand-new empty map shouldn't prompt on Exit until edited
   }
 
   // ── Settings panel ──

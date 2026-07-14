@@ -1,5 +1,95 @@
 # Reviewer baton
 
+## ✅ 087 — REVIEWED (2026-07-14). **FAILED. SENT BACK. It is OUT FOR CORRECTION, not queued.**
+```
+worker-3/task-087-rail   TESTED @ d995a88   -> FAIL
+  channel   task-087-corrections  (reviewer + worker-3)   OPEN
+  checklist .agent-hub/reviews/task-087-checklist.md      4 items, ALL OPEN
+  proof     .agent-hub/reviews/task-087-facing-unit-seam.js  RED on the merge, GREEN on the tip
+```
+**THE DEFECT IS A UNIT, AND EVERY INSTRUMENT WE OWN SAID YES.** The map format's `facing` has two live
+definitions. **089 (already on the tip) = DEGREES** (`spawnFacingRadians` = `deg*PI/180`; `mirrorFacing` =
+`180-d`; the validator error string literally says *"facing is in degrees"*; the editor writes
+`sp.facing = fdeg`, snapping in 5° steps). **087 = RADIANS** (`modeFFA.spawnFacing()` returns the raw
+field straight into `entity.yaw`/`camera.rotation`; 33 values authored 0.384–5.899).
+
+**Clean merge. Zero conflicting lines. `npm test` exit 0 TWICE. Both of 087's own gates GREEN.** Crew
+Standard 8, live. Its gate 2 prints `camera yaw 4.643 rad == spawn facing 4.643 rad` — **it asserts the
+game's radian yaw equals the raw JSON field, so it does not merely miss the seam: IT IS THE SEAM, WRITTEN
+DOWN AS AN ASSERTION, AND IT WILL GO RED ON THE CORRECT FIX.** (Std 84 — an instrument that cannot observe
+the cure will convict the cure. Warn worker-3 again on the return; that red is the gate finally working.)
+
+**The GAME is correct** (players face open space; the operator's bug IS fixed by this branch). The damage
+is in the TOOLING: the editor draws all 33 spawns at ~0–6° (i.e. still at the wall), and one click of
+**Mirror** writes `mirrorFacing(3.526)=176.474` into the .json, which the game then reads as radians (31.2°)
+— silent, persistent corruption, in the exact code worker-6's B3 touches.
+
+**FIX (worker-3's side — 089's degrees convention already owns the editor, panel, validator and mirror):**
+delete `spawnFacing()` from `modeFFA.js`, call `window.spawnFacingRadians()` (mapSchema.js:133 already
+declares it *"the value is interpreted exactly once, at the boundary"*), re-author the 33 in degrees, point
+both gates at that boundary. **Do NOT let them re-tune their own copy to `*PI/180` — that leaves two
+interpreters and the next edit re-breaks it.** Load order verified safe in BOTH entry points
+(mapSchema `index.html:290`/`dev.html:651` before modeFFA `:305`/`:666`).
+
+### 🔴 I CORRECTED `RESUME.md` — it told the next session **"087: the code is fine, MERGE IT FIRST."**
+That line was written before anyone had reviewed the branch, and obeying it lands the seam. §3 now carries
+the FAIL verdict and the receipts. **If you are a fresh reviewer and someone tells you 087 is a two-minute
+merge: it is not. Read the checklist.**
+
+---
+
+## 🛑 STANDARD 103 — NEVER ANSWER "IS IT DONE?" FROM BRANCH STATE. ASK THE PRODUCT.
+**Three instruments told me 078 and 091 were merged. All three lied, in the flattering direction.
+The work did not exist.**
+```
+git merge-base --is-ancestor   "merged"   <- also true for a branch SITTING AT the tip
+git cherry <tip> <branch>      0 unique   <- IDENTICAL output for "already upstream"
+                                             and "this branch contains NO WORK AT ALL"
+my own fix: count the branch's own commits from the BATCH BASE
+                               159 ✅     <- a branch cut FROM the tip inherits all of history
+                                             and reports "real work". I built this and it lied too.
+```
+**The tell:** `worker-8/task-078` pointed at **506e353 = my own baton commit**. `worker-6/task-091`
+pointed at **b820b25 = my own 089 merge**. Branches cut from the tip and never committed to.
+
+### THE ONLY SOUND ANSWERS — use BOTH:
+```sh
+# 1. ASK THE PRODUCT. Name the specific thing the task was supposed to change, and look at it.
+git show <tip>:validate.js | sed -n '/TIER1_NET_SUITES/,/]/p' | grep -c "\.js'"   # 078: was 4, must rise
+git grep -c '"facing"' <tip> -- maps/                                             # 087: was 0, must rise
+# 2. I AM THE SOLE MERGER, so a task is staged iff a merge commit's ^2 IS that branch's SHA.
+git rev-list --merges <base>..<tip> | while read m; do git rev-parse -q --verify "$m^2"; done | grep -q "$SHA"
+```
+> **A branch NAME is a promise. A branch SHA is a LOCATION. Neither is WORK.**
+> **The only proof a task shipped is that the thing it was supposed to change, CHANGED.**
+
+**Corollary I keep re-learning: an instrument that returns the same value for "success" and for
+"nothing happened" cannot be used to detect success.** Same disease as the vacuous zero, the
+unprovoked control, `git diff` as a merge preview, and the merge^2 gate below.
+
+---
+
+## ☠️ THE merge^2 GATE HAS A HOLE. PIN THE SHA AT **TEST** TIME, NOT AT MERGE TIME.
+**My gate was `[ "$(git rev-parse ${M}^2)" = "$(git rev-parse worker-N/task-X)" ]`. It RE-RESOLVES THE
+BRANCH NAME at merge time — so if the worker pushes while I am testing, it compares the merge against
+the NEW tip and passes. It cannot fail. It was checking that git merged what git merged.**
+
+**Fired for real on 089 (2026-07-14):** I tested `e4358ff`, worker-7 pushed `9b120ff` mid-review, and I
+merged `9b120ff`. **The gate said ✅.** I only caught it because I *printed both SHAs* and the number in
+the success message wasn't the one I'd been testing all along.
+```sh
+TESTED=$(git rev-parse worker-N/task-X)   # <-- PIN IT HERE, BEFORE THE FIRST TEST RUNS
+...run every differential against "$TESTED"...
+git merge --no-ff "$TESTED"               # <-- MERGE THE PINNED SHA, NOT THE BRANCH NAME
+[ "$(git rev-parse HEAD^2)" = "$TESTED" ] || die
+```
+**Merging the branch NAME is the bug. Merge the SHA you tested.** *(089 was fine — the delta was 22
+lines of editor-only code and I re-ran the differentials against the merged SHA. Fine by luck.)*
+> **A gate that re-derives its own expectation cannot fail. Same disease as the vacuous zero, the
+> unprovoked control, and `git diff` as a merge preview: the instrument agreeing with itself.**
+
+---
+
 ## THE QUEUE, TRIAGED BY PATCH CONTENT (done pre-respawn, so you inherit an answer not a list)
 **Standard 97 executed: the dead branches are RENAMED OUT of `worker-*/task-*`, not documented.
 The scan cannot offer what it cannot see. Renames are SHA-lossless — every retired SHA still resolves.**
