@@ -10,6 +10,7 @@
 // Usage: PORT=<port> node verify-051.js
 
 const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
+const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');   // the run reports what it did; nobody types it
 const PORT = process.env.PORT || 3000;
 
 let failures = 0;
@@ -37,12 +38,12 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   await page.waitForFunction(
     "!!(window.HEROES||[]).find(h=>h.id==='mage'&&h.abilities&&h.abilities.length)", { timeout: T });
 
+  await installCoverageCollector(page);
+
   // ── C4(a): TELEPORT — die with the ghost preview up ──
   console.log('\n── C4(a): die mid-teleport-preview ──');
   const tp = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'mage' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('mage');
     const p = st.player, am = p.abilityManager;
 
     am.activate('teleport');
@@ -75,9 +76,7 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // camera every frame, so an aim-based check silently passes when the beam fires and misses.
   console.log('\n── C4(b): die mid-piercing-blast-charge ──');
   const pb = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'mage' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('mage');
     const p = st.player, am = p.abilityManager;
 
     // _pbFireBeam() announces itself with a 'beam' sound event. Spy on BOTH APIs: the fixed tree
@@ -119,9 +118,7 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // ── C4(c): OVERDRIVE — stale ammo must not overwrite the fresh magazine ──
   console.log('\n── C4(c): die during Overdrive (unlimited ammo) ──');
   const ua = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'marksman' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('marksman');
     const p = st.player, am = p.abilityManager;
 
     p.weapon.ammo = 3;                               // nearly empty when Overdrive starts
@@ -148,9 +145,7 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // on the unfixed base (the range respawns/reconfigures too fast to observe the shots).
   console.log('\n── H1: dead player must stop ticking effects ──');
   const h1 = await page.evaluate(async () => {
-    window.startTrainingRange({ _heroId: 'dronePilot' });
-    await new Promise(r => setTimeout(r, 600));
-    const st = window.getTrainingRangeState();
+    const st = await window.__startAndWaitForPlayer('dronePilot');
     const p = st.player, am = p.abilityManager;
 
     window.__probeTicks = 0;
@@ -217,6 +212,10 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   console.log('\n── Page errors ──');
   errs.length === 0 ? pass('no page errors') : fail('page errors: ' + JSON.stringify(errs.slice(0, 4)));
 
+  // SNAPSHOT WHILE THE PAGE IS STILL ALIVE. A derived value has to be read from somewhere,
+  // and that somewhere dies at browser.close() — the first cut of this read a detached frame
+  // and exited 2 with all checks already green.
+  const __cov = await snapshotCoverage(page);
   await browser.close();
   console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
   // COVERAGE declaration (worker-8's 070 aggregator format). Printed HERE — after a verdict was
@@ -233,7 +232,11 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // ROLES=[] because these nets open NO SOCKET AT ALL. startLocalFFA has no networking; there is no
   // host to be. The networked path (startFFAHost + remote peers) is genuinely unexercised, and an
   // empty ROLES is what says so.
-  console.log('COVERAGE MODES=[ffa] ROLES=[] HEROES=[mage,marksman,dronePilot] MAPS=[training-range] NET=[interrupted-contract-on-death,corpse-cannot-fire,dead-player-stops-ticking,stale-ammo-restore,ability-sounds-registered]');
+  // DERIVED, not typed — see tools/coverage.js. HEROES/MAPS/MODES/ROLES are read off what the run
+  // actually built; the set can SHRINK if a start silently fails. NET stays authored because it
+  // names what the assertions MEAN, which no runtime value can derive.
+  printCoverage(__cov, ['interrupted-contract-on-death', 'corpse-cannot-fire',
+    'dead-player-stops-ticking', 'stale-ammo-restore', 'ability-sounds-registered']);
   process.exit(failures === 0 ? 0 : 1);
 })().catch(function (err) {
   // exit 0 = passed | exit 1 = a real RED | exit 2 = COULD NOT FINISH.
