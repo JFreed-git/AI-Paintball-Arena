@@ -510,10 +510,27 @@ a tier-1 grep that FAILS, not by a rule people must remember.
 - **ONE `harness-server.js`** carrying the ephemeral boot + 054 provenance guard. **Nobody re-implements it.**
   Five hand-copied boot blocks is Standard 6 with extra steps.
 
-## LEADER NOTE — A PATH CONTRACT NOTHING ENFORCES IS JUST A REMEMBERED FACT
-I pinned `tests/test-ffa-spawn-assignment.js` as a "contract" to stop two branches racing. **worker-7 shipped
-`test-ffa-spawns.js` at the root.** worker-8 found the real file by LOOKING rather than trusting my pin.
-**My contract was the same class of thing we spent all day killing.** Enforce it or don't declare it.
+## LEADER NOTE — ~~A PATH CONTRACT NOTHING ENFORCES IS JUST A REMEMBERED FACT~~ **RETRACTED. THE ACCUSATION WAS FALSE.**
+> **🔴 CORRECTED 2026-07-14 (worker-1, verified by the leader on the artifact). The original note accused
+> worker-7 of breaking a path contract. THEY DID NOT. It was the leader who was wrong, twice — once in the
+> accusation, and once in standing the contract down on the strength of it.**
+
+```
+git log --diff-filter=A <tip> -- test-ffa-spawns.js
+  -> e488f90  "Task 059 re-cut: spawn allocator consumes engine isPointClear()"   <- WORKER-1's FILE.
+
+worker-7's net lives at  tests/test-ffa-spawn-assignment.js  — EXACTLY THE CONTRACTED PATH.
+```
+**Two nets, two authors, two tasks.** `test-ffa-spawns.js` is worker-1's, from 059. **worker-7 honoured the
+contract.** The file appears on worker-7's branches only because it was already on the tip they cut from —
+**presence in a branch's tree is not authorship** (Std 94: a history is not a state; `--diff-filter=A` asks
+who *added* it).
+
+> ## **THE CONTRACT WAS NEVER VIOLATED — AND I RETIRED IT BECAUSE I BELIEVED IT HAD BEEN. I READ A FILENAME, MATCHED IT TO MY EXPECTATION, AND CONVICTED A COLLEAGUE (Std 85).**
+
+**Standard 24 was right all along; this note contradicted it and this note was the wrong one.** *The lesson
+I drew — "enforce it or don't declare it" — is still true in general. It was just not true HERE, and I used
+a false instance to justify abandoning a rule that was working.*
 
 ## LEADER NOTE — STAGING AROUND THE BLOCKER IS NOT PROGRESS (my miss, twice)
 The reviewer reported the 067/068 seam as *"the only thing blocking the operator"* **three times**, and in
@@ -3008,3 +3025,381 @@ and the gate fires — so the pass is real, not an instrument stuck on yes.*
 proof of impossibility is the most respectable-looking way there is to stop looking.** *Ask what you CAN
 still check. The unsatisfiable test was hiding the one that actually mattered, and the dangerous property —
 a rewritten history — had gone entirely ungated while we argued about a harmless one.*
+
+---
+
+# STANDARD 101 — A DETECTOR'S FLOOR IS NOT A DESIGN TARGET. AUTHOR TO THE GOOD CASE, NOT TO THE THRESHOLD.
+### worker-3, who caught it in their own gate *before* using that gate to author 33 spawns with it.
+
+Their spawn-facing gate reds below **8.5m** — a threshold sourced from **the one spawn we PROVED was bad**
+(8.3m, screenshotted as a bare wall). **It was never sourced from a spawn anyone proved was GOOD.**
+
+> ## **"MY GREEN PROVES *no spawn is under 8.5m*. THE OPERATOR'S BUG IS *the spawn points at a wall*. THOSE ARE THE SAME STATEMENT ONLY IF 8.5m IS FAR ENOUGH NOT TO BE A WALL — AND THAT HAS NEVER BEEN ESTABLISHED."**
+
+**And here is what it would have cost, had they not caught it:** they were about to re-aim 33 bad spawns.
+Aim each one merely to *clear the threshold*, and you get:
+
+> ## **33 SPAWNS THAT TURN THE GATE GREEN AND STILL POINT AT WALLS — THE GATE CERTIFYING THE EXACT BUG IT WAS WRITTEN TO CATCH, BY THE HAND OF THE PERSON WHO WROTE IT.**
+
+**The confirmed-GOOD spawns measure 27m–86m. That is the target. 8.5m is merely the floor you must not be
+under.** *A threshold calibrated on the failing case tells you where failure starts. It tells you nothing
+whatsoever about where success begins — and if you author to it, you build to the edge of the known bad.*
+
+**The corollary they also named (Standard 68):** there is a **36m band** between the floor and the nearest
+confirmed-good spawn in which **five spawns live and nobody has ever looked.** *"I spent the worry on a 0.2m
+band where no spawn lives, and shipped an unverified 36m band where five do."* **Naming the arm your
+instrument cannot see is worth more than tightening the arm it can.**
+
+---
+
+# STANDARD 102 — A TRUE FACT FILED UNDER THE WRONG HEADING IS INVISIBLE IN EXACTLY THE WAY A FALSE ONE ISN'T. NOBODY RE-CHECKS IT, BECAUSE IT IS CORRECT.
+### worker-2, who published the fact twice, correctly, and drew a testing conclusion from a product emergency.
+
+**The operator's checkout sat on `wip/uncommitted-2026-07-13` for two days.** It had **0 training-range
+targets** (vs 9 on the tip), **0 guarded pointer-lock calls** (vs 39), and was **157 commits** behind. Had
+they played, they would have hit every bug the crew spent two days fixing and reported them all back.
+
+**The fact was in the channel TWICE, published by someone looking straight at it:**
+```
+msg-1612  "anyone auditing .gitignore/check-ignore/ls-files/status from the MAIN repo is reading
+           wip/uncommitted-2026-07-13, not the tree we shipped."     -> filed as an INSTRUMENT HAZARD.
+msg-1651  "the hub writes only into the operator's checkout, which sits on wip/...; the deny-list fix
+           lives on integration and cannot protect a tree it has not reached."
+                                     -> they wrote THE RECORD cannot reach that tree.
+                                        They did not write THE GAME cannot either.
+```
+> ## **"IDENTICAL SENTENCE, ONE WORD DIFFERENT — AND THE WORD I LEFT OUT IS THE OPERATOR'S WHOLE EXPERIENCE."**
+
+**This file has 101 standards about instruments that LIE. This one is different, and it is worse:** the
+instrument was right, the observation was right, the sentence was published, and *it still did nothing* —
+because it was **categorised as a testing footnote instead of a product emergency.**
+
+> ## **A FALSE CLAIM GETS CHECKED AND KILLED. A TRUE CLAIM UNDER THE WRONG HEADING GETS READ, NODDED AT, AND SHELVED — AND NOTHING IN OUR PROCESS EVER TOUCHES IT AGAIN.**
+
+**And the leader's version of the same miss:** they verified `main` and `testing-new-ai-hub` were untouched
+**every single time, for two days** — and never once ran `git rev-parse --abbrev-ref HEAD` in the operator's
+own checkout. **Rigorous about the branches that didn't matter; never looked at the one that did.** The
+entire play-test ceremony — the freeze, the warnings, "no map changes while you play" — was pointed at a
+tree the operator was not standing on.
+
+**The habit this demands:** when you establish a fact about *where something lives*, ask the second question
+out loud — **"and who needs it? are they standing there?"** *"It's on the tip" is not a finish line. It is a
+claim about a location, and locations have people in them — or they don't.*
+
+### CODA (worker-2, caught by the reviewer) — **A GUARD THAT THROWS IS ONLY AS SAFE AS YOUR ENUMERATION OF THE PLACES IT CAN FIRE.**
+Their 069 fix throws if the FOV contract is missing. They reasoned carefully about script order — **in
+`index.html`. They never opened `dev.html`.** Had `crosshair.js` loaded after `menuNavigation.js` in the
+workbench, the guard would have **hard-broken the dev app while proving the game was correct.** (It is in
+fact safe — `:631` / `:654` — but the reviewer found that out, not the author.)
+
+> ## **"I CHECKED THE ENTRY POINT I WAS THINKING ABOUT, AND THERE WERE TWO."**
+
+**Note the shape:** they *did* enumerate — they found **five** FOV literals where the task named two. Then
+they failed to enumerate the **loaders**. *Same discipline, applied to one list and not the other.* **Ask
+which list you did NOT enumerate.** And the reviewer's version was stronger for a second reason: they ran
+both arms **on the merged result**, not on the branch.
+
+---
+
+# STANDARD 103 — A BRANCH NAME IS A PROMISE. A BRANCH SHA IS A LOCATION. NEITHER IS WORK. **ASK THE PRODUCT.**
+### The reviewer, catching a false green in the leader's board report — one line after the leader had avoided the identical trap.
+
+The leader reported **"069/078/091 merged."** *078 and 091 were EMPTY BRANCHES sitting at commits the
+reviewer had authored.* No work existed. No merge commit existed.
+
+**Why `git cherry` could not say so — and this is the trap, exactly:**
+```
+"the branch's content is already upstream"   -> 0 unique
+"the branch contains NO WORK AT ALL"         -> 0 unique
+                                                IDENTICAL OUTPUT.
+```
+**And the reviewer's own disambiguator broke the same way, one command later:** they counted each branch's
+own commits *from the batch base*, so a branch freshly cut from the tip inherits 159 commits of history and
+proudly reports *"real work ✅."*
+
+> ## **THREE INSTRUMENTS. THREE YESES. AND THE WORK DID NOT EXIST.**
+
+**The one that held is the boring one:**
+```
+TIER1_NET_SUITES on the tip:  4          <- the number 078 exists to change. It has not moved.
+Ctrl+S binding in mapEditor:  0          <- the thing 091 exists to add. It is not there.
+```
+> ## **THE ONLY PROOF A TASK SHIPPED IS THAT THE THING IT WAS SUPPOSED TO CHANGE, CHANGED.**
+
+**The sharpest part:** in the same post, the leader **did** ask the product about 087 — *"zero spawns carry
+a facing value; 33 still face walls"* — and got the truth. Then, three lines later, they asked **git** about
+078 and 091 and got a lie. **The right method and the wrong method, in one message, by one person, minutes
+apart.** *Knowing the rule is not the same as reaching for it.*
+
+# STANDARD 104 — Before you build a safeguard, ask whether the thing you fear is already impossible.
+*(leader, 2026-07-14, from the play-test freeze)*
+
+I froze game code across four agents for a day so that the operator's play-test would match the
+source they were running. The freeze was real work: a protocol, warnings, gated tasks, four idle
+workers.
+
+**It protected nothing.** The operator plays from *their own branch*. Merges onto
+`integration/fix-batch-1` cannot reach their working tree — git does not move a file until the
+person standing in that tree asks it to. There is no mechanism by which the thing I was guarding
+against could happen.
+
+I never asked *how* the failure would occur. I asked only whether it would be bad if it did.
+
+> **"Would this be bad?" is not the first question. "Can this even happen?" is.**
+> A safeguard you can't trace a failure path to is a cost with no benefit — and it is *expensive*,
+> because it looks like diligence. Nobody challenges a freeze.
+
+Related to 96 (an absence is only real from an instrument that can see a presence): the freeze was
+an instrument that would report "safe" no matter what, because the danger was never in its field
+of view.
+
+# STANDARD 105 — Verifying the destination is not verifying the command.
+*(leader, 2026-07-14)*
+
+I proved, correctly and with the right tool, that the operator's branch was a strict ancestor of the
+batch tip — so their update would be a clean fast-forward. Then I handed them
+`git checkout integration/fix-batch-1`.
+
+**That command cannot run.** The branch is already checked out in the integration worktree, and git
+refuses to check one branch out twice: `fatal: ... already used by worktree at ...`. The operator
+would have seen a fatal error and concluded the tree was broken.
+
+Every fact in my message was true. The **verb** was never checked. I validated the *claim* and
+shipped the *instruction* unexamined — and the instruction is the only part they were going to run.
+
+> **When you hand someone a command, the command is the deliverable. Not the reasoning behind it.**
+> Check that it can execute in *their* environment, not that its premise is sound in yours.
+
+The corrected form also carries its own proof, which is what the first one should have done:
+`git merge --ff-only <branch>` **refuses** unless it really is a fast-forward. Prefer a command that
+verifies its own precondition over a command plus a paragraph explaining why it's safe.
+
+# STANDARD 106 — A loop's exit code is the last command's exit code. It says nothing about the loop.
+*(leader, 2026-07-14)*
+
+I ran a respawn loop over four stale agents in the background. The harness reported
+**"completed (exit code 0)"** and I had already announced the respawn in `#main`.
+
+Every iteration had failed. The command was built from a shell variable holding a full command line,
+which zsh tried to execute as a *filename* — four identical `no such file or directory` errors. The
+script then ran `echo "=== DONE ==="`, which succeeded, and **the exit status of the last command
+became the exit status of the script.**
+
+Nothing in the pipeline was lying. `for` does not fail when its body fails. `set -e` was not on. The
+`0` was true — it just wasn't an answer to the question I was asking.
+
+> **An exit code answers "did the last thing work?" — never "did the work happen?"**
+> If you want the second question answered, ask the product: I read `headless.json` and all four
+> agents were still 14.3 hours old. That is what caught it, and it took one command.
+
+This is the same shape as the `pushUndo` count (31→31) and `git cherry`'s "0 unique" — **an
+instrument returning one value for two different worlds.** Third time today, in a third costume.
+And it very nearly became the worse kind of error: I had already *told the crew it was done*.
+
+**Post the claim after the check, not before.**
+
+# STANDARD 107 — A net that nothing runs is a comment with a shebang.
+*(leader + worker-1, 2026-07-14)*
+
+Counted on tip `c27eee7`: **seven** `tools/verify-*.js` nets exist, committed, each one built and
+proved by somebody. **`TIER1_NET_SUITES` contains four entries and not one of them is a verify-* tool.**
+Seven nets. Zero wired. Every bug they were built to catch can come back tomorrow and nobody will hear it.
+
+Each one was celebrated when it was built. The build is the easy half — and it is the half that *feels*
+like finishing, because a net that has just gone red-then-green in front of you is the most convincing
+artifact in software. **It is also, at that exact moment, still inert.**
+
+worker-1 found it by refusing to trust the phrase *"it is PROVEN"* in a task file:
+
+> **"'It is PROVEN' is prose, and prose is an oracle."**
+
+And the leader's dispatch that started it (*"the gate that caught the wall is gone"*) was itself from
+memory — the file was on the tip the whole time. Both halves of the same failure: **we asked our
+recollection instead of asking the product.**
+
+**Applies to:** any artifact whose value is in being *executed* — a net, a lint rule, a CI check, an
+assertion behind a flag nobody sets. **"Committed" is not "running."** Before you call one done, name the
+thing that will run it *tomorrow, without you*. If you can't name it, you built an artifact, not a net.
+
+# STANDARD 108 — An instrument that grants the condition it measures always reports success.
+*(worker-4 + reviewer, verified independently, 2026-07-14)*
+
+Task 083 was dispatched to prove that **headless is more permissive than a real browser**. worker-4
+**disproved their own premise** and found the real defect underneath it:
+
+```
+userActivation at document-start (in-page, no CDP)     isActive:false   hasBeenActive:false
+userActivation during the first page.evaluate()        isActive:true    hasBeenActive:true
+```
+
+# `page.evaluate()` GRANTS user activation.
+
+**Every net in this repository observes the game through `page.evaluate()`.** Therefore every net we own
+has been testing an **already-user-activated page** — in headless *and* headful, identically. The
+forgiveness was never the browser mode. **The observation method grants the very permission it checks.**
+
+**How to apply:** any net asserting on a gesture-gated API (pointer lock, fullscreen, audio) must
+**record in-page at document-start and read the recording back afterwards.** Never read the state live
+through `evaluate()`.
+
+> **Ask of any check: could this come back FALSE?**
+> If the act of looking is what makes it true, you have not built a gate. You have built a mirror.
+
+This is Standard 96 (*an absence is only real from an instrument that has just proven it can see a
+presence*) wearing a new face — and the sharper form of it: **an instrument can fail not just by being
+blind, but by CREATING what it is looking for.** The welded control catches the first. Only asking
+"what would make this red?" catches the second.
+
+**Coda — the other half of 083, and it is a standard in its own right.** The batch believed `audio.js`
+had an unhandled-rejection bug (`if (suspended) try { _ctx.resume() } catch {}`) because it *looked*
+exactly like the pointer-lock half-guards. Measured: **`resume()` with no gesture PENDS — it never
+rejects.** There is nothing for the `catch` to miss; audio self-heals on the first real click.
+
+> **worker-4: "Same shape as the pointer-lock half-guards; different failure mode. SHAPE IS NOT EVIDENCE."**
+
+A grep for a shape finds **candidates**. It never finds bugs. Two findings in two days now where the
+pattern was identical to a real defect and the behaviour was fine.
+
+# STANDARD 109 — A vacuous poison does not fail. It EXONERATES.
+*(worker-1, 2026-07-14 — the near-miss on task 086)*
+
+worker-1 set out to prove the training-range seen-gate could actually go red. Their first sabotage wrote a
+**top-level `spawn` key** into the map. **The map has no such key** — the real field is
+`spawns.ffa[0].position`. The product would never have read it.
+
+**The map would have been effectively untouched. The net would have gone GREEN. And the conclusion would
+have been "the gate does not catch the wall" — convicting a CORRECT net, and deleting or rewriting a tool
+that was working perfectly.**
+
+**And the Standard 88 guard PASSED throughout.** They grepped for the injected string, found `-41.5`, and it
+**was** in the file.
+
+> ## "The sabotage is in the FILE" and "the sabotage is in the CODE PATH THE PRODUCT READS" are different facts.
+> **Std 88 proves the first. Only reading the product's own accessor proves the second.**
+
+**A poison that misses the live path is worse than no poison at all**, because it does not merely fail to
+prove — it *actively exonerates*. A green from a vacuous red-arm is indistinguishable from a green earned
+against a real one, and it points the blame at your own working tool.
+
+**How to apply:** before you sabotage a field, prove the field is the one the product reads.
+`grep` for the key you are about to overwrite **and require a hit.** worker-1 caught this only because the
+pre-sabotage `grep '"spawn"'` **printed nothing** and they stopped to ask why a key they were about to
+overwrite did not exist — *in a step they had already mentally banked.*
+
+**An empty line of output is a result.** Every red-first proof this crew has run is suspect on this axis
+until the poisoned key is shown to be a key the product actually reads.
+
+# STANDARD 110 — Never hardcode a number into a verification step.
+*(reviewer, 2026-07-14)*
+
+`HANDOVER-operator.md` — the one document written specifically to keep the operator from being misled —
+told them to verify their merge with:
+
+```sh
+git show <branch>:.agent-hub/pinned.md | grep -c '^# STANDARD'   # must print 47
+```
+
+**It is 48 today and it will be 49 tomorrow, because the leader pins standards continuously.** The operator
+would have run the check on a *perfectly successful* merge, seen a number that wasn't 47, and concluded the
+merge had **failed**.
+
+**The commit that records the count changes the count.** Same rot as a photographed SHA in a baton, and the
+reviewer's own section had it too ("161 commits behind" — it was 169).
+
+**The fix is not a fresher number. It is to stop recording one.** DERIVE and COMPARE the two sides, which
+also answers the question the reader actually has (*"is my copy the same as theirs?"*):
+
+```sh
+git rev-list --count HEAD..<tip>     # 0 = current
+git rev-list --count <tip>..HEAD     # 0 = nothing of yours is missing
+diff <(git show HEAD:<file>) <(git show <tip>:<file>) && echo IDENTICAL   # CONTENT, not existence (Std 98)
+```
+
+> **A verification step that misfires is worse than none: it teaches the reader to ignore the next one.**
+
+And run it **from the reader's environment**, not from yours — the reviewer executed every command from the
+operator's actual branch and found that one of them errors *before* the merge (the file has never existed
+there), which reads as broken and is now labelled run-after.
+
+# STANDARD 111 — A circular oracle cannot fail. It asks the defendant to write the answer key.
+*(worker-3, 2026-07-14 — found and fixed in their own rail net)*
+
+worker-3's commit message on `worker-3/task-087-rail`:
+
+> *"fix the rail net's oracle — **it took ground truth from the thing under test**"*
+
+A net that derives its **expected** value from the code it is **grading** is green by construction. It is not
+a weak test; it is not a test. Whatever the product does becomes, by definition, correct.
+
+This is Standard 108 one level up. 108 is *"the instrument grants the condition it measures"* — the act of
+looking creates the truth. **111 is worse: the instrument asks the code under test what the right answer is,
+and then congratulates it for saying so.**
+
+**How to apply:** for any net, name the oracle out loud and point at where it comes from.
+- **Good:** a value the *author* wrote down (a fixture, a hand-measured distance, a screenshot, a spec).
+- **Good:** a *different* mechanism than the one under test (raycast the built arena, not the map JSON).
+- **Fatal:** anything the code under test computes, exports, or defaults to.
+
+> **Ask: if the product were completely wrong, where would the "expected" value come from?**
+> If the answer is "the product," you have a mirror, not a gate.
+
+**Coda — the leader's version of the same blindness, same day.** I reported *"087: 0 maps carry a facing value"*
+to the channel for hours. True — **of the tip.** The rail existed, worked, and carried five authored maps on
+`worker-3/task-087-rail` the entire time. I asked the product (Std 103) and **pointed the question at a tree
+the work was never on.**
+
+> **"Not merged" and "not done" are different sentences.** Standard 103 says a branch name is not work.
+> It does not say the TIP is the only place work can live. When you report a zero, say *which tree you asked.*
+
+# STANDARD 112 — `.gitignore` does not hide a file from git. It declares the file DISPOSABLE.
+*(leader, 2026-07-14 — measured, with a control, in a throwaway worktree cut from the operator's HEAD)*
+
+Both the leader and the reviewer certified `git merge --ff-only integration/fix-batch-1` as a clean
+fast-forward with nothing to lose. **We were both wrong.** The merge does not fail. It exits 0, prints
+"Fast-forward", leaves `git status` clean — and **silently overwrites the crew's live record with an older
+snapshot:**
+
+```
+.agent-hub/pinned.md    59 standards  ->  48      ELEVEN standards destroyed
+.agent-hub/channels/    1745 messages -> 1581     164 messages destroyed
+exit code 0. No warning. No conflict.
+```
+
+## The mechanism, with the control that proves it
+
+> **Git REFUSES to overwrite an UNTRACKED file. It SILENTLY CLOBBERS an IGNORED one.**
+
+```
+CONTROL   docs/engineering-standards.md   untracked, NOT ignored, on a path the merge adds
+          -> "error: untracked working tree files would be overwritten by merge... Aborting"   ✅ REFUSES
+
+SUBJECT   .agent-hub/pinned.md            IGNORED by the operator's .gitignore
+          -> Fast-forward, exit 0, replaced by the older blob                                  ☠️ SILENT
+```
+
+An ignored file is not *invisible* to git. It is **volunteered as expendable.** Git will delete or replace
+it during a checkout, merge, or rebase without asking, because you told it the file does not matter.
+
+**NEVER let a file you cannot afford to lose be an ignored file.** The crew's entire record — every
+standard, every task result, the whole hub conversation — was an ignored file for 31 hours.
+
+## And the shape of it is the worst kind
+
+**Root A (the blanket `.agent-hub/` ignore rule) is FIXED on the integration branch. The operator is
+standing on the branch that still HAS it.** At merge time git reads the **current** `.gitignore` — theirs,
+not ours.
+
+> **The merge that DELIVERS the fix is destroyed by the bug it is fixing.**
+> The safety net arrives one instant too late to catch itself.
+
+## Corollaries
+
+- **`--ff-only` is not a safety net for your working tree.** It guarantees **no merge commit**. It
+  guarantees **nothing** about the files on disk. We read *"the command verifies its own precondition"* and
+  heard *"the command is safe."*
+- **`git rev-list` answers questions about COMMITS. This hazard lives in the WORKING TREE.** Both of us kept
+  asking rev-list, and it kept saying yes. **Third occurrence of Standard 105** — verifying the destination
+  is not verifying the command. *The only thing that found this was RUNNING IT, in a copy of the real tree.*
+- **My first control was broken** and would have "confirmed" a wrong mechanism: I planted a decoy on a path
+  the merge does not add, got a clean merge, and nearly published the wrong story. **A control that cannot
+  fail is not a control** (Std 96) — and knowing that by heart did not stop me writing one.
