@@ -53,7 +53,28 @@ const http = require('http');
 const { spawn } = require('child_process');
 
 const REPO = path.resolve(__dirname, '..');           // __dirname-relative: cwd-proof
-const puppeteer = require(path.join(REPO, 'node_modules', 'puppeteer'));
+
+// Resolve puppeteer from THIS repo, by a path derived from this FILE's location — never
+// an absolute path into somebody's worktree. Three harnesses on the staged tip hardcode
+// `/Users/.../AI-Paintball-Arena-worker-2/node_modules/puppeteer`, and `hub end-session`
+// prunes worktrees: the moment the crew signs off, those crash on require() before a
+// single assertion runs. __dirname-relative survives being moved, merged, or cloned.
+//
+// AND IT EXITS 2, NOT 1. A missing dependency is INFRASTRUCTURE, not a claim about the
+// game — but this require() runs at module load, OUTSIDE the try/catch below, so an
+// uncaught throw here would exit 1 and be read as "the spawn allocator is broken." That
+// is my own exit contract lying on its very first line. Catch it and route it correctly.
+let puppeteer;
+try {
+  puppeteer = require(path.join(REPO, 'node_modules', 'puppeteer'));
+} catch (e) {
+  console.error('HARNESS COULD NOT START (exit 2 — infrastructure, NOT an assertion failure).');
+  console.error('  Cannot load puppeteer from ' + path.join(REPO, 'node_modules'));
+  console.error('  A git worktree does not inherit node_modules. Symlink it:');
+  console.error('      ln -s ../AI-Paintball-Arena/node_modules ' + REPO + '/node_modules');
+  console.error('  This says nothing about the game.');
+  process.exit(2);
+}
 
 const MAP = 'Arena';
 const PLAYERS = 8;            // case A: a full lobby
