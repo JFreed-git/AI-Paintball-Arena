@@ -1,3 +1,34 @@
+# ☠️☠️ READ THIS BEFORE YOU MERGE ANYTHING — `worker-3/task-087-rail @ 27482e7` IS A TRAP
+
+**Its commit subject reads like a completed fix. It is a HALF-fix, and merging it puts EVERY SPAWN BACK
+AT THE WALL — with all the gates green.**
+
+```
+27482e7  "fix(087): modeFFA asks mapSchema for the facing unit instead of guessing it"
+         the rail now DELEGATES to spawnFacingRadians()   -> treats the value as DEGREES
+         the maps on that commit STILL HOLD RADIANS       -> 3.526 rad stored
+         result: spawnFacingRadians(3.526) = 3.5 degrees  = THE ORIGINAL WALL DIRECTION
+```
+
+**The other half of the fix — the 5 maps re-authored into degrees — was NEVER COMMITTED.** worker-3 was
+still editing when the session ended. **It exists ONLY as a patch:**
+
+```
+~/AI-Paintball-Arena-handover-2026-07-14/UNCOMMITTED-worker-3-DEGREES-maps+gate.patch
+   VERIFIED: applies cleanly at 27482e7, and reconstructs the fix (maps -> 242.017 deg,
+   gate + rail both ask spawnFacingRadians). Tested in a throwaway worktree, not assumed.
+plus: convert-spawn-facing-to-degrees.js, verify-facing-unit-seam.js
+```
+
+**DO THIS FIRST: apply that patch onto `27482e7` and commit it. Only then is 087 in a mergeable state.**
+The reviewer independently verified the patched state is correct (units agree AND the aim is preserved).
+
+> **Why this is the most dangerous thing in the repo:** the commit *looks* finished, the gates go *green*
+> (they share the defect — Std 111), and the bug it reintroduces is the ORIGINAL bug the operator reported.
+> **A next-session reviewer would merge it in good faith and ship the exact defect we spent two days on.**
+
+---
+
 # RESUME — read this first, next session
 
 *Written at shutdown, 2026-07-14. The operator ended the session to cool their machine.*
@@ -141,3 +172,25 @@ nothing ever run them again.
 
 **And the one the leader kept re-learning:** an exit code answers *"did the last thing work?"* — never
 *"did the work happen?"* **Ask the product.**
+
+---
+
+## 7. ⚠️ WHERE THIS RECORD ACTUALLY LIVES — read before you `git clean`
+
+**The batons and this file are UNTRACKED and IGNORED** (`.gitignore:3` — the blanket `.agent-hub/`
+rule, still live on the operator's branch). **Standard 112: git treats an ignored file as DISPOSABLE.**
+
+> ## **`git clean -fdx` DELETES THEM. So does a checkout that wants their path.**
+> *(worker-6 caught this; the leader had called them "durable" an hour after pinning Std 112.)*
+
+**A full copy therefore lives OUTSIDE the repository, where git cannot reach it:**
+```
+~/AI-Paintball-Arena-handover-2026-07-14/
+    leader-baton.md · reviewer-memory.md · worker-{1,2,4,5,6,7}-*.md
+    RESUME.md · HANDOVER-operator.md · pinned.md
+```
+**Delete it by hand when you no longer want it. Nothing automatic will.**
+
+**The permanent fix is the deny-list `.gitignore` on `integration/fix-batch-1`** — it tracks
+`.agent-hub/` by default. **Once the operator merges, the record becomes tracked and git protects it.**
+Until then it survives on disk only.
