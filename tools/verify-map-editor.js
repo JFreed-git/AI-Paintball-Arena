@@ -49,9 +49,19 @@
  * exit 2 still FAILS the run. "Could not run" is never "passed".
  */
 
+// RUNNER: auto
+//   Verified, not assumed: `headless: false` appears 0 times in this file and `headless:` appears
+//   once (line ~113, 'new'), so the grep that reports the absence has proven it can see the
+//   presence. This net opens NO window on the operator's desktop and is safe to run every build.
+//
+//   It lives in tools/verify-*.js — with its six siblings — rather than tests/, for one reason:
+//   that is the set 078's runner ENUMERATES. A net the runner cannot see is Standard 107 ("a net
+//   that nothing runs is a comment with a shebang"), which is the exact bug this task exists to
+//   kill. It would be a poor joke to add an eighth inert net while closing the hole.
+
 const path = require('path');
-const puppeteer = require(path.join(__dirname, '..', 'tools', 'require-puppeteer.js'));
-const { startEditorHarness } = require('./editor-harness.js');
+const puppeteer = require(path.join(__dirname, 'require-puppeteer.js'));
+const { startEditorHarness } = require(path.join(__dirname, '..', 'tests', 'editor-harness.js'));
 
 const NEEDS_GAME_LOOP = true;
 const NEEDS_ROUND = false;
