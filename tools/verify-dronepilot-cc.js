@@ -13,8 +13,13 @@ function fail(m) { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; }
 let failures = 0;
 
 (async () => {
+  // Every deadline here is a BACKSTOP, not a race (worker-4's inverted rule: a Puppeteer call
+  // with NO explicit timeout is not "no deadline" — it is a SILENT 30 SECONDS nobody typed).
+  const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
   const browser = await puppeteer.launch({
     headless: 'new',
+    timeout: T,
+    protocolTimeout: T,
     args: [
       '--no-sandbox', '--disable-setuid-sandbox',
       '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'
@@ -30,15 +35,15 @@ let failures = 0;
     if (m.type() === 'error' && !noise(m.text())) pageErrors.push('console.error: ' + m.text());
   });
 
-  await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: 20000 });
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: 10000 });
+  await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: T });
+  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: T });
 
   // The built-in HEROES fallback omits dronePilot entirely (task-039 M8), so starting before
   // loadHeroesFromServer() resolves silently yields a hero with ZERO abilities registered.
   // Wait for the real hero JSON.
   await page.waitForFunction(
     "!!(window.HEROES || []).find(h => h.id === 'dronePilot' && h.abilities && h.abilities.length)",
-    { timeout: 10000 }
+    { timeout: T }
   );
 
   // ── Boot the Training Range as the Drone Pilot and build a Command Center ──
@@ -162,4 +167,13 @@ let failures = 0;
   await browser.close();
   console.log('\n' + (failures === 0 ? '\x1b[32mALL CHECKS PASSED\x1b[0m' : '\x1b[31m' + failures + ' CHECK(S) FAILED\x1b[0m'));
   process.exit(failures === 0 ? 0 : 1);
-})();
+})().catch(function (err) {
+  // exit 0 = passed | exit 1 = a real RED | exit 2 = COULD NOT FINISH.
+  // Assertions here route through fail() and never throw, so anything landing here is
+  // infrastructure. It must NOT share an exit code with a real failure: on a loaded box, or a
+  // pruned worktree, that would report a game regression when no assertion ever ran.
+  console.error('\n\x1b[31mINFRASTRUCTURE (not an assertion)\x1b[0m: ' +
+    (err && err.message ? err.message.split('\n')[0] : err));
+  console.error('Exiting 2 (could-not-finish) — no verdict was reached. This is NOT a test failure.');
+  process.exit(2);
+});
