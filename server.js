@@ -28,7 +28,7 @@ app.use(express.json({ limit: '50mb' }));
 
 // Block dev workbench files from being served to LAN players
 var DEV_BLOCKED = ['/dev.html', '/devApp.js', '/devApp.css', '/devHeroEditor.js', '/devSplitScreen.js',
-  '/electron-main.js', '/electron-preload.js', '/electron-fetch-shim.js', '/mapEditor.js', '/menuBuilder.js',
+  '/electron-main.js', '/electron-preload.js', '/electron-fetch-shim.js', '/mapEditor.js',
   '/devConsole.js', '/devAudioManager.js', '/build.js'];
 app.use(function (req, res, next) {
   if (DEV_BLOCKED.indexOf(req.path) !== -1) return res.status(404).end();
@@ -74,6 +74,18 @@ function sanitizeMapName(name) {
   return clean.length > 0 ? clean : null;
 }
 
+// Structural validation for a map write. mapSchema.js (worker-7, task 048) is the eventual
+// authoritative validator; until it lands here, reject writes that are not a plausible map
+// object so an arbitrary/garbage JSON body can't be persisted to maps/ and later loaded.
+function isPlausibleMap(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  // A real map carries geometry and/or spawns; require at least one recognizable field.
+  var hasObjects = Array.isArray(body.objects);
+  var hasArena = body.arena && typeof body.arena === 'object';
+  var hasSpawns = body.spawns && typeof body.spawns === 'object';
+  return hasObjects || hasArena || hasSpawns;
+}
+
 // Ensure maps/ directory exists
 function ensureMapsDir() {
   if (!fs.existsSync(MAPS_DIR)) {
@@ -111,6 +123,9 @@ app.get('/api/maps/:name', function (req, res) {
 app.post('/api/maps/:name', function (req, res) {
   var name = sanitizeMapName(req.params.name);
   if (!name) return res.status(400).json({ error: 'Invalid map name' });
+  if (!isPlausibleMap(req.body)) {
+    return res.status(400).json({ error: 'Invalid map data: expected an object with objects[], arena{}, or spawns{}' });
+  }
   ensureMapsDir();
   try {
     fs.writeFileSync(path.join(MAPS_DIR, name + '.json'), JSON.stringify(req.body, null, 2), 'utf8');
@@ -134,61 +149,13 @@ app.delete('/api/maps/:name', function (req, res) {
   }
 });
 
-// ── Menu REST API ──
-const MENUS_DIR = path.join(__dirname, 'menus');
-
-function ensureMenusDir() {
-  if (!fs.existsSync(MENUS_DIR)) fs.mkdirSync(MENUS_DIR, { recursive: true });
-}
-
-app.get('/api/menus', function (req, res) {
-  ensureMenusDir();
-  try {
-    var files = fs.readdirSync(MENUS_DIR).filter(function (f) { return f.endsWith('.json'); });
-    var names = files.map(function (f) { return f.replace(/\.json$/, ''); });
-    res.json(names);
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to list menus' });
-  }
-});
-
-app.get('/api/menus/:name', function (req, res) {
-  var name = sanitizeMapName(req.params.name);
-  if (!name) return res.status(400).json({ error: 'Invalid menu name' });
-  var filePath = path.join(MENUS_DIR, name + '.json');
-  if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Menu not found' });
-  try {
-    var data = fs.readFileSync(filePath, 'utf8');
-    res.type('json').send(data);
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to read menu' });
-  }
-});
-
-app.post('/api/menus/:name', function (req, res) {
-  var name = sanitizeMapName(req.params.name);
-  if (!name) return res.status(400).json({ error: 'Invalid menu name' });
-  ensureMenusDir();
-  try {
-    fs.writeFileSync(path.join(MENUS_DIR, name + '.json'), JSON.stringify(req.body, null, 2), 'utf8');
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to save menu' });
-  }
-});
-
-app.delete('/api/menus/:name', function (req, res) {
-  var name = sanitizeMapName(req.params.name);
-  if (!name) return res.status(400).json({ error: 'Invalid menu name' });
-  var filePath = path.join(MENUS_DIR, name + '.json');
-  if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Menu not found' });
-  try {
-    fs.unlinkSync(filePath);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to delete menu' });
-  }
-});
+// ── Menu REST API removed ──
+// The JSON menu layer (menuBuilder.js + menuRenderer.js + these /api/menus routes) is deleted
+// as of the fix batch (worker-5 task 057 removes the client half). The routes wrote a request
+// body verbatim to disk and the client rendered menu text via innerHTML — a stored-XSS surface.
+// Deleting the endpoint eliminates that vulnerability at the source rather than escaping around it.
+// The only HTTP consumers were menuBuilder.js and menuRenderer.js (both removed by 057), and both
+// already fell back gracefully when the endpoint was absent.
 
 // ── Sound REST API ──
 const SOUNDS_DIR = path.join(__dirname, 'sounds');
@@ -615,6 +582,23 @@ app.get('/api/rooms', (req, res) => {
 io.on('connection', (socket) => {
   let currentRoom = null;
 
+  // Error boundary for every socket handler. Socket.IO has no equivalent of Express's
+  // error middleware, so an uncaught throw in ANY handler below would crash the whole
+  // process and take down every concurrent room. Wrapping socket.on here means a throw
+  // fails that one event for that one socket and is logged — the game keeps running for
+  // everyone else. (All handlers here are synchronous; stray promises are caught by the
+  // process-level unhandledRejection guard at the bottom of this file.)
+  const _rawOn = socket.on.bind(socket);
+  socket.on = function (event, handler) {
+    return _rawOn(event, function () {
+      try {
+        return handler.apply(this, arguments);
+      } catch (err) {
+        console.error('[socket] handler for "' + event + '" threw:', err && err.stack ? err.stack : err);
+      }
+    });
+  };
+
   // Create a room and mark this socket as host
   socket.on('createRoom', (roomId, settings, ack) => {
     if (!roomId || typeof roomId !== 'string') {
@@ -670,7 +654,10 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoom);
     if (!room) return;
     if (socket.id !== room.hostId) {
-      io.to(room.hostId).emit('input', { clientId: socket.id, ...payload });
+      // Spread payload FIRST, then stamp the server-known socket.id LAST so a client cannot
+      // override its own identity by putting a clientId in the payload (host-authority spoof:
+      // a client could otherwise puppeteer another player's movement/fire/abilities).
+      io.to(room.hostId).emit('input', { ...(payload && typeof payload === 'object' ? payload : {}), clientId: socket.id });
     }
   });
 
@@ -861,6 +848,25 @@ function clampNumber(v, min, max, def) {
   if (!Number.isFinite(n)) return def;
   return Math.max(min, Math.min(max, n));
 }
+
+// Express error-handling middleware (4-arg). Registered after all routes so a throw in any
+// REST handler — or malformed JSON that express.json() rejects — returns a 500 instead of
+// bubbling out. Without this, express.json's parse errors surface as an unhandled error.
+app.use(function (err, req, res, next) {
+  console.error('[express] error handling ' + req.method + ' ' + req.path + ':', err && err.stack ? err.stack : err);
+  if (res.headersSent) return next(err);
+  res.status(err && err.status === 400 ? 400 : 500).json({ error: 'Server error' });
+});
+
+// Process-level crash guards. A single uncaught throw or rejected promise would otherwise
+// terminate the process and drop every connected player at once. Log and keep serving —
+// a LAN game server should survive one bad event, not die for the whole room.
+process.on('uncaughtException', function (err) {
+  console.error('[process] uncaughtException — kept alive:', err && err.stack ? err.stack : err);
+});
+process.on('unhandledRejection', function (reason) {
+  console.error('[process] unhandledRejection — kept alive:', reason && reason.stack ? reason.stack : reason);
+});
 
 const PORT = process.env.PORT || 3000;
 const HOST = '0.0.0.0';

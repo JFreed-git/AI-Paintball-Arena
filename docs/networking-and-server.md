@@ -54,17 +54,6 @@ Storage: `maps/`
 
 Storage: `heroes/`. Built-in heroes seeded on startup if not present.
 
-### Menus
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/menus` | List saved menu names |
-| GET | `/api/menus/:name` | Get menu config JSON |
-| POST | `/api/menus/:name` | Save menu JSON |
-| DELETE | `/api/menus/:name` | Delete a menu |
-
-Storage: `menus/`
-
 ### Sounds (Synthesis Definitions)
 
 | Method | Endpoint | Description |
