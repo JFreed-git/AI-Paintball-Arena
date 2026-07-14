@@ -26,6 +26,11 @@
     var arenaHalfL = 50; // 100m long
     var wallHeight = 3.5;
 
+    // Declare the playable bounds on the group, the same way buildArenaFromMap does, so
+    // physics.js can contain players inside the arena (see clampToArenaBounds).
+    group.userData.arenaHalfW = arenaHalfW;
+    group.userData.arenaHalfL = arenaHalfL;
+
     var wallMat = new THREE.MeshLambertMaterial({ color: 0x8B7355 });
     var coverPalette = [
       new THREE.MeshLambertMaterial({ color: 0x6B5B4F }),

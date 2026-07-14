@@ -28,6 +28,12 @@ function buildPaintballArenaSymmetric() {
   var arenaHalfL = 45; // Z extent 90
   var wallHeight = 3.5;
 
+  // Declare the playable bounds on the group, the same way buildArenaFromMap does.
+  // physics.js reads these to contain players inside the arena, and aiOpponent.js reads
+  // them for cover/flank bounds — both previously fell back to hardcoded guesses here.
+  group.userData.arenaHalfW = arenaHalfW;
+  group.userData.arenaHalfL = arenaHalfL;
+
   // Materials
   var wallMat = new THREE.MeshLambertMaterial({ color: 0x8B7355 });  // wood-brown walls
   var ringMat = new THREE.MeshBasicMaterial({ color: 0xffd700, side: THREE.DoubleSide });
