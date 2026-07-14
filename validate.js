@@ -1315,6 +1315,53 @@ var coverage = [];
 function recordCoverage(system, exercised, detail) {
   coverage.push({ system: system, exercised: !!exercised, detail: detail || '' });
 }
+// Standard 39 (worker-7's technique, leader msg-0749): the coverage question is not "what did we
+// test" but "what WORD appears in the product and in ZERO of our nets." A hardcoded universe misses
+// exactly the vocabulary we don't know we have — that is how `elimination` (a shipped third game
+// mode with its own checkEliminationWin) went unlisted in all eight human NOT-COVERED reports. So
+// DERIVE the mode list from the product and diff it against the net files: the machine finds the
+// blind spot no human report could contain, because no author knew to omit it.
+function listNetFiles() {
+  var files = [];
+  function add(dir, re) {
+    try { fs.readdirSync(dir).forEach(function (f) { if (re.test(f)) files.push(path.join(dir, f)); }); } catch (e) {}
+  }
+  add(path.join(ROOT, 'tests'), /\.js$/);
+  add(ROOT, /^test-.*\.js$/);
+  add(path.join(ROOT, 'tools'), /^verify-.*\.js$/);
+  return files;
+}
+function deriveProductModes() {
+  var modes = {};
+  var jsSrc = fs.readdirSync(ROOT)
+    .filter(function (f) { return /\.js$/.test(f) && f !== 'validate.js'; })
+    .map(function (f) { try { return fs.readFileSync(path.join(ROOT, f), 'utf8'); } catch (e) { return ''; } })
+    .join('\n');
+  // Base vocabulary, seeded from the msg-0749 absence-grep and CONFIRMED present in the product —
+  // a mode deleted from the game drops off this list because the grep stops finding its literal.
+  ['ffa', 'tdm', 'elimination', 'training'].forEach(function (c) {
+    if (new RegExp("['\"]" + c + "['\"]").test(jsSrc)) modes[c] = true;
+  });
+  // Auto-discover any mode that ships a win-condition function — this is the structural signal that
+  // surfaced `elimination`, and it will surface the NEXT unknown mode without anyone updating a list.
+  var m, re = /check([A-Z][a-zA-Z]*)Win/g;
+  while ((m = re.exec(jsSrc))) modes[m[1].toLowerCase()] = true;
+  return Object.keys(modes).sort();
+}
+function printModeAbsenceGrep() {
+  var netSrcs = listNetFiles().map(function (f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } });
+  var modes = deriveProductModes();
+  var uncovered = modes.filter(function (mode) {
+    var re = new RegExp('\\b' + mode + '\\b', 'i');
+    return !netSrcs.some(function (s) { return re.test(s); });
+  });
+  console.log('  product modes (derived): ' + modes.join(', '));
+  if (uncovered.length) {
+    console.log('  >>> MODES IN THE PRODUCT TOUCHED BY ZERO NETS: ' + uncovered.join(', '));
+    console.log('      (found by absence-grep, not by any report — the operator must play these blind)');
+  }
+}
+
 function printCoverageInventory() {
   console.log('── Coverage inventory ──');
   console.log('  A green with no inventory is a green you cannot audit.\n');
@@ -1330,6 +1377,9 @@ function printCoverageInventory() {
     console.log('\n  ⚠ ' + didnt.length + ' system(s) NOT EXERCISED — this suite is green ONLY about the exercised set above.');
     console.log('    NOT EXERCISED is not a pass; it is a question nobody asked. The frame-one crash lived here.');
   }
+  console.log('');
+  // Standard 39: derive the product's mode vocabulary and flag any mode no net touches.
+  printModeAbsenceGrep();
   console.log('');
 }
 
