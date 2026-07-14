@@ -90,8 +90,12 @@ async function startProvenServer() {
   server.stderr.on('data', d => { stderr += d; });
 
   await new Promise((resolve, reject) => {
+    // 30s, not 10s: validate.js uses a 5s deadline here and I have watched it FAIL on a
+    // box at load 37 ("Server did not start within 5s") — a red that says nothing about
+    // the code. A generous deadline costs nothing on an idle machine and stops this net
+    // from crying wolf on a busy one.
     const timer = setTimeout(() => reject(new Error(
-      'our server never announced "listening" on ' + port + '\n' + stderr)), 10000);
+      'our server never announced "listening" on ' + port + ' within 30s\n' + stderr)), 30000);
     server.stdout.on('data', d => {
       if (d.toString().includes('listening')) { clearTimeout(timer); resolve(); }
     });
@@ -133,9 +137,42 @@ async function runMatch(page, mapName, total) {
       maxPlayers: total, aiConfigs: aiConfigs, killLimit: 99, rounds: 1
     });
 
-    await new Promise(r => setTimeout(r, 6000));   // let the round start and everyone spawn
-
-    const st = window.getFFAState();
+    // WAIT FOR THE PLAYERS, NOT FOR A CLOCK.
+    //
+    // This used to be `setTimeout(6000)` — "six seconds is surely enough for everyone
+    // to spawn." That is a TIMER STANDING IN FOR THE THING WE NEED, which is the exact
+    // defect worker-2 root-caused inside validate.js (it waited on `trainingRangeActive`,
+    // a flag that goes true BEFORE the player entity exists, and lost the race ~half the
+    // time). A fixed sleep is the same mistake with a worse excuse: it is a proxy that is
+    // not even correlated with readiness, only with the wall clock.
+    //
+    // It matters here for a reason I measured rather than guessed: this crew runs ~10
+    // agents on a 10-core box and I have seen load average 37. Under that starvation a
+    // 6s sleep is not generous, it is a coin — and a spawn test that false-REDs under
+    // load would teach whoever runs it to re-run until green, which is precisely the
+    // habit that lets a real red get shrugged off.
+    //
+    // So: poll for the actual post-condition — every expected player exists AND has a
+    // position — and only give up after a deadline generous enough to survive a busy
+    // machine. Timing out is a HARD failure with a real cause, never a silent pass.
+    const DEADLINE = 30000;
+    const t0 = Date.now();
+    let st = null;
+    for (;;) {
+      st = window.getFFAState();
+      const placed = (st && st.players)
+        ? Object.keys(st.players).filter(k => {
+            const e = st.players[k];
+            const p = (e && (e.entity || e.player)) || e;
+            return p && p.position;
+          }).length
+        : 0;
+      if (placed >= total) break;
+      if (Date.now() - t0 > DEADLINE) {
+        return { timedOut: true, placed: placed, expected: total };
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
     const out = [];
     if (st && st.players) {
       Object.keys(st.players).forEach(k => {
@@ -179,7 +216,17 @@ function closestPair(players) {
     started = await startProvenServer();
     console.log('FFA spawn assignment — server on ' + started.port + ', serving this checkout (modeFFA.js verified on the wire)\n');
 
-    browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--enable-unsafe-swiftshader'] });
+    // 120s launch deadline. Puppeteer's default is 30s, and on a box running ten agents
+    // I measured load average 45 on 10 cores — at which point CHROME CANNOT BOOT in 30s
+    // and the harness dies with "Timed out waiting for the WS endpoint URL" before a
+    // single assertion of mine runs. That red says nothing whatsoever about the game.
+    // A launch deadline is not a correctness property; starving it just manufactures
+    // noise that looks like a finding.
+    browser = await puppeteer.launch({
+      headless: 'new',
+      args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
+      timeout: 120000
+    });
     const page = await browser.newPage();
 
     // Anything the game shouts is evidence. Case B turns on whether failing to seat
@@ -195,6 +242,12 @@ function closestPair(players) {
     console.log('CASE A — ' + PLAYERS + ' players on ' + MAP + ' (needs >= ' + PLAYERS + ' spawns; task 060)');
     loud.length = 0;
     const a = await runMatch(page, MAP, PLAYERS);
+    if (a.timedOut) {
+      throw new Error('only ' + a.placed + ' of ' + a.expected + ' players were placed within 30s. ' +
+        'Either the match never started, or the box is too loaded to seat them — check the load average ' +
+        'before believing this is a game bug. This is a HARD failure: the test refuses to report on a ' +
+        'match that never fully started.');
+    }
 
     if (a.players.length !== PLAYERS) {
       fail('expected ' + PLAYERS + ' players in the match, got ' + a.players.length);
@@ -258,6 +311,15 @@ function closestPair(players) {
     console.log('\nCASE B — overflow: ' + OVERFLOW_PLAYERS + ' players, map seats ' + (a.mapSpawnCount) + ' (task 059)');
     loud.length = 0;
     const b = await runMatch(page, MAP, OVERFLOW_PLAYERS);
+    if (b.timedOut) {
+      // Case B EXPECTS the engine to struggle to seat everyone — but "could not seat
+      // them" must still mean "the allocator refused", not "the box was too slow".
+      // Refusing to distinguish those would make this the flaky net I just warned
+      // the crew about.
+      throw new Error('only ' + b.placed + ' of ' + b.expected + ' players were placed within 30s in the ' +
+        'overflow case. That is not the same as the allocator refusing to seat them — it is the harness ' +
+        'failing to observe. Check machine load before reading this as a game bug.');
+    }
     const bcp = closestPair(b.players);
     const stacked = b.players.length > 1 && bcp.dist < MIN_SEPARATION;
     const complained = loud.some(m => /spawn/i.test(m));
