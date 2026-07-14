@@ -1,31 +1,70 @@
-# ☠️☠️ READ THIS BEFORE YOU MERGE ANYTHING — `worker-3/task-087-rail @ 27482e7` IS A TRAP
+# ✅ 087 IS COMPLETE. Merge `worker-3/task-087-rail` — RESOLVE THE REF, do not retype a SHA.
 
-**Its commit subject reads like a completed fix. It is a HALF-fix, and merging it puts EVERY SPAWN BACK
-AT THE WALL — with all the gates green.**
+*(At the tip as this was written: `102977c`. **That is a photograph. Resolve the branch instead** — this
+file has already been wrong once for exactly this reason; see the retraction below.)*
 
+**Verified against the product, with a control, at shutdown:**
 ```
-27482e7  "fix(087): modeFFA asks mapSchema for the facing unit instead of guessing it"
-         the rail now DELEGATES to spawnFacingRadians()   -> treats the value as DEGREES
-         the maps on that commit STILL HOLD RADIANS       -> 3.526 rad stored
-         result: spawnFacingRadians(3.526) = 3.5 degrees  = THE ORIGINAL WALL DIRECTION
-```
-
-**The other half of the fix — the 5 maps re-authored into degrees — was NEVER COMMITTED.** worker-3 was
-still editing when the session ended. **It exists ONLY as a patch:**
-
-```
-~/AI-Paintball-Arena-handover-2026-07-14/UNCOMMITTED-worker-3-DEGREES-maps+gate.patch
-   VERIFIED: applies cleanly at 27482e7, and reconstructs the fix (maps -> 242.017 deg,
-   gate + rail both ask spawnFacingRadians). Tested in a throwaway worktree, not assumed.
-plus: convert-spawn-facing-to-degrees.js, verify-facing-unit-seam.js
+maps re-authored to DEGREES     Quadrants: 242.017, 331.972, 61.994    ✅
+modeFFA asks the boundary       spawnFacingRadians  x5                 ✅
+verify-spawn-facing.js          asks the boundary   x7                 ✅   (was 0 — a circular oracle)
+verify-spawn-facing-rail.js     asks the boundary   x5                 ✅
+new net: tools/verify-facing-unit-seam.js  (270 lines) — tests the seam itself
+CONTROL: at the earlier commit 27482e7 all of the above read 0 / radians, so the greps above
+         can tell the two apart. The green is a measurement, not a pattern that matches anything.
 ```
 
-**DO THIS FIRST: apply that patch onto `27482e7` and commit it. Only then is 087 in a mergeable state.**
-The reviewer independently verified the patched state is correct (units agree AND the aim is preserved).
+**⚠️ NOT VERIFIED: nobody ran the suite.** A Chrome/Dock freeze was in force (see §1). **Fix the harness,
+then run it.** The units are proven by static reading and by the reviewer's pure-node check; the *game*
+has not been booted since the change.
 
-> **Why this is the most dangerous thing in the repo:** the commit *looks* finished, the gates go *green*
-> (they share the defect — Std 111), and the bug it reintroduces is the ORIGINAL bug the operator reported.
-> **A next-session reviewer would merge it in good faith and ship the exact defect we spent two days on.**
+
+## 🔒 THE MERGE RULE FOR 087 — **BOTH GREENS, OR IT DOES NOT MERGE**
+
+```
+tools/verify-spawn-facing.js            the AIM         must be GREEN
+reviews/task-087-facing-unit-seam.js    the INTERPRETER must be GREEN
+```
+**EITHER ONE ALONE PASSES THE STATE WHERE EVERY SPAWN FACES A WALL.** Measured with a control at
+shutdown: the unit-seam gate returns **exit 0 at the half-fix commit `27482e7`** (maps still radians,
+game aims at 0.074 rad = the wall). **That is not a bug in the gate — it declares its own scope and
+names the gate that covers the rest.** It is a bug in trusting one green.
+
+**Precisely which half is unverified — the two gates are not in the same state (reviewer):**
+
+```
+INTERPRETER  reviews/task-087-facing-unit-seam.js   ✅ RUN. It is a STATIC SOURCE CHECK — it never
+             needs the game, so the Chrome freeze does not touch it. Proven as a THREE-WAY
+             discriminator on the MERGED tree, exit codes read with no pipe:
+                pre-087 (no facing anywhere, every spawn at a wall) -> exit 1 RED
+                d995a88 (radians — the real seam)                   -> exit 1 RED
+                102977c (worker-3's fix), MERGED                    -> exit 0 GREEN
+             Re-run it if you like (`node .agent-hub/reviews/task-087-facing-unit-seam.js`, ~200ms,
+             no browser, no server) — but it is NOT the thing blocking the merge.
+
+AIM          tools/verify-spawn-facing.js           ⬜ UNRUN. Needs Chrome + a server. THIS is the
+             one the freeze blocked, and THIS is the only thing standing between 102977c and merge.
+```
+**So it is not "neither gate has been run." It is: the interpreter is GREEN and the AIM is UNRUN.**
+*Saying "neither" understates what is verified and points the next session at the wrong half — and a
+verification step that misfires teaches the reader to ignore the next one (Std 110).*
+
+**Fix the harness (§1), run the AIM gate, and merge only if BOTH are green.**
+
+## 🔻 RETRACTED — and left visible on purpose
+
+**An earlier version of this section said `27482e7` IS THE BRANCH TIP AND IT IS A TRAP. That was true when
+written and became false twenty minutes later**, when worker-3 committed the other half. `27482e7` is now
+an **ancestor**, not the tip.
+
+**The leader photographed a SHA and wrote it into the most important document in the repo — ninety minutes
+after telling the reviewer "resolve the ref, don't retype it."** A next session reading the old warning
+would have hunted a danger that no longer existed, and distrusted a branch that is now correct.
+
+> **A SHA in a document is a photograph of a moving thing. Name the BRANCH; let the reader resolve it.**
+> *(The trap it warned about was real: `27482e7` converts the rail to degrees while the maps still hold
+> radians — merging THAT commit alone puts every spawn back at the wall with the gates green. It is
+> ancestry now, so a normal merge of the branch is safe. Do not cherry-pick it.)*
 
 ---
 
