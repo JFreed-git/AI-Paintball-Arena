@@ -11,9 +11,9 @@
       {
         "id": "spawn_1",
         "position": [
-          -32,
           0,
-          -41.5
+          0,
+          -5
         ],
         "team": 0
       }
@@ -85,7 +85,80 @@
       ]
     }
   ],
-  "trainingTargets": [],
+  "trainingTargets": [
+    {
+      "id": "tgt_1",
+      "position": [
+        -26,
+        0,
+        -25
+      ]
+    },
+    {
+      "id": "tgt_2",
+      "position": [
+        -26,
+        0,
+        -35
+      ]
+    },
+    {
+      "id": "tgt_3",
+      "position": [
+        -26,
+        0,
+        -45
+      ]
+    },
+    {
+      "id": "tgt_4",
+      "position": [
+        0,
+        0,
+        -25
+      ]
+    },
+    {
+      "id": "tgt_5",
+      "position": [
+        0,
+        0,
+        -35
+      ]
+    },
+    {
+      "id": "tgt_6",
+      "position": [
+        0,
+        0,
+        -45
+      ]
+    },
+    {
+      "id": "tgt_7",
+      "position": [
+        26,
+        0,
+        -25
+      ]
+    },
+    {
+      "id": "tgt_8",
+      "position": [
+        26,
+        0,
+        -35
+      ]
+    },
+    {
+      "id": "tgt_9",
+      "position": [
+        26,
+        0,
+        -45
+      ]
+    }
+  ],
   "trainingBots": [
     {
       "id": "bot_1",
