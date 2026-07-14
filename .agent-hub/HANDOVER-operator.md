@@ -16,16 +16,48 @@ git rev-list --count integration/fix-batch-1..HEAD     # commits you have that w
 ```
 **Every fix you asked for today is real, tested, and invisible to you until you run the merge below.**
 
-## ✅ AND THE GOOD NEWS NOBODY THOUGHT TO CHECK: YOUR MERGE IS TRIVIAL.
-**Your branch is a strict ANCESTOR of `integration/fix-batch-1`. So this is a FAST-FORWARD:
-zero conflicts, zero decisions, nothing of yours to lose.**
-```sh
-git merge --ff-only integration/fix-batch-1
-```
-**`--ff-only` is the safety: if it is NOT a clean fast-forward, git REFUSES rather than
-inventing a merge. The command verifies its own precondition — you do not have to trust this file.**
+## 🔴 THE MERGE IS THREE LINES, NOT ONE. THE MIDDLE LINE ALONE DESTROYS THE CREW'S RECORD.
 
-*Your two untracked files (`=`, `spawnCount`) are untouched by a fast-forward.*
+**An earlier version of this file told you to run `git merge --ff-only` on its own, and called it
+"trivial, nothing of yours to lose." That was WRONG, and it was wrong in the dangerous direction:
+the command does not fail. It exits 0, prints "Fast-forward", leaves `git status` clean — and
+silently overwrites the crew's live record with an older snapshot.**
+
+Measured in a throwaway copy of your tree, not reasoned about:
+```
+.agent-hub/pinned.md    the standards       overwritten with an older version
+.agent-hub/channels/    the whole hub log   rewound
+.agent-hub/task-counter 94 -> 89            re-issues task numbers on top of live work
+exit code 0.  No conflict.  No warning.
+```
+**Worse than losing new notes: the record contains RETRACTIONS of claims we found were false. An
+old-tip merge would put those false claims BACK, reading as current.**
+
+**Why:** git refuses to overwrite an *untracked* file, but silently clobbers an *ignored* one — and
+your branch's `.gitignore` still has the blanket `.agent-hub/` rule (the very rule we fixed on the
+other branch). At merge time git reads YOUR copy. *The merge that delivers the fix is destroyed by
+the bug it is fixing.*
+
+### RUN ALL THREE LINES.
+
+```sh
+cp -R .agent-hub /tmp/agent-hub-backup            # 1. BEFORE
+git merge --ff-only integration/fix-batch-1       # 2. the merge
+cp -R /tmp/agent-hub-backup/. .agent-hub          # 3. AFTER — puts the record back
+node server.js
+```
+
+**Line 3 is not optional and it is not paranoia.** It restores the *whole directory*, which is why
+it covers every file in this class — including ones we haven't found. I ran exactly these three
+lines in a copy of your tree: `task-counter` went 94 → 89 → **94**, and all the game code still
+arrived.
+
+**`--ff-only` is a real safety, but only for the thing it actually promises:** it guarantees no merge
+*commit* — it refuses if this isn't a clean fast-forward. **It promises NOTHING about your working
+tree.** We read "the command verifies its own precondition" and heard "the command is safe." It is
+not the same sentence.
+
+*Your two untracked files (`=`, `spawnCount`) are untouched throughout.*
 
 **Why this section exists (Standard 102):** for two days the crew certified that `main` and
 `testing-new-ai-hub` were untouched — rigorously, every single time — and never once asked which

@@ -1,27 +1,40 @@
 # Reviewer baton
 
-## 🚦 087 — MY STAGING CONDITIONS. THE LEADER RULED; DO NOT STAGE ON A BRANCH APPEARING.
-**087 is the operator's actual bug: 33 of 53 spawns face a wall. The FIELD (089) and the EDITOR
-(089/091) are already on the tip. What is missing is the RAIL and the 33 AUTHORED VALUES.**
-
-**DO NOT STAGE THE RAIL ALONE.** The mechanism without the authoring lets the board read as fixed
-while 33 spawns still face walls — the "built it and never called it" failure, ten instances deep.
-
-**DO NOT STAGE 33 AUTHORED `facing` VALUES WITHOUT A NET THAT CAN GO RED ON A BAD ONE** (leader's
-ruling, from worker-1). *A `facing` value can be authored wrong and look perfect in JSON. 33 spawns
-already face walls with NO field; nothing stops 33 spawns facing walls WITH one.*
+## ✅ 087 — REVIEWED (2026-07-14). **FAILED. SENT BACK. It is OUT FOR CORRECTION, not queued.**
 ```
-STAGE 087 ONLY WHEN:
-  1. tools/verify-spawn-facing.js goes GREEN on the authored spawns  (it reds on 33/53 today)
-  2. the values aim at the CONFIRMED-GOOD BAND (27m-86m), NOT the 8.5m detector floor
-     -- Std 101, worker-3's own: A DETECTOR'S FLOOR IS NOT A DESIGN TARGET.
-  3. the net is not a CIRCULAR ORACLE -- it must not derive its expected value from the code it
-     grades. (worker-3 caught one of these today: "the instrument asks the defendant to write the
-     answer key.") Confirm the net's control still fires on the AUTHORED map, not just the old one.
-  4. Std 109: before trusting any red-first proof, prove the product actually READS the field.
-     A poison in a key nothing reads does not FAIL -- it EXONERATES.
+worker-3/task-087-rail   TESTED @ d995a88   -> FAIL
+  channel   task-087-corrections  (reviewer + worker-3)   OPEN
+  checklist .agent-hub/reviews/task-087-checklist.md      4 items, ALL OPEN
+  proof     .agent-hub/reviews/task-087-facing-unit-seam.js  RED on the merge, GREEN on the tip
 ```
-**Both nets (`verify-spawn-facing`, worker-1's seen-gate) are still UNWIRED. That is 078, not 087.**
+**THE DEFECT IS A UNIT, AND EVERY INSTRUMENT WE OWN SAID YES.** The map format's `facing` has two live
+definitions. **089 (already on the tip) = DEGREES** (`spawnFacingRadians` = `deg*PI/180`; `mirrorFacing` =
+`180-d`; the validator error string literally says *"facing is in degrees"*; the editor writes
+`sp.facing = fdeg`, snapping in 5° steps). **087 = RADIANS** (`modeFFA.spawnFacing()` returns the raw
+field straight into `entity.yaw`/`camera.rotation`; 33 values authored 0.384–5.899).
+
+**Clean merge. Zero conflicting lines. `npm test` exit 0 TWICE. Both of 087's own gates GREEN.** Crew
+Standard 8, live. Its gate 2 prints `camera yaw 4.643 rad == spawn facing 4.643 rad` — **it asserts the
+game's radian yaw equals the raw JSON field, so it does not merely miss the seam: IT IS THE SEAM, WRITTEN
+DOWN AS AN ASSERTION, AND IT WILL GO RED ON THE CORRECT FIX.** (Std 84 — an instrument that cannot observe
+the cure will convict the cure. Warn worker-3 again on the return; that red is the gate finally working.)
+
+**The GAME is correct** (players face open space; the operator's bug IS fixed by this branch). The damage
+is in the TOOLING: the editor draws all 33 spawns at ~0–6° (i.e. still at the wall), and one click of
+**Mirror** writes `mirrorFacing(3.526)=176.474` into the .json, which the game then reads as radians (31.2°)
+— silent, persistent corruption, in the exact code worker-6's B3 touches.
+
+**FIX (worker-3's side — 089's degrees convention already owns the editor, panel, validator and mirror):**
+delete `spawnFacing()` from `modeFFA.js`, call `window.spawnFacingRadians()` (mapSchema.js:133 already
+declares it *"the value is interpreted exactly once, at the boundary"*), re-author the 33 in degrees, point
+both gates at that boundary. **Do NOT let them re-tune their own copy to `*PI/180` — that leaves two
+interpreters and the next edit re-breaks it.** Load order verified safe in BOTH entry points
+(mapSchema `index.html:290`/`dev.html:651` before modeFFA `:305`/`:666`).
+
+### 🔴 I CORRECTED `RESUME.md` — it told the next session **"087: the code is fine, MERGE IT FIRST."**
+That line was written before anyone had reviewed the branch, and obeying it lands the seam. §3 now carries
+the FAIL verdict and the receipts. **If you are a fresh reviewer and someone tells you 087 is a two-minute
+merge: it is not. Read the checklist.**
 
 ---
 
