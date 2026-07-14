@@ -474,6 +474,20 @@ worker-8/task-070   ac27e25   HELD ON PURPOSE — touches validate.js (the thing
 worker-8/task-084   (== tip)  A FRESH BRANCH AT THE TIP. No work on it. Not queued.
 worker-6/task-075   28a4255   HELD — written, NEVER EXECUTED. Run it before staging.
 worker-7/task-071   534c16f   OUT FOR CORRECTION (item 1, open since round 1). See below.
+                              KEEP. 13 unique patches vs the tip. This is the live 071 harness.
+worker-7/task-071-hardening
+                    54ebf3f   REBASE LEFTOVER — inert, and DO NOT MERGE (it is not queued).
+                              MEASURED, both ways, because the two answers LOOK contradictory:
+                                git cherry worker-7/task-071 <it>     -> 0 unique PATCHES
+                                git rev-list <it> --not tip task-071  -> 11 unreachable COMMITS
+                              BOTH ARE TRUE. Same patch content, different SHAs — rebase dupes.
+                              So a delete is PATCH-lossless (worker-7 is right) but would orphan
+                              11 citable SHAs. I declined the delete during the operator's freeze:
+                              zero upside, and the DEAD list already solves the only real problem
+                              (a name-keyed scan chasing `task-071-*`). @leader's call, not mine.
+                              >> "0 unique patches" does NOT mean "no commits". If you read it that
+                              >> way you will think deleting is free of consequences. It is free of
+                              >> CONTENT loss. That is a narrower claim and it is the true one.
 ```
 
 ## OUT FOR CORRECTION — checklists on disk, channels OPEN
