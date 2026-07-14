@@ -471,7 +471,17 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
   // actually reached — and deliberately NOT at startup and NOT in the catch below. A net that was
   // BLOCKED (exit 2) never asked its questions, so it must declare NOTHING: claiming coverage you
   // did not achieve is the same lie as a green that tested nothing, just wearing a nicer hat.
-  console.log('COVERAGE MODES=[training] ROLES=[host] HEROES=[slicer,brawler,mage,dronePilot] MAPS=[training-range] NET=[dash-sweep,grapple-sweep,teleport-destination-validation,drone-sweep,mover-seam,player-y-invariant,non-player-grapple-refusal]');
+  // MODES=[ffa], not [training]. The Training Range is NOT a mode — it is a LOCAL FFA SESSION with
+  // practice targets bolted on: startTrainingRange -> startLocalFFA -> startLocalFFASession, and
+  // state.mode literally resolves to 'ffa' (modeFFA.js:768). getTrainingRangeState() RETURNS
+  // getFFAState(). Declaring MODES=[training] would have made the aggregator print
+  // "MODES NOT EXERCISED: ffa" under a green — a FALSE gap, sending someone hunting coverage that
+  // already exists. A coverage gate that under-reports lies exactly as loudly as one that over-reports.
+  //
+  // ROLES=[] because these nets open NO SOCKET AT ALL. startLocalFFA has no networking; there is no
+  // host to be. The networked path (startFFAHost + remote peers) is genuinely unexercised, and an
+  // empty ROLES is what says so.
+  console.log('COVERAGE MODES=[ffa] ROLES=[] HEROES=[slicer,brawler,mage,dronePilot] MAPS=[training-range] NET=[dash-sweep,grapple-sweep,teleport-destination-validation,drone-sweep,mover-seam,player-y-invariant,non-player-grapple-refusal]');
   process.exit(failures === 0 ? 0 : 1);
 })().catch(function (err) {
   // EXIT 2 = COULD NOT FINISH. Never 1.
