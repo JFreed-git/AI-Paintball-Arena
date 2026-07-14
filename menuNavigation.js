@@ -86,11 +86,14 @@ function bindUI() {
     fovInput.value = String(Math.round(fov));
     fovValue.textContent = String(Math.round(fov));
 
-    // Apply to camera
+    // Apply to camera. setDefaultFOV tells crosshair.js (which owns ADS zoom) what the
+    // player's BASE fov is — without it, ADS/resetScopeADS snaps the camera back to a
+    // hardcoded 75 on every round start and this setting silently does nothing.
     if (typeof camera !== 'undefined' && camera && camera.isPerspectiveCamera) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
+    if (typeof window.setDefaultFOV === 'function') window.setDefaultFOV(fov);
 
     fovInput.addEventListener('input', () => {
       const newFov = Math.min(110, Math.max(50, parseFloat(fovInput.value) || 75));
@@ -99,6 +102,7 @@ function bindUI() {
         camera.fov = newFov;
         camera.updateProjectionMatrix();
       }
+      if (typeof window.setDefaultFOV === 'function') window.setDefaultFOV(newFov);
       try { localStorage.setItem('fov', String(newFov)); } catch (e) { console.warn('menuNavigation: failed to save fov to localStorage', e); }
     });
   }
@@ -1536,7 +1540,15 @@ window.toggleSettingsOverlay = function () {
     if (typeof window.applyResolvedKeymap === 'function') window.applyResolvedKeymap(currentHero);
     // Re-request pointer lock to resume gameplay
     var canvas = document.querySelector('canvas');
-    if (canvas) canvas.requestPointerLock();
+    // Route through the single acquirer, which REFUSES when input should not be live.
+    // A raw canvas.requestPointerLock() grabbed the cursor without asking whether gameplay
+    // was resumable — that is what completed the hero-select lockout: ESC over the hero grid
+    // opened Settings, and Resume then stole the pointer so no hero card could be clicked.
+    if (typeof window.requestGameplayPointerLock === 'function') {
+      window.requestGameplayPointerLock();
+    } else if (canvas) {
+      canvas.requestPointerLock();
+    }
   } else {
     // Open settings, pause input
     overlay.classList.remove('hidden');
@@ -2605,6 +2617,11 @@ function _chHandleChange(key, value) {
     if (overlay) overlay.classList.add('hidden');
 
     var canvas = document.querySelector('canvas');
-    if (canvas) canvas.requestPointerLock();
+    // Single acquirer — see the note at the Resume path above.
+    if (typeof window.requestGameplayPointerLock === 'function') {
+      window.requestGameplayPointerLock();
+    } else if (canvas) {
+      canvas.requestPointerLock();
+    }
   });
 })();

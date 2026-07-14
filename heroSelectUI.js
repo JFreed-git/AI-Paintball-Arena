@@ -49,8 +49,15 @@
   var _preRoundHasSelected = false;
   var _preRoundCallbacks = null;
 
-  // Key binding display map
-  var _keyLabels = { ability1: 'Q', ability2: 'E', ability3: 'F', ability4: 'C', secondaryDown: 'RMB' };
+  /**
+   * Hero-card key labels come from the live keymap (input.js). No hardcoded { ability1:
+   * 'Q', ... } map here on purpose — see the note in hud.js keyLabelFor(). A plausible
+   * default map is the thing that gets copied and goes stale; '--' is honest.
+   */
+  function keyLabelFor(action) {
+    if (typeof window.getKeyLabelForAction !== 'function') return '--';
+    return window.getKeyLabelForAction(action) || '--';
+  }
 
   /**
    * Convert camelCase id to Title Case with spaces.
@@ -81,7 +88,7 @@
       var icons = window.ABILITY_ICONS || {};
       for (var j = 0; j < hero.abilities.length; j++) {
         var ab = hero.abilities[j];
-        var keyLabel = _keyLabels[ab.key] || ab.key || '?';
+        var keyLabel = keyLabelFor(ab.key);
         var cdSec = ab.cooldownMs ? Math.round(ab.cooldownMs / 1000) + 's' : '';
         var iconKey = ab.icon || ab.id;
         var iconHtml = '';
@@ -128,6 +135,7 @@
           handlePreRoundCardClick(hero.id);
         } else if (typeof window._ffaRespawnHeroCallback === 'function') {
           _currentHeroId = hero.id;
+          applyHeroKeymap(hero.id);
           updateCardSelection();
           closeHeroSelect();
           window._ffaRespawnHeroCallback(hero.id);
@@ -195,10 +203,10 @@
     var overlay = document.getElementById('heroSelectOverlay');
     if (overlay) overlay.classList.add('hidden');
     if (window._splitViewMode) return; // parent overlay owns pointer lock
-    // Re-lock pointer
-    if (typeof renderer !== 'undefined' && renderer && renderer.domElement && renderer.domElement.requestPointerLock) {
-      renderer.domElement.requestPointerLock();
-    }
+    // Re-lock pointer through the single owner in input.js — it refuses when no match is
+    // running or another overlay is up, which is what stopped the cursor being captured
+    // on the main menu during mode teardown.
+    if (typeof window.requestGameplayPointerLock === 'function') window.requestGameplayPointerLock();
   }
 
   function toggleHeroSelect() {
@@ -211,10 +219,20 @@
 
   // ── Pre-round hero select mode ──
 
+  /**
+   * Install the hero's Tier-3 keymap. Previously only selectHero() (the TRAINING-only
+   * path) did this, so per-hero keybinds — a documented feature — silently never applied
+   * in FFA, the mode people actually play.
+   */
+  function applyHeroKeymap(heroId) {
+    if (typeof window.applyResolvedKeymap === 'function') window.applyResolvedKeymap(heroId);
+  }
+
   function handlePreRoundCardClick(heroId) {
     if (_preRoundLockedIn) return;
     _currentHeroId = heroId;
     _preRoundHasSelected = true;
+    applyHeroKeymap(heroId);
     updateCardSelection();
 
     // Show checkmark on selected card, but keep all cards clickable
@@ -298,6 +316,7 @@
         _preRoundTimerRef = null;
         if (!_preRoundLockedIn) {
           _preRoundLockedIn = true;
+          applyHeroKeymap(_currentHeroId);
           if (_preRoundCallbacks && typeof _preRoundCallbacks.onLockIn === 'function') {
             _preRoundCallbacks.onLockIn(_currentHeroId);
           }
@@ -317,6 +336,7 @@
       clearInterval(_preRoundTimerRef);
       _preRoundTimerRef = null;
     }
+    applyHeroKeymap(_currentHeroId); // covers the never-clicked-a-card case (default hero)
     if (_preRoundCallbacks && typeof _preRoundCallbacks.onLockIn === 'function') {
       _preRoundCallbacks.onLockIn(_currentHeroId);
     }
@@ -353,10 +373,10 @@
       return; // skip pointer lock — parent overlay owns it
     }
 
-    // Re-lock pointer
-    if (typeof renderer !== 'undefined' && renderer && renderer.domElement && renderer.domElement.requestPointerLock) {
-      renderer.domElement.requestPointerLock();
-    }
+    // Re-lock pointer through the single owner in input.js — it refuses when no match is
+    // running or another overlay is up, which is what stopped the cursor being captured
+    // on the main menu during mode teardown.
+    if (typeof window.requestGameplayPointerLock === 'function') window.requestGameplayPointerLock();
   };
 
   /**
@@ -369,7 +389,11 @@
 
   // Listen for 'H' key (training range + FFA respawn hero change)
   document.addEventListener('keydown', function (e) {
-    if (e.code !== 'KeyH' || window.devConsoleOpen) return;
+    if (e.code !== 'KeyH' || e.repeat || window.devConsoleOpen) return;
+    // Don't hijack H while the editor, split-view, or the settings overlay owns the keyboard —
+    // pressing H mid-keybind-capture used to both rebind the key AND toggle hero select.
+    if (window.editorActive || window._splitViewMode) return;
+    if (typeof window.isSettingsOpen === 'function' && window.isSettingsOpen()) return;
     if (window.trainingRangeActive) {
       e.preventDefault();
       toggleHeroSelect();

@@ -167,7 +167,22 @@
 
   // ========== Ability HUD ==========
 
-  var KEY_LABELS = { ability1: 'Q', ability2: 'E', ability3: 'F', ability4: 'C', secondaryDown: 'RMB' };
+  /**
+   * The key label ALWAYS comes from the live keymap (input.js). Never hardcode 'Q' here.
+   *
+   * There is deliberately no { ability1: 'Q', ... } fallback map. A hardcoded map is how
+   * this bug existed in the first place — the same literal was copied into five files, and
+   * every copy went stale the moment a player rebound anything, leaving the HUD telling
+   * them to press a key that does nothing. A plausible-looking default map sitting here
+   * would just get copied again by the next person who needs a label.
+   *
+   * If input.js somehow isn't loaded, show '--' rather than inventing a key. Saying
+   * "I don't know" is strictly better than confidently naming the wrong key.
+   */
+  function keyLabelFor(action) {
+    if (typeof window.getKeyLabelForAction !== 'function') return '--';
+    return window.getKeyLabelForAction(action) || '--';
+  }
 
   /**
    * Update ability cooldown HUD slots.
@@ -213,7 +228,7 @@
       var keyLabel = el.querySelector('.key-label');
       var cdOverlay = el.querySelector('.cooldown-overlay');
 
-      keyLabel.textContent = KEY_LABELS[state.key] || state.key;
+      if (keyLabel) keyLabel.textContent = keyLabelFor(state.key);
 
       // Set icon from registry (look up by icon override, then by ability id)
       var iconKey = state.icon || state.id;

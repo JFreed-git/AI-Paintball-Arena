@@ -4,6 +4,72 @@ Consult this doc when working on: keyboard/mouse input, keybindings, settings ov
 
 ## Input System (`input.js`)
 
+### Input Ownership — the three singletons
+
+`input.js` owns three things, and **nothing else may duplicate them**. Before this existed,
+every overlay assembled its own combination of ~8 loose booleans to decide whether input
+should apply, none of them agreed, and the result was a family of stuck-key and
+pointer-lock bugs (see task 058).
+
+| API | Owns | Use it when |
+|-----|------|-------------|
+| `isGameplayInputLive()` | *"Should input drive the player right now?"* | Any tick, overlay, or handler deciding whether to act on input. **Do not invent another boolean.** |
+| `resetInputState()` | The only way to flush held input | Any time input could be stranded: overlay open, mode exit, death, focus loss |
+| `setGameplayInputBlocked(reason, blocked)` | The block registry `isGameplayInputLive()` consults | Opening/closing an overlay. Blocking also flushes held input, so a key down at open-time cannot latch |
+| `requestGameplayPointerLock()` | The only pointer-lock acquirer | Any time you want the cursor back. It refuses when no match is running |
+
+**These are assigned to `window` explicitly, and must stay that way.** `input.js` is the only
+file in the project not wrapped in an IIFE, so a top-level `function foo()` lands on `window`
+by accident. Their callers live in *other* files (`menuNavigation.js`, `heroSelectUI.js`) and
+every call is guarded with `typeof window.foo === 'function'` — so if this file is ever wrapped
+and the exports are left implicit, the guards shrug, **the settings overlay silently stops
+blocking input, and nothing throws.** `test-input.js` loads an IIFE-wrapped copy and asserts
+each name is still reachable; that test is the tripwire.
+
+An overlay blocks input; it does **not** pause the world. The mode tick keeps running, so bots
+still act while the settings menu is open. Input goes neutral — the game does not stop.
+
+There is no "resume on close": opening an overlay *flushes* held input on purpose, so a key
+held across it must be pressed again. Flushing and resuming are mutually exclusive and the
+flush is the one that prevents latched keys.
+
+`isGameplayInputLive()` returns true only while a mode is active **and** nothing is
+blocking: settings overlay, hero select, dev console, round transition, editor, or an
+explicit block. Overlays that aren't covered by those flags register themselves with
+`setGameplayInputBlocked(reason, bool)` — which also flushes held input, so a key held as
+the overlay opens can't latch on.
+
+Keyboard input is gated at the source (`onGlobalKeyDown` early-returns when input isn't
+live), so an open overlay cannot move or fire the player. **Key-up is deliberately never
+gated** — a key-up can only ever *clear* state, and refusing to process it is exactly how
+keys latch.
+
+### ESC has one owner
+
+ESC reaches the game through **two** entry points and you don't get to pick which:
+the `Escape` keydown, and `pointerlockchange` (because the browser exits pointer lock on
+Escape itself). Both funnel into `handleEscapeRequest()`, so the behaviour is identical
+either way. **ESC pauses into the settings overlay; it never leaves the match.** With no
+match running it does nothing.
+
+(For the record: Chrome *does* deliver the Escape keydown, and it arrives *before* the
+unlock event — verified in a real browser. The two paths are unified anyway, so the
+behaviour no longer depends on that ordering holding.)
+
+### Field of View has one owner
+
+`camera.fov` is the player's setting, owned by `menuNavigation.js`, which pushes it to
+`crosshair.js` via `window.setDefaultFOV(fov)`. **ADS only ever applies a zoom on top of
+that base** — it must never treat a hardcoded value as the default, or the FOV slider
+silently stops working.
+
+### Key labels come from the keymap
+
+Never hardcode `'Q'` for ability 1. Ask `window.getKeyLabelForAction(action)`, which
+reverse-looks-up the live keymap and returns `'--'` when the action is unbound. The HUD
+(`hud.js`) and the hero cards (`heroSelectUI.js`) both use it, so a rebound ability shows
+its real key instead of telling the player to press a key that does nothing.
+
 ### Default Keybindings
 
 | Key | Action | Type |
@@ -41,7 +107,25 @@ Tier 3: keymap_[heroId]         (localStorage — per-hero overrides)
 
 Both Tier 2 and 3 are **sparse delta objects** — they only store keys the user changed. A `null` value means "remove this default key." Resolution: deep-copy defaults → merge global deltas → merge hero deltas.
 
+**The sparse-delta contract is load-bearing.** Never write a fully-resolved keymap into a
+delta slot — it would pin that hero's bindings against every future global override. A
+corrupt or absent delta degrades to `{}` (note that `JSON.parse('null')` *succeeds*, so a
+try/catch alone is not enough — the parsed value must be checked for being a non-null,
+non-array object).
+
 Key API functions: `resolveKeymap(heroId)`, `applyResolvedKeymap(heroId)`, `loadGlobalKeymap()`, `saveGlobalKeymap()`, `loadHeroKeymapOverrides(heroId)`, `saveHeroKeymapOverrides()`, `setGlobalKeyBinding()`, `setHeroKeyBinding()`, `resetGlobalKeymap()`, `resetHeroKeymap()`. All exposed on `window` — see `input.js` for the full API.
+
+`applyResolvedKeymap()` flushes input state, because rebinding a key *while it is held*
+would otherwise latch that action on forever. All hero-select paths call it (training,
+FFA pre-round, and FFA respawn swap) — per-hero keybinds used to apply only in training.
+
+**Rebinding releases by action, not by key code.** An action can hold more than one key
+(sprint ships on both shift keys), so rebinding it must release *all* of them, or the
+extras stay bound but invisible in the editor.
+
+> A previous flat keymap API (`setKeyBinding`, `resetKeymap`, `loadKeymapForHero`,
+> `saveKeymapForHero`, `getDefaultKeymap`) was **deleted** in task 058 — it was superseded
+> by the three tiers above and had no callers. Don't reintroduce it.
 
 ### Interactive Keybind Editor
 
@@ -132,7 +216,7 @@ Weapon scope config lives in each hero's JSON under `weapon.scope` with fields: 
 
 ### Mana Bar
 
-`window.updateManaHUD(mana, maxMana)` shows/updates the mana bar; pass null to hide. DOM: `#manaBarContainer` > `#manaBar` > `#manaFill` + `#manaText`. Shown only for heroes with a mana system.
+`window.updateManaHUD(mana, maxMana)` shows/updates the mana bar; pass null to hide. DOM: `#manaBarContainer` > (`#manaBar` > `#manaFill`) + `#manaText` — note `#manaText` is a *sibling* of `#manaBar`, not a child. Shown only for heroes with a mana system.
 
 ### Ability HUD
 
@@ -166,9 +250,13 @@ Renders menu DOM from JSON config objects. `loadCustomMenus()` fetches saved men
 
 ### Settings Overlay
 
-ESC during gameplay opens `#settingsOverlay` instead of immediately exiting. Managed by `modeFFA.js`:
+ESC during gameplay opens `#settingsOverlay` instead of exiting the match. Owned by
+**`menuNavigation.js`** (NOT `modeFFA.js`, which has no reference to it):
 - `toggleSettingsOverlay()` — toggle visibility, release/reacquire pointer lock
 - `isSettingsOpen()` — check state
+
+`input.js` only *dispatches* ESC to it (see **ESC has one owner** above) and treats it as a
+blocker in `isGameplayInputLive()`.
 - Tabs: Keybinds (interactive rebinding editor), Crosshair (full customization editor)
 - Footer: "Leave Game" (exits to menu) and "Resume" (closes overlay)
 
