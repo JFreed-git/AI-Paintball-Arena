@@ -191,10 +191,40 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
   // ── H3: abilities actually make sounds ──
   console.log('\n── H3: ability audio ──');
   const snd = await page.evaluate(async () => {
-    if (window.loadSoundsFromServer) { try { await window.loadSoundsFromServer(); } catch (e) {} }
-    await new Promise(r => setTimeout(r, 400));
-    const reg = window.getSoundRegistry ? window.getSoundRegistry() : null;
-    const ids = reg ? (Array.isArray(reg) ? reg.map(s => s.id) : Object.keys(reg)) : [];
+    // WAS: `try { await loadSoundsFromServer(); } catch (e) {}` followed by `sleep(400)`.
+    //
+    // Two defects, both mine, both the exact things I have spent the day flagging in other
+    // people's files:
+    //
+    //   1. A BARE CATCH — a silent guard. If the sound fetch FAILED, it was swallowed, the sleep
+    //      ran anyway, and the registry came back empty. The harness then printed
+    //      "ability sounds MISSING from the registry" — a RED THAT BLAMES THE GAME FOR A NETWORK
+    //      FAILURE. That is an infrastructure failure wearing an assertion's clothes, which is
+    //      precisely what the exit-2 contract exists to prevent. In the file that defines it.
+    //
+    //   2. A FIXED SLEEP on a network fetch — a bet on the machine. 400ms is not a deadline
+    //      anybody chose; it is a guess that holds until the box is busy.
+    //
+    // Now: the load failing is LOUD (it throws -> exit 2, could-not-finish), and we wait on the
+    // REGISTRY BEING POPULATED rather than on the clock. Note this is NOT rAF-dependent — the
+    // sound registry is filled by a fetch, not by the game loop — so @worker-7's tick freeze does
+    // not reach this check.
+    const readRegistry = () => {
+      const reg = window.getSoundRegistry ? window.getSoundRegistry() : null;
+      return reg ? (Array.isArray(reg) ? reg.map(s => s.id) : Object.keys(reg)) : [];
+    };
+    if (window.loadSoundsFromServer) {
+      await window.loadSoundsFromServer();   // NO catch: a failed load must not masquerade as a red
+    }
+    const soundDeadline = performance.now() + 60000;
+    while (readRegistry().length === 0 && performance.now() < soundDeadline) {
+      await new Promise(r => setTimeout(r, 25));
+    }
+    const ids = readRegistry();
+    if (ids.length === 0) {
+      throw new Error('INFRASTRUCTURE (not an assertion): the sound registry never populated. ' +
+        'This is a load/fetch failure, NOT the game missing its ability sounds.');
+    }
     const want = ['dash', 'grapple', 'powerup', 'teleport', 'beam', 'meditate', 'firePool'];
     return {
       legacyFnExists: typeof window.playSound === 'function',
