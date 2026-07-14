@@ -237,7 +237,7 @@
    * This ensures the crosshair visually matches the weapon's accuracy cone.
    */
   function spreadRadToPx(spreadRad) {
-    var fov = (typeof camera !== 'undefined' && camera && camera.isPerspectiveCamera) ? camera.fov : 75;
+    var fov = (typeof camera !== 'undefined' && camera && camera.isPerspectiveCamera) ? camera.fov : FOV_FALLBACK;
     var fovRad = fov * Math.PI / 180;
     var focalPx = (window.innerHeight / 2) / Math.tan(fovRad / 2);
     var px = Math.tan(Math.max(0, spreadRad)) * focalPx;
@@ -380,11 +380,22 @@
    */
   var FOV_MIN = 50, FOV_MAX = 110, FOV_FALLBACK = 75;
 
+  /**
+   * The FOV contract. Exported, and the settings slider clamps through THIS — so the control
+   * cannot disagree with the engine by construction, rather than by two files happening to
+   * hold the same numbers. Returns FOV_FALLBACK for anything unparseable.
+   */
+  function clampFOV(n) {
+    var v = parseFloat(n);
+    if (!isFinite(v)) return FOV_FALLBACK;
+    return Math.min(FOV_MAX, Math.max(FOV_MIN, v));
+  }
+
   function readSavedFOV() {
     try {
       var raw = localStorage.getItem('fov');
       var n = parseFloat(raw);
-      if (isFinite(n)) return Math.min(FOV_MAX, Math.max(FOV_MIN, n));
+      if (isFinite(n)) return clampFOV(n);
     } catch (e) {}
     return FOV_FALLBACK;
   }
@@ -396,7 +407,7 @@
   function setDefaultFOV(fov) {
     var n = parseFloat(fov);
     if (!isFinite(n)) return;
-    n = Math.min(FOV_MAX, Math.max(FOV_MIN, n));
+    n = clampFOV(n);
     var wasAtDefault = Math.abs(_adsFOV - _defaultFOV) < 0.001;
     _defaultFOV = n;
     // Not mid-zoom => follow the new base immediately, so the slider is live.
@@ -624,5 +635,13 @@
   window.resetCrosshairADSGlobal = resetCrosshairADSGlobal;
   window.resetCrosshairADSHero = resetCrosshairADSHero;
   window.resolveADSCrosshairConfig = resolveADSCrosshairConfig;
+
+  // The FOV contract. crosshair.js owns camera.fov (see setDefaultFOV above); menuNavigation
+  // builds the slider from these and clamps through clampFOV, so the control cannot drift
+  // out of step with the engine.
+  window.FOV_MIN = FOV_MIN;
+  window.FOV_MAX = FOV_MAX;
+  window.FOV_FALLBACK = FOV_FALLBACK;
+  window.clampFOV = clampFOV;
 
 })();
