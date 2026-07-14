@@ -707,14 +707,23 @@
       for (var i = 0; i < hitCandidates.length; i++) {
         var candidate = hitCandidates[i].entity;
 
-        // Grapple pulls PEOPLE. getAllHitCandidates() also offers deployables (the Drone
-        // Pilot's Command Center and drone) because they are hittable — but they are not
-        // player-shaped, and the pull below moves the target with movePlayerWithCollisions,
-        // which restores the player invariant `position.y === feetY + EYE_HEIGHT`. A
-        // deployable does not hold that invariant: pull one and the Command Center
-        // levitates to eye height while the drone is slammed out of the air. A bolted-down
-        // structure should not be yankable by a hook regardless.
-        if (candidate instanceof DeployableEntity) continue;
+        // Grapple pulls PEOPLE — and this is a POSITIVE test, deliberately, not a blacklist.
+        //
+        // getAllHitCandidates() hands out everything HITTABLE, which is a much bigger set than
+        // everything PULLABLE. Today that includes the Drone Pilot's Command Center and drone
+        // (DeployableEntity) and the Training Range's practice targets (modeFFA.js:992-996).
+        // Neither is player-shaped: the pull below moves the target with
+        // movePlayerWithCollisions, which restores the player invariant
+        // `position.y === feetY + EYE_HEIGHT`. Pull a Command Center and it levitates to eye
+        // height; pull a practice target — which has no `position` and no `feetY` at all — and
+        // `candidate.position.clone()` throws before it even gets that far.
+        //
+        // I originally wrote this as `if (candidate instanceof DeployableEntity) continue;`.
+        // That was the right SHAPE and the wrong SCOPE: a blacklist can only exclude the things
+        // its author happened to think of, and I did not think of the targets. Anything added to
+        // the hit-candidate registry later would silently become grappleable again. So: name what
+        // a grapple target IS, and let everything else fail closed.
+        if (!(candidate instanceof window.Player)) continue;
 
         var toTarget = candidate.position.clone().sub(origin);
         var dist = toTarget.length();

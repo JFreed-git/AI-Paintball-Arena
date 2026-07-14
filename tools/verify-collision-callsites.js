@@ -22,7 +22,7 @@
 //
 // Usage: PORT=<port> node verify-collision-callsites.js
 
-const puppeteer = require('/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena-worker-2/node_modules/puppeteer');
+const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
 const PORT = process.env.PORT || 3000;
 
 let failures = 0;
@@ -31,8 +31,15 @@ const fail = m => { console.log('  \x1b[31mFAIL\x1b[0m ' + m); failures++; };
 const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
 
 (async () => {
+  // Chrome's launch deadline is a BACKSTOP, not a race. Puppeteer's default is a fixed 30s,
+  // and on a loaded box Chrome simply does not come up in 30s — this harness died exactly that
+  // way at load 40 ("Timed out after 30000 ms while waiting for the WS endpoint URL"). That is
+  // an infrastructure red with nothing to say about the code under test, and reds are this
+  // harness's evidence currency. A slow machine must DELAY a legitimate start, never fail it.
   const browser = await puppeteer.launch({
     headless: 'new',
+    timeout: Number(process.env.LAUNCH_TIMEOUT_MS || 180000),
+    protocolTimeout: Number(process.env.PROTOCOL_TIMEOUT_MS || 180000),
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader', '--enable-unsafe-swiftshader']
   });
   const page = await browser.newPage();
@@ -241,12 +248,32 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
       am.update(150);
       ticks++;
     }
+    // ADVERSARIAL: can grapple even SEE a non-player hit candidate? getAllHitCandidates()
+    // hands out everything HITTABLE (practice targets, the Drone Pilot's CC/drone), which is a
+    // far bigger set than everything PULLABLE. A practice target has no `position` and no
+    // `feetY` — grapple's own `candidate.position.clone()` throws on it. Prove the acquisition
+    // filter refuses every non-Player the registry offers, rather than trusting a blacklist.
+    const cands = window.getAllHitCandidates(p) || [];
+    const nonPlayers = cands.filter(c => !(c.entity instanceof window.Player));
+    let grappledANonPlayer = false;
+    let acquisitionThrew = null;
+    try {
+      // Re-run acquisition with the player aimed at whatever is out there.
+      am.activate('grappleHook');
+      const t = p._grappleTarget;
+      if (t && !(t instanceof window.Player)) grappledANonPlayer = true;
+    } catch (e) { acquisitionThrew = e.message; }
+
     spy.restore();
     return {
       activated,
       ticks,
       moveCalls: spy.move,
       playerMoveCalls: spy.playerMove,
+      candidateCount: cands.length,
+      nonPlayerCandidates: nonPlayers.length,
+      grappledANonPlayer,
+      acquisitionThrew,
       startX,
       endX: tgt.position.x,
       wallMaxX: wall.max.x,
@@ -269,6 +296,12 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     check(grap.yInvariantHeld,
       'pulled target held its y-invariant (origin still rides EYE_HEIGHT above the feet)',
       `pulled target's y-invariant BROKEN (off by ${grap.yGap.toFixed(3)}) — a player body was moved by the generic mover`);
+    check(grap.acquisitionThrew === null,
+      'grapple acquisition did not throw',
+      `grapple acquisition THREW: ${grap.acquisitionThrew} — it reached into a candidate that is not player-shaped`);
+    check(!grap.grappledANonPlayer,
+      `grapple refused every non-Player candidate (${grap.nonPlayerCandidates} of ${grap.candidateCount} offered were non-Players — targets/deployables)`,
+      'grapple ACQUIRED A NON-PLAYER (a practice target or a deployable) — it will levitate it, or throw on its missing position');
     check(grap.endX > grap.wallMaxX,
       `target STOPPED at the wall (x=${grap.endX.toFixed(2)}, wall face at ${grap.wallMaxX.toFixed(2)})`,
       `target was DRAGGED THROUGH THE WALL (x=${grap.endX.toFixed(2)}, wall face at ${grap.wallMaxX.toFixed(2)})`);

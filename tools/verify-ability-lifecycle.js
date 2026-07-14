@@ -9,7 +9,7 @@
 //
 // Usage: PORT=<port> node verify-051.js
 
-const puppeteer = require('/Users/josephfreed/ClaudeProjects/AI-Paintball-Arena-worker-2/node_modules/puppeteer');
+const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
 const PORT = process.env.PORT || 3000;
 
 let failures = 0;
