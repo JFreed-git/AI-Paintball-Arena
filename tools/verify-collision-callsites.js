@@ -259,14 +259,14 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     // `feetY` — grapple's own `candidate.position.clone()` throws on it. Prove the acquisition
     // filter refuses every non-Player the registry offers, rather than trusting a blacklist.
     const cands = window.getAllHitCandidates(p) || [];
-    const nonPlayers = cands.filter(c => !(c.entity instanceof window.Player));
+    const nonPlayers = cands.filter(c => c.entity.isPlayerBody !== true);
     let grappledANonPlayer = false;
     let acquisitionThrew = null;
     try {
       // Re-run acquisition with the player aimed at whatever is out there.
       am.activate('grappleHook');
       const t = p._grappleTarget;
-      if (t && !(t instanceof window.Player)) grappledANonPlayer = true;
+      if (t && t.isPlayerBody !== true) grappledANonPlayer = true;
     } catch (e) { acquisitionThrew = e.message; }
 
     spy.restore();
@@ -275,6 +275,7 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
       ticks,
       moveCalls: spy.move,
       playerMoveCalls: spy.playerMove,
+      realPlayerHasFlag: p.isPlayerBody === true,
       candidateCount: cands.length,
       nonPlayerCandidates: nonPlayers.length,
       grappledANonPlayer,
@@ -301,6 +302,13 @@ const check = (cond, okMsg, badMsg) => cond ? pass(okMsg) : fail(badMsg);
     check(grap.yInvariantHeld,
       'pulled target held its y-invariant (origin still rides EYE_HEIGHT above the feet)',
       `pulled target's y-invariant BROKEN (off by ${grap.yGap.toFixed(3)}) — a player body was moved by the generic mover`);
+    // ROT GUARD. The grapple filter and the engine's mover guard both key on a DECLARED FIELD.
+    // A field can be dropped in a refactor, and then BOTH silently stop guarding — grapple would
+    // refuse every target (isPlayerBody undefined) and the mover's tripwire would never fire.
+    // So assert the shipping Player still carries it, rather than trusting that it does.
+    check(grap.realPlayerHasFlag === true,
+      'ROT GUARD: a real Player still declares isPlayerBody — the predicate both grapple and the engine mover key on is still there',
+      'ROT GUARD FAILED: the live Player does NOT declare isPlayerBody — grapple would refuse every target and the mover tripwire would never fire. The flag was dropped.');
     check(grap.acquisitionThrew === null,
       'grapple acquisition did not throw',
       `grapple acquisition THREW: ${grap.acquisitionThrew} — it reached into a candidate that is not player-shaped`);

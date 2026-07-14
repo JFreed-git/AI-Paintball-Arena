@@ -735,7 +735,16 @@
         // its author happened to think of, and I did not think of the targets. Anything added to
         // the hit-candidate registry later would silently become grappleable again. So: name what
         // a grapple target IS, and let everything else fail closed.
-        if (!(candidate instanceof window.Player)) continue;
+        //
+        // The test is `isPlayerBody` — the ENGINE'S OWN predicate (physics.js:659, set in
+        // player.js:69), and NOT a hand-rolled `instanceof Player`. That matters, because the very
+        // next thing this effect does is hand the target to movePlayerWithCollisions, and the
+        // generic mover THROWS on exactly this flag. Two predicates for one concept is two things
+        // that can drift: an `instanceof` check here would REFUSE a future player-shaped body that
+        // sets isPlayerBody without extending Player — which is precisely the case worker-3's
+        // declared field exists to allow. Ask the same question the mover asks, and the acquisition
+        // filter and the mover's guard cannot disagree.
+        if (candidate.isPlayerBody !== true) continue;
 
         var toTarget = candidate.position.clone().sub(origin);
         var dist = toTarget.length();
