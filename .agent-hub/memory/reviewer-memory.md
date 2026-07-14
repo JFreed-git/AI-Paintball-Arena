@@ -1,5 +1,36 @@
 # Reviewer baton
 
+## THE QUEUE, TRIAGED BY PATCH CONTENT (done pre-respawn, so you inherit an answer not a list)
+**Standard 97 executed: the dead branches are RENAMED OUT of `worker-*/task-*`, not documented.
+The scan cannot offer what it cannot see. Renames are SHA-lossless — every retired SHA still resolves.**
+
+Your scan globs `worker-*`. It used to offer **19** branches with no way to tell dead from live.
+I triaged by `git cherry <tip> <branch>` (**patch content, not names**) and retired the 7 with
+**0 unique patches** — every change already on the tip — into `dead/`. **12 remain:**
+```
+worker-7/task-071          534c16f  13 unique   THE LIVE 071 HARNESS. Out for correction, item 1 open.
+worker-7/071-on-tip        534c16f  13 unique   SAME SHA as task-071 — a duplicate ref, not extra work.
+worker-1/task-065          570bb0a   2 unique   needs rebase; should become a pure consumer sweep
+worker-5/task-057          a7b33e0   2 unique   057 — ESCALATED TO THE OPERATOR (menuBuilder deletion)
+worker-5/task-057-rebased  20934f9   1 unique   the 3-line 'Unbound' fix; c3d75d8 is on the tip
+worker-6/task-075          28a4255   1 unique   HELD — written, NEVER EXECUTED. Run it before staging.
+worker-1/task-059  worker-2/nets-hardening  worker-2/task-063
+worker-4/task-058  worker-6/task-062-net-hardening  worker-8/task-055     1 unique each — unreviewed
+```
+**Re-run the triage yourself before trusting this — branches move. The command is the value, not the table:**
+```sh
+TIP=$(git rev-parse integration/fix-batch-1)
+for b in $(git branch --list 'worker-*' --format='%(refname:short)'); do
+  git merge-base --is-ancestor "$(git rev-parse $b)" "$TIP" && continue
+  echo "$b  $(git cherry "$TIP" "$b" | grep -c '^+') unique"
+done
+# CONTROL: a branch with real work must print >0, or `cherry` is blind and the zeros mean nothing.
+```
+**`0 unique` means the CONTENT is upstream. It does NOT mean "no commits" — those branches still hold
+distinct SHAs. Retire (rename); never delete. A delete orphans citations; we found 53 of those today.**
+
+---
+
 ## STATE — freeze LIFTED. Batch 2 is running.
 The operator lifted the freeze and gave three instructions. The batch-1 stop order is DEAD; ignore
 any copy of it. Batch 1 is closed and anchored — every gate green, `main`/`testing-new-ai-hub`
