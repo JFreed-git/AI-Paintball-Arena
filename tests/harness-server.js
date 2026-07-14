@@ -72,6 +72,45 @@ function assertBundleFresh() {
   }
 }
 
+// ── THE REAPER ────────────────────────────────────────────────────────────────────────────────
+// A server must die with the harness that started it, NO MATTER HOW THAT HARNESS DIES.
+//
+// The only reaper anyone had was `process.on('exit')` — and 'exit' DOES NOT RUN when a process is
+// killed by a signal. MEASURED, not reasoned: `node net.js | head -1` orphans a `node server.js`
+// EVERY TIME (head closes the pipe -> SIGPIPE -> no 'exit' handler, ever). So does Ctrl-C. So does
+// a CI SIGTERM. That is how 14 orphaned servers piled up on the operator's machine (RESUME.md §1),
+// and how I left two of my own tonight while grepping my own net's output through `head`.
+//
+// Nobody's harness was buggy in the happy path. THE HAPPY PATH WAS THE ONLY PATH ANYONE REAPED.
+//
+// It lives in startServer, not in the nets: a reaper each caller has to remember is a reaper that
+// is one new net away from being forgotten again.
+var _liveServers = new Set();
+var _reaperInstalled = false;
+
+function _reapAll() {
+  _liveServers.forEach(function (c) { try { c.kill('SIGKILL'); } catch (e) {} });
+  _liveServers.clear();
+}
+
+function _installReaper() {
+  if (_reaperInstalled) return;
+  _reaperInstalled = true;
+
+  process.on('exit', _reapAll);                       // the ordinary path
+  ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGPIPE'].forEach(function (sig) {
+    process.on(sig, function () { _reapAll(); process.exit(2); });   // could-not-finish, never green
+  });
+  process.on('uncaughtException', function (e) {
+    _reapAll();
+    console.error('\x1b[31mINFRASTRUCTURE (uncaught)\x1b[0m: ' + ((e && e.stack) || e));
+    process.exit(2);
+  });
+  // Node ignores SIGPIPE for stdout and surfaces the closed pipe as an EPIPE error instead, so the
+  // signal handler above is not enough on its own. Both, or `| head` still leaks.
+  process.stdout.on('error', function (e) { if (e && e.code === 'EPIPE') { _reapAll(); process.exit(2); } });
+}
+
 function startServer(port) {
   return new Promise(function (resolve, reject) {
     function launch(p) {
@@ -82,6 +121,9 @@ function startServer(port) {
         env: Object.assign({}, process.env, { PORT: String(p) }),
         stdio: ['ignore', 'pipe', 'pipe']
       });
+      _installReaper();
+      _liveServers.add(child);
+      child.on('exit', function () { _liveServers.delete(child); });
       var settled = false;
       var timer = setTimeout(function () {
         if (settled) return;
@@ -230,16 +272,30 @@ function waitInPage(page, predicateSource, opts) {
     });
 }
 
-// LAUNCH THE BROWSER — real Chrome first, and SAY WHICH ONE YOU GOT.
+// LAUNCH THE BROWSER — the BUNDLED Chromium, and SAY WHICH ONE YOU GOT.
 //
-// puppeteer's BUNDLED Chromium never composites here, so rAF never fires and the game cannot tick
-// (worker-3's A/B: bundled 0 fps, real Chrome 60 fps). Real Chrome is therefore the instrument; the
-// timer-backed shim is a FALLBACK, and a fallback that does not announce itself is the entire disease
-// of this codebase — a degraded instrument reporting like a healthy one. So it announces.
+// 🔴 THIS FUNCTION ENDED A SESSION. It used to launch `channel: 'chrome'` FIRST, unconditionally —
+// which starts the operator's real /Applications/Google Chrome.app. On macOS that takes a DOCK ICON
+// even under `--headless=new`: headless is not invisible. Eight agents re-running the suite put 41
+// Chrome processes on the operator's machine and they had to tell us to stop (RESUME.md §1).
 //
-// --enable-unsafe-swiftshader fixes a real WebGL boot exception. It is NECESSARY AND NOT SUFFICIENT:
-// with it, WebGL works and the loop is STILL dead on bundled Chromium. Do not let anyone "simplify"
-// this back to one flag — that theory was already tested and refuted.
+// The leader's rule — "no net may auto-run a headful browser" — was aimed at the one net that
+// DECLARES it opens a window. Nobody audited the shared launcher every net calls.
+// THE EXCEPTION WAS GUARDED; THE DEFAULT WAS NEVER READ. So the default is now the safe one.
+//
+// "channel:'chrome' is load-bearing, WebGL will not run without it" is FALSE, and it was falsified
+// by code that was already in the tree: tools/verify-{dronepilot-cc,ability-lifecycle,collision-
+// callsites}.js launch the BUNDLED Chromium with these same swiftshader flags and boot the whole
+// game — Training Range, hero JSON, abilities, a Command Center built and destroyed. WebGL is fine
+// on bundled Chromium. What is NOT fine is the COMPOSITOR: it never runs, so rAF never fires and the
+// game cannot tick itself (worker-3's A/B: bundled 0 fps, real Chrome 60). That is a real
+// difference, and it is exactly what newGamePage's timer-backed rAF shim exists to cover.
+//
+// So: a real frame clock was a FIDELITY preference, not a requirement — and it is not worth the
+// operator's machine. Bundled + shim is the default. Real Chrome is OPT-IN, never automatic.
+//
+// --enable-unsafe-swiftshader fixes a real WebGL boot exception. NECESSARY, NOT SUFFICIENT: with it
+// WebGL works and the loop is still dead, which is why the shim is not optional here.
 var CHROME_ARGS = ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader',
                    '--enable-unsafe-swiftshader'];
 
@@ -248,25 +304,28 @@ async function launchGameBrowser(puppeteer, opts) {
   var timeout = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : PAGE_READY_MS;
   var base = { headless: 'new', args: CHROME_ARGS, timeout: timeout };
 
-  // 1) Real Chrome — the only configuration in which the game's own frame clock runs.
-  try {
+  // OPT-IN ONLY. A human who wants the true frame clock asks for it, on their own machine, on
+  // purpose: HARNESS_REAL_CHROME=1 npm test. Nothing automatic may ever reach for the operator's
+  // browser again — not as a preference, not as a fallback, not "just this once".
+  if (process.env.HARNESS_REAL_CHROME === '1') {
     var browser = await puppeteer.launch(Object.assign({}, base, { channel: 'chrome' }));
     var v = await browser.version();
-    console.log('  [harness] browser: ' + v + '  (real Chrome, channel:chrome) — compositor LIVE, no shim needed');
+    console.log('  [harness] browser: ' + v + '  (REAL CHROME — you asked for it with HARNESS_REAL_CHROME=1)');
+    console.log('  [harness] compositor LIVE, no shim. This opens a Dock icon. Expect one per net.');
     return { browser: browser, needsShim: false, version: v, degraded: false };
-  } catch (e) {
-    console.log('  [harness] real Chrome unavailable (' + String((e && e.message) || e).split('\n')[0] + ')');
   }
 
-  // 2) Bundled Chromium + the shim. LOUD, because this instrument is DEGRADED: the game runs on a
-  //    16ms timer, not on the browser's frame clock. It ticks — it is not the real thing.
+  // The default: bundled Chromium + the shim. Still LOUD, because this instrument IS degraded — the
+  // game runs on a 16ms timer, not the browser's frame clock. It ticks; it is not the real thing.
+  // A degraded instrument reporting like a healthy one is the disease. So it announces.
   var fallback = await puppeteer.launch(base);
   var fv = await fallback.version();
   console.log('  ⚠️  [harness] DEGRADED INSTRUMENT — browser: ' + fv + ' (puppeteer BUNDLED Chromium).');
   console.log('  ⚠️  [harness] Its compositor never runs, so requestAnimationFrame NEVER FIRES and the game');
-  console.log('  ⚠️  [harness] cannot tick on its own. Falling back to a TIMER-BACKED rAF shim (16ms).');
-  console.log('  ⚠️  [harness] The game will run, but NOT on the browser frame clock. Install real Chrome');
-  console.log('  ⚠️  [harness] for a true measurement. THIS IS NOT A SILENT SUBSTITUTION.');
+  console.log('  ⚠️  [harness] cannot tick on its own. Using a TIMER-BACKED rAF shim (16ms) instead.');
+  console.log('  ⚠️  [harness] Liveness assertions still hold (lastTs advances); frame-rate ones do not.');
+  console.log('  ⚠️  [harness] This is the DEFAULT ON PURPOSE — it never touches the operator\'s Chrome.');
+  console.log('  ⚠️  [harness] For a true frame clock: HARNESS_REAL_CHROME=1 (opens Dock icons).');
   return { browser: fallback, needsShim: true, version: fv, degraded: true };
 }
 
@@ -366,7 +425,9 @@ async function assertGameLoopAlive(page, opts) {
     var err = new Error(
       'BLOCKED: the browser renders ' + frames + ' frame(s) per 500ms — the game loop is DEAD, so this ' +
       'net cannot observe runtime behaviour. Its verdict would be about the harness, not the code. ' +
-      'Install real Chrome (channel:"chrome"); puppeteer\'s bundled Chromium never composites. ' +
+      'The rAF shim did not land — that is the bug to chase, NOT a reason to reach for real Chrome. ' +
+      '(HARNESS_REAL_CHROME=1 exists, but it opens Dock icons on the operator\'s machine and that is ' +
+      'what ended a session; see launchGameBrowser.) ' +
       'If this net drives its own ticks and does not need the loop, declare needsGameLoop:false.');
     err.exitCode = 2;   // COULD NOT RUN — never a red, never a green, and never a skip.
     throw err;

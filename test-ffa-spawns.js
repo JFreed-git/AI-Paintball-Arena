@@ -157,9 +157,10 @@ async function main() {
   // passed and never could: they are false reds, blaming the GAME for a dead BROWSER (Standard 57).
   //
   // The cure was already in the repo and this net simply did not call it (the seventh layer, again):
-  // launchGameBrowser() prefers real Chrome — whose compositor genuinely runs — and falls back, LOUDLY,
-  // to bundled Chromium plus a timer-backed rAF shim. newGamePage() lands the shim before game.js binds
-  // its loop and HARD-FAILS if it did not land, so no assertion here can be vacuous.
+  // launchGameBrowser() runs the BUNDLED Chromium plus a timer-backed rAF shim, and says so LOUDLY.
+  // (It used to reach for the operator's real Chrome first. That opened a Dock icon per net and ended
+  // a session — RESUME.md §1. Real Chrome is opt-in now: HARNESS_REAL_CHROME=1.) newGamePage() lands
+  // the shim before game.js binds its loop and HARD-FAILS if it did not, so no assertion here is vacuous.
   const { browser, needsShim } = await launchGameBrowser(puppeteer, { timeoutMs: 120000 });
   const { page } = await newGamePage(browser, PORT, { shim: needsShim });
   page.on('pageerror', (e) => log('  PAGE_ERROR: ' + e.message));
