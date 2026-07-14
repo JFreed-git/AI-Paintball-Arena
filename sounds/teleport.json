@@ -1,0 +1,18 @@
+{
+  "id": "teleport",
+  "name": "Teleport",
+  "synthesis": {
+    "type": "filtered_osc",
+    "waveform": "sawtooth",
+    "frequency": 420,
+    "filterType": "bandpass",
+    "filterFreq": 2400,
+    "filterEndFreq": 400,
+    "filterQ": 6,
+    "duration": 0.32,
+    "volume": 0.14,
+    "attack": 0.005,
+    "decay": 0.315
+  },
+  "bindings": [{ "event": "teleport", "filter": {} }]
+}

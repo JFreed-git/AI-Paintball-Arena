@@ -1,0 +1,12 @@
+{
+  "id": "grapple",
+  "name": "Grapple Hook",
+  "synthesis": {
+    "type": "pluck",
+    "frequency": 320,
+    "duration": 0.3,
+    "volume": 0.16,
+    "damping": 0.4
+  },
+  "bindings": [{ "event": "grapple", "filter": {} }]
+}

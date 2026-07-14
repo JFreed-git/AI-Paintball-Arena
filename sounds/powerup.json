@@ -1,0 +1,14 @@
+{
+  "id": "powerup",
+  "name": "Power Up",
+  "synthesis": {
+    "type": "sweep",
+    "startFreq": 300,
+    "endFreq": 1200,
+    "duration": 0.28,
+    "volume": 0.13,
+    "attack": 0.01,
+    "decay": 0.27
+  },
+  "bindings": [{ "event": "powerup", "filter": {} }]
+}

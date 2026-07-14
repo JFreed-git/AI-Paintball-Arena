@@ -1,0 +1,18 @@
+{
+  "id": "beam",
+  "name": "Piercing Blast",
+  "synthesis": {
+    "type": "filtered_osc",
+    "waveform": "sawtooth",
+    "frequency": 160,
+    "filterType": "lowpass",
+    "filterFreq": 600,
+    "filterEndFreq": 3200,
+    "filterQ": 8,
+    "duration": 0.42,
+    "volume": 0.18,
+    "attack": 0.008,
+    "decay": 0.41
+  },
+  "bindings": [{ "event": "beam", "filter": {} }]
+}

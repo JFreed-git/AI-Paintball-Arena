@@ -1,0 +1,15 @@
+{
+  "id": "dash",
+  "name": "Dash",
+  "synthesis": {
+    "type": "sweep",
+    "startFreq": 900,
+    "endFreq": 220,
+    "duration": 0.18,
+    "volume": 0.14,
+    "attack": 0.005,
+    "decay": 0.17,
+    "noiseAmount": 0.2
+  },
+  "bindings": [{ "event": "dash", "filter": {} }]
+}
