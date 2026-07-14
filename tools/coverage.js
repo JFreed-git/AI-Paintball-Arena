@@ -91,9 +91,25 @@ async function installCoverageCollector(page) {
       //   group 'PaintballArena'    -> the requested map's JSON built the arena. It loaded.
       //   group 'TrainingRangeArena'-> the JSON did NOT load; the built-in default is standing in.
       //
-      // So: record the requested map ONLY IF its JSON actually built the arena. If the fallback
-      // fired, record that FACT under a name nobody can mistake for coverage. The requested name
-      // is intent; the builder is the achievement; only their conjunction is a true claim.
+      // So: record the requested map ONLY IF its JSON actually built the arena.
+      //
+      // ── AND A COVERAGE LINE MAY ONLY EVER CONTAIN REAL PRODUCT VALUES. ──────────────────────
+      // My first cut emitted a synthetic token on the fallback path — 'DEFAULT-ARENA-FALLBACK',
+      // to make the failure loud. 070's over-claim guard (validate.js) derives the legal map
+      // universe from `maps/*.json` and HARD-FAILS any declared value outside it, with:
+      //
+      //     "declares MAP X, which is not a real map in the product ...
+      //      proves the line was AUTHORED, not derived"
+      //
+      // That guard is RIGHT and my token was WRONG. Worse, its message would have accused me of
+      // typing a value I had in fact derived — a true guard firing a false explanation, which is
+      // the most expensive kind of red there is. A fabricated token is a fabricated token even
+      // when the intent is honest.
+      //
+      // So the fallback records NOTHING. An absent map is a SHRINK, not a fake name — and shrink
+      // is the signal this whole file exists to produce. The LOUDNESS lives where loudness
+      // belongs: __startAndWaitForPlayer REFUSES (exit 2) when the requested map did not build
+      // the arena, because every assertion after that point would be measuring the wrong arena.
       //
       // RESIDUAL GAP, stated rather than papered over: this confirms that A json map built the
       // arena, not WHICH one. The map's identity is genuinely not observable from the page. The
@@ -101,13 +117,11 @@ async function installCoverageCollector(page) {
       // am flagging, not making, on a night the operator is playing.
       var arenaGroup = window.scene && (window.scene.getObjectByName('PaintballArena') ||
                                         window.scene.getObjectByName('TrainingRangeArena'));
-      var mapToken = null;
-      if (arenaGroup && arenaGroup.name === 'PaintballArena') {
-        mapToken = requestedMap || 'unknown-map';        // the JSON built it -> the map loaded
-      } else if (arenaGroup) {
-        mapToken = 'DEFAULT-ARENA-FALLBACK';             // the requested map did NOT load
+      var jsonMapBuilt = !!(arenaGroup && arenaGroup.name === 'PaintballArena');
+      window.__cov.mapLoadFailed = !jsonMapBuilt;
+      if (jsonMapBuilt && requestedMap && window.__cov.maps.indexOf(requestedMap) === -1) {
+        window.__cov.maps.push(requestedMap);
       }
-      if (mapToken && window.__cov.maps.indexOf(mapToken) === -1) window.__cov.maps.push(mapToken);
       return resolved.id;
     };
 
@@ -130,6 +144,16 @@ async function installCoverageCollector(page) {
         var st = window.getTrainingRangeState && window.getTrainingRangeState();
         if (st && st.player && st.player.abilityManager) {
           var recorded = window.__covRecord('training-range');
+          if (window.__cov.mapLoadFailed) {
+            // The requested map's JSON did NOT build the arena — modeTraining's _onMapFail stood
+            // the built-in default up instead. Every check below would be measuring a DIFFERENT
+            // ARENA than the one named. That is a precondition, and a precondition is an assertion
+            // (Standard 16): refuse. Loudly, and as infrastructure — the game is not wrong, the
+            // map did not load.
+            throw new Error('INFRASTRUCTURE (not an assertion): the requested map did not build ' +
+              'the arena — modeTraining._onMapFail fell back to the built-in default. The checks ' +
+              'below would run against the wrong arena.');
+          }
           if (recorded !== heroId) {
             // The range handed back a DIFFERENT HERO than we asked for, and said nothing. Every
             // assertion below would now be testing the wrong hero — a dash test on a marksman.

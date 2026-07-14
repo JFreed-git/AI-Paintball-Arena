@@ -37,7 +37,9 @@ const TRACKED = ['snapshot', 'shot', 'ffaKill', 'melee', 'startRound', 'roundRes
 
 async function reload(page) {
   await page.goto(URL, { waitUntil: 'networkidle2' });
-  await page.waitForFunction(() => typeof window.startFFAHost === 'function' && typeof window.io === 'function');
+  // polling: explicit — puppeteer's default 'raf' polling never re-evaluates on a dead game loop.
+  await page.waitForFunction(() => typeof window.startFFAHost === 'function' && typeof window.io === 'function',
+    { polling: 100 });
 }
 
 async function main() {

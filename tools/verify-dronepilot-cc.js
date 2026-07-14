@@ -5,7 +5,8 @@
 // Usage: node verify-050.js            (expects a server on :3000 from the repo under test)
 
 const puppeteer = require('./require-puppeteer');   // resolves from the REPO, not a worktree that gets pruned
-const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');   // the run reports what it did; nobody types it
+const { installCoverageCollector, snapshotCoverage, printCoverage } = require('./coverage');
+const { waitInPage } = require('../tests/harness-server');   // the ONE sanctioned way to wait on a page condition   // the run reports what it did; nobody types it
 
 const PORT = process.env.PORT || 3000;
 
@@ -37,15 +38,17 @@ let failures = 0;
   });
 
   await page.goto('http://localhost:' + PORT, { waitUntil: 'networkidle2', timeout: T });
-  await page.waitForFunction('typeof window.startTrainingRange === "function"', { timeout: T });
+  // waitInPage(), NOT a bare waitForFunction — puppeteer's default 'raf' polling never
+  // re-evaluates on a dead game loop, which is a false red that looks like a broken game.
+  await waitInPage(page, 'typeof window.startTrainingRange === "function"',
+    { timeoutMs: T, label: 'startTrainingRange to be exposed' });
 
   // The built-in HEROES fallback omits dronePilot entirely (task-039 M8), so starting before
   // loadHeroesFromServer() resolves silently yields a hero with ZERO abilities registered.
   // Wait for the real hero JSON.
-  await page.waitForFunction(
+  await waitInPage(page,
     "!!(window.HEROES || []).find(h => h.id === 'dronePilot' && h.abilities && h.abilities.length)",
-    { timeout: T }
-  );
+    { timeoutMs: T, label: 'the dronePilot hero JSON to load with its abilities' });
 
   await installCoverageCollector(page);
 

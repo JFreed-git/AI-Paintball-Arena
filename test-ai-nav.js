@@ -44,7 +44,8 @@ function loadPuppeteer() {
   try {
     const page = await browser.newPage();
     await page.goto('http://localhost:' + port, { waitUntil: 'networkidle2', timeout: 15000 });
-    await page.waitForFunction('typeof window.AIOpponent === "function" && typeof window.getGroundHeight === "function" && typeof window.buildArenaFromMap === "function"', { timeout: 8000 });
+    // polling: explicit — puppeteer's default 'raf' polling never re-evaluates on a dead game loop.
+    await page.waitForFunction('typeof window.AIOpponent === "function" && typeof window.getGroundHeight === "function" && typeof window.buildArenaFromMap === "function"', { timeout: 8000, polling: 100 });
 
     out = await page.evaluate(async () => {
       const res = {};
