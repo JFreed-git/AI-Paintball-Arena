@@ -1353,6 +1353,26 @@ var CLOCK_API_RE = /\b(setTimeout|setInterval|Date\.now|performance\.now|process
 function tailLines(s, n) {
   return String(s == null ? '' : s).replace(/\s+$/, '').split('\n').slice(-n).join('\n');
 }
+// A red net's most important line is the one that says WHAT failed — and it is almost never in the
+// last 14. tailLines() on a net that reds early prints its closing PASS lines and "1 CHECK(S)
+// FAILED", so the reader of `npm test` sees a failure with no stated reason and has to re-run the
+// net by hand to find out. Show the FAIL lines themselves, plus their indented continuations (a
+// finding worth naming is worth several lines). Fall back to the tail only if nothing matched —
+// an excerpt that silently shows nothing would be worse than the tail it replaced.
+function failureExcerpt(s, n) {
+  var lines = String(s == null ? '' : s).replace(/\s+$/, '').split('\n');
+  var out = [];
+  for (var i = 0; i < lines.length && out.length < n; i++) {
+    if (!/FAIL/.test(lines[i])) continue;
+    out.push(lines[i]);
+    for (var j = i + 1; j < lines.length && out.length < n; j++) {
+      if (!/^\s+\S/.test(lines[j]) || /PASS|FAIL/.test(lines[j])) break;
+      out.push(lines[j]);
+      i = j;
+    }
+  }
+  return out.length ? out.join('\n') : tailLines(s, n);
+}
 function lastNonEmptyLine(s) {
   var lines = String(s == null ? '' : s).replace(/\s+$/, '').split('\n');
   for (var i = lines.length - 1; i >= 0; i--) { if (lines[i].trim()) return lines[i].trim(); }
@@ -1442,7 +1462,9 @@ function runCommittedSuite(relPath, category, context, extraEnv) {
         ? ' — 🛑 BLOCKED (exit 2): the harness COULD NOT VERIFY. This FAILS the run.'
         : ' FAILED (exit ' + res.status + ')'),
       context: context,
-      code: tailLines(out, 14),
+      // BLOCKED: the infra error is the LAST thing printed. RED: the reason is a FAIL line, which
+      // is usually nowhere near the end.
+      code: isBlocked ? tailLines(out, 14) : failureExcerpt(out, 24),
       hint: isBlocked
         ? 'CANNOT SHIP, CANNOT SEE. exit 2 = the net never reached its assertions (a deadline, or a broken precondition). That is NOT "the box choked, ignore it" — a bug that stops the game booting BLOCKS instead of REDs, so this may be the most severe class of bug we have, indistinguishable from load from here. Investigate every BLOCKED as if it were the frame-one crash. Never green, never a skip, never a "re-run later" list.' + loopHint
         : 'The net reported a real failure — its own output is above. Fix the engine it pins, not the test.'

@@ -76,9 +76,63 @@ let failures = 0;
     const am = player.abilityManager;
     if (!am) return { error: 'no abilityManager' };
 
-    // Phase A: place. Activate, then confirm with LMB.
+    const hero = (window.HEROES || []).find(h => h.id === 'dronePilot');
+    const ab = hero && (hero.abilities || []).find(a => a.id === 'deployCommandCenter');
+    const P = (ab && ab.params) || {};
+    const ccW = P.ccWidth || 4, ccD = P.ccDepth || 4, ccH = P.ccHeight || 3;
+    const GY = (typeof window.GROUND_Y === 'number') ? window.GROUND_Y : 0;
+
+    // Phase A: preview where a Drone Pilot actually starts — the spawn.
     const activated = am.activate('deployCommandCenter');
     am.update(16);
+    const d0 = player._dpPlaceDest;
+    const spawnDest = d0 ? { x: d0.x, y: d0.y, z: d0.z } : null;
+    const spawnValid = !!player._dpPlaceValid;   // INFORMATIONAL ONLY — see headroom below.
+
+    // ── HEADROOM AT THE SPAWN ──
+    // Measured as pure geometry, NOT by reading _dpPlaceValid. The engine's overlap test is a
+    // strict `<`, so when the CC's roof is EXACTLY tangent to a ceiling the answer is decided by
+    // the last bit of feetY: a pristine spawn has feetY === GROUND_Y exactly and reports "valid",
+    // while a single physics tick rewrites it to the raycast's -0.9999999999999997 and reports
+    // "invalid". An assertion on _dpPlaceValid would therefore pass or fail on tick timing.
+    // Geometry cannot flicker: ask how much room the CC actually has and let THAT be the verdict.
+    const arena = (window.getTrainingRangeState && window.getTrainingRangeState().arena) || null;
+    const cols = (arena && arena.colliders) ? arena.colliders : [];
+    const fx = spawnDest ? spawnDest.x : player.position.x;
+    const fz = spawnDest ? spawnDest.z : player.position.z;
+    const hw = ccW / 2, hd = ccD / 2;
+    const ccRoofY = GY + ccH;
+    let ceilingY = Infinity, ceilingBox = null;
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      if (!c || !c.min || !c.max) continue;
+      if (c.min.y <= GY + 0.01) continue;   // stands on the floor: an obstruction, not a ceiling
+      if (Math.abs(fx - (c.min.x + c.max.x) / 2) >= (c.max.x - c.min.x) / 2 + hw) continue;
+      if (Math.abs(fz - (c.min.z + c.max.z) / 2) >= (c.max.z - c.min.z) / 2 + hd) continue;
+      if (c.min.y < ceilingY) {
+        ceilingY = c.min.y;
+        ceilingBox = { min: { x: c.min.x, y: c.min.y, z: c.min.z }, max: { x: c.max.x, y: c.max.y, z: c.max.z } };
+      }
+    }
+    const headroom = {
+      groundY: GY, ccHeight: ccH, ccRoofY: ccRoofY,
+      ceilingY: (ceilingY === Infinity ? null : ceilingY),
+      ceilingBox: ceilingBox,
+      margin: (ceilingY === Infinity ? Infinity : ceilingY - ccRoofY),
+      feetY: player.feetY, feetYIsExactlyGroundY: player.feetY === GY,
+      spawnDest: spawnDest, spawnValidFlickers: spawnValid
+    };
+
+    // Walk out from under the platform. Flat, open floor — a route the player has on foot; the
+    // ghost follows the pilot exactly as it does when you preview while walking. The CC lifecycle
+    // (build/damage/die) is what this net exists to verify, and it must not stay hostage to a
+    // map defect in the spawn area.
+    player.position.x = -20;
+    am.update(16);
+    const d1 = player._dpPlaceDest;
+    const openDest = d1 ? { x: d1.x, y: d1.y, z: d1.z } : null;
+    const openValid = !!player._dpPlaceValid;
+
     player.input = player.input || {};
     player.input.fireDown = true;
     am.update(16);            // confirm placement -> _dpBuilding
@@ -90,6 +144,9 @@ let failures = 0;
 
     return {
       activated: activated,
+      headroom: headroom,
+      openDest: openDest,
+      openValid: openValid,
       building: !!player._dpBuilding,
       hasCC: !!(player._dpCC && player._dpCC.entity),
       hasDrone: !!(player._dpDrone && player._dpDrone.entity),
@@ -98,8 +155,36 @@ let failures = 0;
     };
   });
 
-  console.log('\n── Build the Command Center ──');
+  console.log('\n── Can a Drone Pilot deploy where they SPAWN? ──');
   if (build.error) { fail('build: ' + build.error); await browser.close(); process.exit(1); }
+  const hr = build.headroom;
+  // The CC must have real room to stand in, not zero-margin tangency. Deterministic: geometry only.
+  if (hr.margin > 1e-3) {
+    pass('spawn has headroom for the CC (margin ' + hr.margin.toFixed(3) + 'm)');
+  } else {
+    fail(
+      'THE TRAINING RANGE SPAWN IS ROOFED, AND THE COMMAND CENTER EXACTLY FILLS THE GAP.\n' +
+      '        floor GROUND_Y=' + hr.groundY + ' + ccHeight=' + hr.ccHeight + ' -> CC roof y=' + hr.ccRoofY + '\n' +
+      '        ceiling above the placement footprint: y=' + hr.ceilingY + '  ' + JSON.stringify(hr.ceilingBox) + '\n' +
+      '        headroom margin = ' + hr.margin + 'm  (the CC neither fits nor clearly does not)\n' +
+      '        That elevated platform (maps/training-range.json, added by d64e244 "restore the FIRING\n' +
+      '        LINE") spans x[-9.75,18.25] z[-49.75,2.5] — it covers the spawn at (0,0,-5).\n' +
+      '        CONSEQUENCE: abilities.js:3193 rejects an overlap with a strict `<`, so at exact\n' +
+      '        tangency the verdict is decided by the last bit of feetY. Observed here:\n' +
+      '        feetY=' + hr.feetY + ' (=== GROUND_Y? ' + hr.feetYIsExactlyGroundY + ') -> placeValid=' +
+      hr.spawnValidFlickers + '.\n' +
+      '        A pristine spawn (feetY exactly GROUND_Y) says VALID and builds; one physics tick\n' +
+      '        later getGroundHeight() returns -0.9999999999999997 and the SAME SPOT says INVALID.\n' +
+      '        The pilot gets a red ghost and cannot build, on flat ground, at their own spawn.\n' +
+      '        Two independent defects, either of which fixes the symptom: (1) the platform roofs\n' +
+      '        the spawn, (2) the overlap test has no epsilon and is degenerate at tangency.'
+    );
+  }
+
+  console.log('\n── Build the Command Center (on open ground, out from under the platform) ──');
+  build.openValid
+    ? pass('placement is valid on open ground ' + JSON.stringify(build.openDest))
+    : fail('placement invalid even on open ground: ' + JSON.stringify(build.openDest));
   build.hasCC ? pass('CC built (health ' + build.ccHealth + '/' + build.ccMax + ')') : fail('CC was not built: ' + JSON.stringify(build));
   build.hasDrone ? pass('drone spawned on CC roof') : fail('drone not spawned');
   if (!build.hasCC) { await browser.close(); process.exit(1); }
