@@ -474,6 +474,9 @@
     setDirty: function (v) { _dirty = v; },                 // task-111 (D6b): set up the guard test
     loadConfirm: function () { onLoadConfirm(); },          // task-111 (D6b): drive the real Load handler
     mapName: function () { return mapData && mapData.name; },
+    setMirrorMode: function (m) { mirrorMode = m; },        // task-113: drive placeSpawnAt with mirror off
+    placeSpawnAt: function (x, z) { placeSpawnAt(x, z); },
+    spawnTeams: function () { return getCurrentSpawns().map(function (s) { return s.team; }); },
     copySelected: function () { copySelected(); },
     pasteClipboard: function () { pasteClipboard(); },
     duplicateSelected: function () { duplicateSelected(); },
@@ -2131,25 +2134,38 @@
     return data;
   }
 
+  // task 113: the PRIMARY spawn's team, decided by GEOMETRY — the same side-of-the-team-axis
+  // rule B3 gave partners, so two clicks in the same base can no longer come out as opposing
+  // teams. The old code assigned by a running 1,2,1,2 counter that ignored WHERE you clicked:
+  // with mirror OFF, a second click in the same base got the ENEMY team (a player spawning in
+  // the enemy base). This reads the side instead — deterministic, no counter — and it agrees
+  // with pushPartnerSpawn, so a primary and its mirror partner always land on opposite teams.
+  // The divider is the axis origin (0), which is the geometric centre the shipped maps mirror
+  // across — not a tuned constant.
+  function autoTeamForPrimary(sx, sz, spawns) {
+    var axis = deriveTeamAxis(spawns) || 'z';        // same fallback chain as spawnPartnerTeam
+    var idx = (axis === 'x') ? 0 : 2;
+    var neg = ((idx === 0) ? sx : sz) < 0;           // which side of the team axis
+    var s1 = 0, n1 = 0, s2 = 0, n2 = 0;              // learn which sign each team occupies
+    for (var i = 0; i < spawns.length; i++) {
+      var t = spawns[i].team;
+      if (t === 1) { s1 += spawns[i].position[idx]; n1++; }
+      else if (t === 2) { s2 += spawns[i].position[idx]; n2++; }
+    }
+    if (n1 && neg === ((s1 / n1) < 0)) return 1;      // same side as team 1's spawns
+    if (n2 && neg === ((s2 / n2) < 0)) return 2;      // same side as team 2's spawns
+    if (n1 && !n2) return 2;                          // only team 1 placed so far -> opposite side
+    if (n2 && !n1) return 1;
+    return neg ? 1 : 2;   // empty map: convention — negative side is team 1 (the editor's default axis)
+  }
+
   function placeSpawnAt(worldX, worldZ) {
     pushUndo();
     var spawns = getOrCreateCurrentSpawns();   // genuinely adding — create the mode array
-    var team = 0;
-    // Auto-assign team based on mode
-    if (_currentSpawnMode === 'ffa') {
-      team = 0; // FFA: no team
-    } else {
-      // TDM/CTF: alternate between team 1 and team 2
-      var count1 = 0, count2 = 0;
-      for (var i = 0; i < spawns.length; i++) {
-        if (spawns[i].team === 1) count1++;
-        if (spawns[i].team === 2) count2++;
-      }
-      team = (count1 <= count2) ? 1 : 2;
-    }
-
     var sx = snapToGrid(worldX);
     var sz = snapToGrid(worldZ);
+    // Auto-assign team: FFA is teamless; TDM/CTF is decided by geometry (task 113), not a counter.
+    var team = (_currentSpawnMode === 'ffa') ? 0 : autoTeamForPrimary(sx, sz, spawns);
 
     var spawnData = {
       id: 'spawn_' + (_nextSpawnId++),
