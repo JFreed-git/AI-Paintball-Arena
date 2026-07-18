@@ -243,30 +243,45 @@ function waitInPage(page, predicateSource, opts) {
 var CHROME_ARGS = ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader',
                    '--enable-unsafe-swiftshader'];
 
+// BROWSER CHOICE IS A SAFETY DECISION, NOT A QUALITY ONE.
+// Real Google Chrome (channel:'chrome') is the only config whose compositor runs the game's real frame
+// clock — but launching it POPS ON THE OPERATOR'S DOCK / can steal focus, and that launch class spammed
+// the Dock and ended the 2026-07-14 session. So it is now OPT-IN ONLY, behind HARNESS_REAL_CHROME=1
+// (the same switch task 078 uses). The DEFAULT is bundled Chromium: a degraded instrument (no compositor,
+// so callers get a 16ms timer-backed rAF shim), but it spawns NOTHING on the operator's desktop — which
+// is exactly what makes it safe to run while they play-test. Opt into real Chrome only when you truly need
+// the real compositor (e.g. a genuine visual screenshot), and never during a live play-test.
 async function launchGameBrowser(puppeteer, opts) {
   opts = opts || {};
   var timeout = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : PAGE_READY_MS;
   var base = { headless: 'new', args: CHROME_ARGS, timeout: timeout };
+  var wantReal = process.env.HARNESS_REAL_CHROME === '1';
 
-  // 1) Real Chrome — the only configuration in which the game's own frame clock runs.
-  try {
-    var browser = await puppeteer.launch(Object.assign({}, base, { channel: 'chrome' }));
-    var v = await browser.version();
-    console.log('  [harness] browser: ' + v + '  (real Chrome, channel:chrome) — compositor LIVE, no shim needed');
-    return { browser: browser, needsShim: false, version: v, degraded: false };
-  } catch (e) {
-    console.log('  [harness] real Chrome unavailable (' + String((e && e.message) || e).split('\n')[0] + ')');
+  // OPT-IN ONLY: real Chrome. Never reached unless HARNESS_REAL_CHROME=1, so the default path can never
+  // spawn the operator's Chrome.
+  if (wantReal) {
+    try {
+      var browser = await puppeteer.launch(Object.assign({}, base, { channel: 'chrome' }));
+      var v = await browser.version();
+      console.log('  [harness] browser: ' + v + '  (REAL Chrome, channel:chrome, HARNESS_REAL_CHROME=1) — compositor LIVE, no shim needed');
+      return { browser: browser, needsShim: false, version: v, degraded: false };
+    } catch (e) {
+      console.log('  ⚠️  [harness] HARNESS_REAL_CHROME=1 but real Chrome is unavailable (' +
+        String((e && e.message) || e).split('\n')[0] + ') — using bundled Chromium.');
+    }
   }
 
-  // 2) Bundled Chromium + the shim. LOUD, because this instrument is DEGRADED: the game runs on a
-  //    16ms timer, not on the browser's frame clock. It ticks — it is not the real thing.
+  // DEFAULT: bundled Chromium + the timer-backed rAF shim. LOUD, because this instrument is DEGRADED —
+  // the game ticks on a 16ms timer, not the browser's frame clock. But it launches no real Chrome, so it
+  // is the play-test-safe default. The one provenance line below is deliberately first and plain: it is
+  // what lets a reader confirm which browser a run actually used (that check is how this bug was caught).
   var fallback = await puppeteer.launch(base);
   var fv = await fallback.version();
-  console.log('  ⚠️  [harness] DEGRADED INSTRUMENT — browser: ' + fv + ' (puppeteer BUNDLED Chromium).');
-  console.log('  ⚠️  [harness] Its compositor never runs, so requestAnimationFrame NEVER FIRES and the game');
-  console.log('  ⚠️  [harness] cannot tick on its own. Falling back to a TIMER-BACKED rAF shim (16ms).');
-  console.log('  ⚠️  [harness] The game will run, but NOT on the browser frame clock. Install real Chrome');
-  console.log('  ⚠️  [harness] for a true measurement. THIS IS NOT A SILENT SUBSTITUTION.');
+  console.log('  [harness] browser: ' + fv + ' (BUNDLED Chromium, DEFAULT — play-test-safe, spawns no real Chrome)');
+  console.log('  ⚠️  [harness] DEGRADED INSTRUMENT: bundled Chromium never composites, so requestAnimationFrame');
+  console.log('  ⚠️  [harness] NEVER FIRES and the game cannot tick on its own — a 16ms TIMER-BACKED rAF shim');
+  console.log('  ⚠️  [harness] drives it. NOT the browser frame clock. For a true measurement set');
+  console.log('  ⚠️  [harness] HARNESS_REAL_CHROME=1 (opt-in real Chrome). THIS IS NOT A SILENT SUBSTITUTION.');
   return { browser: fallback, needsShim: true, version: fv, degraded: true };
 }
 
