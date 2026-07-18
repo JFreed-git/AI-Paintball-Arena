@@ -611,11 +611,15 @@
       }
     }
 
-    // Color-coded spawn rings (gold=teamless, red=team1, blue=team2, green=team3, orange=team4)
-    var spawnTeamColors = { 1: 0xff4444, 2: 0x4488ff, 3: 0x44ff44, 4: 0xff8844 };
+    // Color-coded spawn rings. Team → color comes from the ONE owner (teamColors.js,
+    // window.getTeamColor); teamless spawns keep the local gold ring (gold is a
+    // spawn-ring convention, not a team color). A missing owner is a hard failure.
+    if (typeof window.getTeamColor !== 'function') {
+      throw new Error('mapFormat: window.getTeamColor is missing — teamColors.js must load before mapFormat.js.');
+    }
     for (var si2 = 0; si2 < spawnsList.length; si2++) {
       var sp2 = spawnsList[si2];
-      var spColor = spawnTeamColors[sp2.team] || 0xffd700;
+      var spColor = window.getTeamColor(sp2.team) || 0xffd700;
       var spRingMat = new THREE.MeshBasicMaterial({ color: spColor, side: THREE.DoubleSide });
       var ring = new THREE.RingGeometry(0.8, 1.2, 64);
       var spRingMesh = new THREE.Mesh(ring, spRingMat);

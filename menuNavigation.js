@@ -811,8 +811,8 @@ window.lobbyJoinRoom = function (roomId, onError) {
   });
 };
 
-// Team colors matching modeFFA.js TEAM_COLORS_HEX
-var TEAM_COLORS_CSS = { 1: '#55aaff', 2: '#ff5555', 3: '#44ff44', 4: '#ff8844' };
+// Team colors come from the ONE owner (teamColors.js, window.getTeamColorCSS) — the same
+// source as the spawn rings / player outlines, so a lobby dot matches the player it names.
 
 // Count spawns per team from map data — determines max slots per team
 function lobbyGetTeamCapacities() {
@@ -1085,7 +1085,7 @@ function lobbyCreateTeamSection(teamNum, members, isHost, maxPlayers, totalEntit
 
   var dot = document.createElement('span');
   dot.className = 'lobby-team-dot';
-  dot.style.background = TEAM_COLORS_CSS[teamNum] || '#888';
+  dot.style.background = window.getTeamColorCSS(teamNum) || '#888';
   header.appendChild(dot);
 
   var title = document.createElement('span');
