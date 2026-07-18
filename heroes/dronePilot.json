@@ -100,6 +100,8 @@
         "turretMissileRange": 200,
         "turretMaxBullets": 100,
         "turretMaxMissiles": 3,
+        "sharedPoolMaxBullets": 200,
+        "sharedPoolMaxMissiles": 5,
         "droneMaxHealth": 25,
         "droneFlySpeed": 18,
         "droneAccel": 40,
