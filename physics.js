@@ -238,26 +238,40 @@ function resolveCollisions2D(position, radius, aabbs, feetY) {
 // snapping UP onto it over pushing sideways. This stops two adjacent blocks from fighting
 // each other and jittering the player at their shared edge.
 //
-// The bias is gated on NOT RISING. A player moving upward into the side of a block must be
-// stopped by the wall, not yanked onto its roof — without the gate, walking into a crate and
-// jumping snaps the feet onto the crate top mid-arc, zeroes the jump's upward velocity, and
-// leaves the player hovering outside the crate face. That is the "teleport up".
-// The gate is safe for both cases the bias exists to serve, because both have
-// verticalVelocity <= 0: a grounded player stepping onto a ledge has exactly 0, and a player
-// falling onto a block edge has < 0. Only the rising case is excluded.
+// The bias is gated on being GROUNDED — it is a step assist, and stepping up is something only
+// a player already on the floor does. This is the STRUCTURAL fix for the operator's #1 bug
+// (task 115): "jumping up onto something while walking into it causes a teleport up."
+//
+// Why grounded, not "not rising" (the task-052 gate this replaces): the up-snap is the ONLY
+// mechanism in the engine that moves feet UPWARD onto a surface. Ground detection deliberately
+// will not (getGroundHeight, airborne branch: it accepts only surfaces at-or-below the feet,
+// hitY <= feetY). So an airborne player pressed against a wall taller than their jump is meant
+// to slide down its face and land — and the up-snap is what yanks them onto its roof instead.
+// Task 052 excluded only the RISING half (verticalVelocity > 0); past the jump apex the player
+// is FALLING (v < 0), `!rising` is true, and the snap fired again — the teleport just moved to
+// the top of the arc (task 115 reproduced it there). Gating on `grounded` removes BOTH halves
+// by construction: no velocity sign to get right, no magic constant.
+//
+// This costs nothing legitimate. The grounded step assist itself runs through ground detection,
+// not here: resolveCollisions3D skips any block whose top is within MAX_STEP_HEIGHT of a
+// grounded player's feet (the `feetY + ySkipTol >= box.max.y` guard, ySkipTol = MAX_STEP_HEIGHT
+// when grounded), which is exactly the band this 'up' branch needs — so for a grounded player
+// the branch was already unreachable. The only case it ever actually fired was the airborne
+// one, i.e. the teleport. Landing on a block you CAN jump onto is likewise ground detection's
+// job (feet reach the top from above), unaffected here.
 function pickPushAxis(state, penXPos, penXNeg, penZPos, penZNeg, penDown, penUp) {
-  var rising = state.verticalVelocity > 0;
+  var canStepUp = !!state.grounded;
 
-  if (!rising && penUp <= MAX_STEP_HEIGHT && penUp < penDown) return 'up';
+  if (canStepUp && penUp <= MAX_STEP_HEIGHT && penUp < penDown) return 'up';
 
-  // While rising, the block top is not an eligible face: pushing the player up is exactly
+  // While airborne, the block top is not an eligible face: pushing the player up is exactly
   // the teleport being prevented. Ceilings and walls stay eligible.
   var minPen = Math.min(penXPos, penXNeg, penZPos, penZNeg, penDown);
-  if (!rising) minPen = Math.min(minPen, penUp);
+  if (canStepUp) minPen = Math.min(minPen, penUp);
 
   // Precedence on ties matches the original resolver: down, up, then the lateral faces.
   if (minPen === penDown && !state.grounded) return 'down';
-  if (!rising && minPen === penUp) return 'up';
+  if (canStepUp && minPen === penUp) return 'up';
 
   // A GROUNDED player is never pushed down — they are standing on the floor, and there is
   // nowhere down to go. If the shallowest face is the ceiling, the real situation is that the
