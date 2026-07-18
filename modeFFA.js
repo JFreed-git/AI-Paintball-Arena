@@ -492,6 +492,17 @@
     return TEAM_NAMES[(team - 1) % TEAM_NAMES.length] || ('Team ' + team);
   }
 
+  // The "no map file — build the built-in arena in code" sentinel is owned by config.js
+  // (window.DEFAULT_MAP_ID). A MISSING OWNER IS A HARD FAILURE, NOT a fallback to the literal
+  // (crew "no silent guards"): re-introducing the raw sentinel string here is exactly the
+  // copy-per-place drift task 116 removed. config.js loads first, so the owner is always defined.
+  function defaultMapId() {
+    if (typeof window.DEFAULT_MAP_ID !== 'string') {
+      throw new Error('modeFFA: window.DEFAULT_MAP_ID is missing — config.js owns the default-map sentinel and must load first.');
+    }
+    return window.DEFAULT_MAP_ID;
+  }
+
   // Apply team-colored outlines to all non-local player meshes
   // Compute team total kills
   function getTeamKills(team) {
@@ -2797,7 +2808,7 @@
       // Prefer pre-loaded mapData from game setup (avoids re-fetch + silent fallback)
       if (preloadedMapData) {
         doStartLobby(preloadedMapData);
-      } else if (mapName && mapName !== '__default__' && typeof fetchMapData === 'function') {
+      } else if (mapName && mapName !== defaultMapId() && typeof fetchMapData === 'function') {
         fetchMapData(mapName).then(doStartLobby).catch(function (err) { console.error('Map fetch failed, using default:', err); doStartLobby(null); });
       } else {
         doStartLobby(null);
@@ -2816,7 +2827,7 @@
     // Prefer pre-loaded mapData from game setup
     if (preloadedMapData) {
       try { doHost(preloadedMapData); } catch (err) { console.error('FFA host start failed:', err); }
-    } else if (mapName && mapName !== '__default__' && typeof fetchMapData === 'function') {
+    } else if (mapName && mapName !== defaultMapId() && typeof fetchMapData === 'function') {
       fetchMapData(mapName).then(doHost).catch(function (err) { console.error('Map fetch failed, using default:', err); doHost(null); });
     } else {
       doHost(null);
@@ -3514,7 +3525,7 @@
         if (typeof window.hideMatchLoadingOverlay === 'function') window.hideMatchLoadingOverlay();
       }
     }
-    if (mapName && mapName !== '__default__' && typeof fetchMapData === 'function') {
+    if (mapName && mapName !== defaultMapId() && typeof fetchMapData === 'function') {
       fetchMapData(mapName).then(safeSetupClient).catch(function (err) { console.error('Client map fetch failed, using default:', err); safeSetupClient(null); });
     } else {
       safeSetupClient(null);

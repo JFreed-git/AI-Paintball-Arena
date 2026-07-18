@@ -43,6 +43,15 @@
 
   window.GAME_CONFIG = GAME_CONFIG;
 
+  // ── Default-map sentinel (task 116, 109/F4) ──────────────────────
+  // THE one owner of the "no map file — build the built-in arena in code" map id. It was hand-copied
+  // across modeFFA (the `mapName !== …` fetch-skip branches), menuNavigation (defaults + the map
+  // dropdown's default <option value>), and devApp — one typo desynced the fetch-skip logic. Every
+  // consumer now reads window.DEFAULT_MAP_ID; nobody re-writes the literal. config.js loads first, so
+  // it is defined before any consumer runs. (validate.js derives the coverage map-universe from this
+  // owner, not from a literal copied into modeFFA.)
+  window.DEFAULT_MAP_ID = '__default__';
+
   // ── Hostility predicate (task 108, absorbs 109/F2) ───────────────
   // The ONE rule for "are these two hostile?", so no provider or damage path re-derives it
   // (they used to, inconsistently — the ffa provider gated on TDM, the drone provider did not).
