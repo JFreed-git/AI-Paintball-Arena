@@ -26,8 +26,33 @@ const sandbox = {
   document: { getElementById: () => null, createElement: () => ({ style: {} }), body: { appendChild() {} } },
   performance: { now: () => 0 },
   THREE: {
-    Vector3: class { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } },
-    Raycaster: class { set() {} intersectObjects() { return []; } },
+    // Vector3 gains the methods computeMoveDirXZ / the full tick use, so the one landing test
+    // below can drive updateFullPhysics. The resolver/dash tests only read .x/.y/.z — additive.
+    Vector3: class {
+      constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+      clone() { return new sandbox.THREE.Vector3(this.x, this.y, this.z); }
+      set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+      lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+      length() { return Math.sqrt(this.lengthSq()); }
+      normalize() { const l = this.length(); if (l > 1e-9) { this.x /= l; this.y /= l; this.z /= l; } return this; }
+      divideScalar(s) { this.x /= s; this.y /= s; this.z /= s; return this; }
+      addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; }
+      crossVectors(a, b) { this.x = a.y * b.z - a.z * b.y; this.y = a.z * b.x - a.x * b.z; this.z = a.x * b.y - a.y * b.x; return this; }
+    },
+    // Functional downward raycaster over box tops (solids carry their AABB in __box). Only
+    // getGroundHeight uses it, and only the full-tick landing test passes it any solids.
+    Raycaster: class {
+      set(origin) { this.origin = origin; }
+      intersectObjects(objs) {
+        const out = [];
+        for (const o of (objs || [])) {
+          const b = o.__box; if (!b) continue;
+          if (this.origin.x >= b.min.x && this.origin.x <= b.max.x &&
+              this.origin.z >= b.min.z && this.origin.z <= b.max.z) out.push({ point: { y: b.max.y } });
+        }
+        return out;
+      }
+    },
   },
 };
 sandbox.globalThis = sandbox;
@@ -35,9 +60,10 @@ vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'physics.js'), 'utf8'), sandbox);
 
 const {
-  resolveCollisions3D, moveWithCollisions, movePlayerWithCollisions,
-  clampToArenaBounds, MAX_STEP_HEIGHT, EYE_HEIGHT,
+  resolveCollisions3D, updateFullPhysics, moveWithCollisions, movePlayerWithCollisions,
+  clampToArenaBounds, MAX_STEP_HEIGHT, EYE_HEIGHT, GROUND_Y,
 } = sandbox.window;
+const V3 = sandbox.THREE.Vector3;
 
 // --- Tiny test harness --------------------------------------------------------------
 let failures = 0;
@@ -158,17 +184,35 @@ test('REGRESSION: a grounded player at a low step is not blocked by the resolver
   near(p.feetY, -0.45, 1e-9, 'the resolver must leave the step-up to ground detection');
 });
 
-test('REGRESSION: a FALLING player still snaps onto a block edge (cf5e956 stutter fix)', () => {
+test('REGRESSION: a FALLING player lands cleanly on a block edge (cf5e956 stutter, via the tick)', () => {
+  // cf5e956 fixed edge-of-block stutter with THREE parts; part 3 was a resolver surface-snap that
+  // lifted an airborne player onto a nearby block top. Task 095 SUPERSEDED that part by giving
+  // getGroundHeight the same full-radius footprint as the resolver, so ground detection now holds
+  // a player standing on a block edge on its own. Task 115 then had to REMOVE the airborne snap
+  // outright — it was the operator's teleport-up (an airborne player pressed against a wall was
+  // yanked onto its roof, and the resolver cannot tell "on the edge" from "beside the face").
+  //
+  // So the stutter fix's real guarantee — you can stand/land on a block edge without vibrating —
+  // now lives in the getGroundHeight<->resolver SEAM, which only the FULL TICK exercises. Driving
+  // the bare resolver asserted an airborne-embedded-in-block state the tick never produces (ground
+  // detection lands the player at step 5, before the resolver at step 7). This drives the tick:
+  // a player falls onto a block EDGE (center 0.4 outside the face, only the capsule margin over the
+  // block) and must settle on the top, grounded, without oscillating.
+  const b = { min: { x: 0, y: -1, z: -1 }, max: { x: 2, y: -0.2, z: 1 } };   // top at -0.2
+  const arena = { colliders: [b], solids: [{ __box: b }] };
   const p = makePlayer({
-    position: { x: -0.4, y: 0, z: 0 },
-    feetY: -0.45,
-    verticalVelocity: -2.0,  // falling
-    grounded: false,
+    position: new V3(-0.4, 0.5 + EYE_HEIGHT, 0),   // x=-0.4: 0.4 left of the face, inside radius
+    feetY: 0.5, verticalVelocity: 0, grounded: false,
   });
-  resolveCollisions3D(p, [crate(0, 2, -0.2)]);
-  near(p.feetY, -0.2, 1e-6, 'falling landing on a block edge must still snap up');
+  const settled = [];
+  for (let i = 0; i < 40; i++) { updateFullPhysics(p, { moveX: 0, moveZ: 0 }, arena, 1 / 60); settled.push(p.feetY); }
+  near(p.feetY, -0.2, 1e-3, 'must come to rest on the block edge top');
   assert(p.grounded === true, 'must land grounded');
-  assert(p.verticalVelocity === 0, 'landing must zero vertical velocity');
+  near(p.verticalVelocity, 0, 1e-6, 'a settled landing has zero vertical velocity');
+  // No oscillation: once landed, feetY holds flat (the stutter that cf5e956 existed to kill).
+  const tail = settled.slice(-8);
+  const spread = Math.max(...tail) - Math.min(...tail);
+  assert(spread < 1e-6, `edge stutter: feetY oscillated by ${spread} after landing`);
 });
 
 test('REGRESSION: a ceiling still pushes a rising player down', () => {
