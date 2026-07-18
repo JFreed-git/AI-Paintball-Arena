@@ -21,6 +21,7 @@ const SCRIPTS = [
   'weapon.js',
   'weaponModels.js',
   'physics.js',
+  'teamColors.js',   // single source of truth for team→color; must precede its consumers (mapFormat, menuNavigation, modeFFA)
   'crosshair.js',
   'hud.js',
   'roundFlow.js',

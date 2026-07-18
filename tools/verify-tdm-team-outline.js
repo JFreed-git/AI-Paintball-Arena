@@ -54,11 +54,10 @@ async function readOutlines(page, mode) {
   return page.evaluate(function (mode) {
     var st = window.getFFAState && window.getFFAState();
     if (!st || !st.players) return { error: 'no FFA state / players' };
-    var TEAM_COLORS_HEX = [0x55aaff, 0xff5555, 0x44ff44, 0xff8844]; // mirror of modeFFA TEAM_COLORS_HEX
-    function expectedTeamColor(team) {
-      if (!team || team < 1) return null;
-      return TEAM_COLORS_HEX[(team - 1) % TEAM_COLORS_HEX.length];
-    }
+    // Expected color comes from the game's OWN owner (teamColors.js), not a hand-copied
+    // mirror — a mirror would drift the moment the canonical direction changes and this
+    // net would false-red (Task 110 / Std 6). window.getTeamColor returns null for teamless.
+    if (typeof window.getTeamColor !== 'function') return { error: 'window.getTeamColor missing (teamColors.js not loaded)' };
     var out = [];
     var ids = Object.keys(st.players);
     for (var i = 0; i < ids.length; i++) {
@@ -75,7 +74,7 @@ async function readOutlines(page, mode) {
         }
       }
       var team = entry.team || 0;
-      var expected = expectedTeamColor(team);
+      var expected = window.getTeamColor(team);
       var colorOK = outlineColors.length > 0 && outlineColors.every(function (c) { return c === expected; });
       out.push({
         id: id,
@@ -147,8 +146,7 @@ async function bootMatch(page, settings) {
           after++; colors.push('0x' + kids[k].material.color.getHex().toString(16));
         }
       }
-      var TEAM_COLORS_HEX = [0x55aaff, 0xff5555, 0x44ff44, 0xff8844];
-      var expected = '0x' + TEAM_COLORS_HEX[((entry.team || 1) - 1) % 4].toString(16);
+      var expected = '0x' + window.getTeamColor(entry.team || 1).toString(16);
       return { targetId: targetId, team: entry.team, before: before, after: after,
                colors: colors, expected: expected,
                survived: after > 0 && colors.every(function (c) { return c === expected; }) };

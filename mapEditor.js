@@ -125,8 +125,10 @@
     ramp: 'Ramp', wedge: 'Wedge', lshape: 'L-Shape', arch: 'Arch'
   };
 
-  // Spawn team colors (numeric: 0=none, 1-4=teams)
-  var SPAWN_COLORS = { 0: 0xffd700, 1: 0xff4444, 2: 0x4488ff, 3: 0x44cc44, 4: 0xff8800 };
+  // Spawn team colors come from the ONE owner (teamColors.js, window.getTeamColor), the
+  // same source as the in-game spawn rings — so an editor marker matches the ring the
+  // player will stand on. Teamless (team 0) keeps the local gold marker.
+  var GOLD_SPAWN = 0xffd700; // teamless spawn marker — a spawn convention, not a team color
   var SPAWN_ARROW_LEN = 2.6;      // shaft length of the facing arrow
   var SPAWN_FACING_SNAP = 5;      // degrees; hold Shift while turning for 45
   var isRotatingSpawn = false;
@@ -744,7 +746,7 @@
     var spawns = getCurrentSpawns();
     for (var si = 0; si < spawns.length; si++) {
       var sp = spawns[si];
-      var color = SPAWN_COLORS[sp.team] || SPAWN_COLORS[0];
+      var color = window.getTeamColor(sp.team) || GOLD_SPAWN;
       var ringMat = new THREE.MeshBasicMaterial({ color: color, side: THREE.DoubleSide });
       var group = new THREE.Group();
       var ring = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.8, 32), ringMat);

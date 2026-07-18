@@ -32,7 +32,8 @@
   var SHOT_DELAY_AFTER_COUNTDOWN = GAME_CONFIG.SHOT_DELAY_AFTER_COUNTDOWN;
 
   // ── Team constants ──
-  var TEAM_COLORS_HEX = [0x55aaff, 0xff5555, 0x44ff44, 0xff8844]; // Team 1: Blue, Team 2: Red, Team 3: Green, Team 4: Orange
+  // Team → color lives in teamColors.js (window.getTeamColor), the ONE owner shared with
+  // the spawn rings, editor markers and lobby dots. getTeamColor() below delegates to it.
   var TEAM_NAMES = ['Team 1', 'Team 2', 'Team 3', 'Team 4'];
 
   var socket = null;
@@ -473,8 +474,18 @@
   }
 
   function getTeamColor(team) {
-    if (!team) return randomPlayerColor();
-    return TEAM_COLORS_HEX[(team - 1) % TEAM_COLORS_HEX.length];
+    // A MISSING OWNER IS A HARD FAILURE, NOT A FALLBACK (crew "no silent guards"):
+    // teamColors.js owns team→color and must load before modeFFA.js. Refusing to guess
+    // is what keeps this from silently re-forking into a private copy that drifts.
+    if (typeof window.getTeamColor !== 'function') {
+      throw new Error(
+        'modeFFA: window.getTeamColor is missing — teamColors.js owns team→color and must ' +
+        'load before modeFFA.js.'
+      );
+    }
+    // Teamless (FFA, no team) keeps modeFFA\'s own random-color behavior; a real team
+    // resolves through the ONE owner so players match spawn rings / editor / lobby.
+    return window.getTeamColor(team) || randomPlayerColor();
   }
 
   function getTeamName(team) {

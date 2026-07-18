@@ -1231,6 +1231,7 @@ const TIER1_NET_SUITES = [
   'tests/physics-invariants.test.js',   // worker-3/053 — staged
   'tests/physics-pointclear.test.js',   // worker-3/066 — staged
   'tests/physics-edge-standing.test.js',// worker-3/095 — edge-standing must not vibrate
+  'tests/test-team-colors.js',          // worker-5/110 — team-color single source (spawn ring == player outline)
   'test-input.js'                       // worker-4/058 — UNSTAGED; hard-fails as MISSING until it stages (req-2)
 ];
 
