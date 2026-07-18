@@ -591,7 +591,12 @@ function populateHeroDropdown(selectId) {
 function populateMapDropdownDev(selectId) {
   var sel = document.getElementById(selectId);
   if (!sel) return;
-  sel.innerHTML = '<option value="__default__">Default Arena</option>';
+  // Default-map sentinel owned by config.js (window.DEFAULT_MAP_ID). Hard-fail if the owner is
+  // missing — never fall back to the raw literal (crew "no silent guards"; task 116).
+  if (typeof window.DEFAULT_MAP_ID !== 'string') {
+    throw new Error('devApp: window.DEFAULT_MAP_ID is missing — config.js owns the default-map sentinel and must load first.');
+  }
+  sel.innerHTML = '<option value="' + window.DEFAULT_MAP_ID + '">Default Arena</option>';
   if (typeof fetchMapList !== 'function') return;
   fetchMapList().then(function (names) {
     names.forEach(function (name) {

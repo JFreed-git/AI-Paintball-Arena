@@ -22,6 +22,17 @@
  */
 
 
+// The default-map sentinel is owned by config.js (window.DEFAULT_MAP_ID) — the same id the
+// lobby settings default to AND the map dropdown's default <option value>. A MISSING OWNER IS A
+// HARD FAILURE, not a fallback to the literal (crew "no silent guards"): re-introducing the raw
+// sentinel string here is the copy-per-place drift task 116 removed. config.js loads first.
+function defaultMapId() {
+  if (typeof window.DEFAULT_MAP_ID !== 'string') {
+    throw new Error('menuNavigation: window.DEFAULT_MAP_ID is missing — config.js owns the default-map sentinel and must load first.');
+  }
+  return window.DEFAULT_MAP_ID;
+}
+
 function bindUI() {
   // Player Name: load, display, and wire
   var playerNameInput = document.getElementById('playerNameInput');
@@ -737,7 +748,7 @@ function lobbyShowAsHost() {
   var settings = {
     killLimit: cfg.killLimit || 10,
     maxPlayers: maxPlayers,
-    mapName: cfg.mapName || '__default__',
+    mapName: cfg.mapName || defaultMapId(),
     rounds: cfg.rounds || 3,
     mode: cfg.mode || 'ffa',
     noRespawns: !!cfg.noRespawns,
@@ -1526,7 +1537,7 @@ function launchFFAFromLobbyNow() {
   if (ls.isHost) {
     var settings = {
       killLimit: cfg.killLimit || 10,
-      mapName: cfg.mapName || '__default__',
+      mapName: cfg.mapName || defaultMapId(),
       mapData: cfg.mapData || null,
       mode: cfg.mode || 'ffa',
       rounds: cfg.rounds || 3,
@@ -1566,7 +1577,7 @@ function populateMapDropdown(selectId) {
   var sel = document.getElementById(selectId);
   if (!sel) return;
   // Keep only the default option
-  sel.innerHTML = '<option value="__default__">Default Arena</option>';
+  sel.innerHTML = '<option value="' + defaultMapId() + '">Default Arena</option>';
   if (typeof fetchMapList !== 'function') return;
   fetchMapList().then(function (names) {
     names.forEach(function (name) {

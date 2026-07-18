@@ -1662,12 +1662,18 @@ function deriveHeroIds() {
       .map(function (f) { return f.replace(/\.json$/, ''); }).sort();
   } catch (e) { return []; }
 }
-// The map universe is NOT just the maps/ directory. `__default__` is a REAL, PLAYABLE map with NO
-// FILE: modeFFA.js:2634/2653/3324 all branch on `mapName !== '__default__'` to SKIP the fetch and
+// The map universe is NOT just the maps/ directory. The built-in "no map file" arena is a REAL,
+// PLAYABLE map with NO FILE: modeFFA branches on `mapName !== defaultMapId()` to SKIP the fetch and
 // build the arena in code. It is what loads when the player picks nothing — very likely the
-// most-played map in the game. Derive it from the NAMESPACE THE GAME OWNS (the sentinel modeFFA
-// compares against), not from a directory listing, or the over-claim guard calls an honest net a liar
-// about the map the operator plays most.
+// most-played map in the game. Derive it from the NAMESPACE THE GAME OWNS, or the over-claim guard
+// calls an honest net a liar about the map the operator plays most.
+//
+// As of task 116 that sentinel has ONE owner — config.js (window.DEFAULT_MAP_ID) — instead of a
+// literal hand-copied into modeFFA. So ASK THE OWNER for its VALUE: vm-load config.js and read
+// window.DEFAULT_MAP_ID. Reading the symbol (not a regex over source) is the same "assert against
+// the owner's own value, not a copy" principle the batch is built on, and it means this universe
+// FOLLOWS the sentinel automatically if its value ever changes — the old `indexOf("'__default__'")`
+// over modeFFA source silently dropped __default__ the moment 116 centralized the literal.
 function deriveMapNames() {
   var names = [];
   try {
@@ -1675,11 +1681,14 @@ function deriveMapNames() {
       .filter(function (f) { return /\.json$/.test(f); })
       .map(function (f) { return f.replace(/\.json$/, ''); });
   } catch (e) { /* no maps dir — the built-in below is still real */ }
-  // Ask the PRODUCT, don't assume: only claim the built-in arena if modeFFA still names it.
+  // Ask the OWNER for the sentinel's VALUE (config.js/window.DEFAULT_MAP_ID), don't assume.
   try {
-    var modeSrc = fs.readFileSync(path.join(ROOT, 'modeFFA.js'), 'utf8');
-    if (modeSrc.indexOf("'__default__'") !== -1 && names.indexOf('__default__') === -1) names.push('__default__');
-  } catch (e) { /* modeFFA unreadable — a bigger problem than coverage, and other checks red on it */ }
+    var vm = require('vm');
+    var cfgSandbox = { window: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'config.js'), 'utf8'), cfgSandbox, { filename: 'config.js' });
+    var defaultMapId = cfgSandbox.window.DEFAULT_MAP_ID;
+    if (typeof defaultMapId === 'string' && names.indexOf(defaultMapId) === -1) names.push(defaultMapId);
+  } catch (e) { /* config.js unreadable/unparseable — a bigger problem than coverage; other checks red on it */ }
   return names.sort();
 }
 function deriveNetworkRoles() {
