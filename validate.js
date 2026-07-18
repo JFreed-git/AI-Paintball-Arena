@@ -1232,14 +1232,45 @@ const TIER1_NET_SUITES = [
   'tests/physics-pointclear.test.js',   // worker-3/066 — staged
   'tests/physics-edge-standing.test.js',// worker-3/095 — edge-standing must not vibrate
   'tests/test-team-colors.js',          // worker-5/110 — team-color single source (spawn ring == player outline)
-  'test-input.js'                       // worker-4/058 — UNSTAGED; hard-fails as MISSING until it stages (req-2)
+  'test-input.js',                      // worker-4/058 — UNSTAGED; hard-fails as MISSING until it stages (req-2)
+  // ── task 118: 6 pure-Node/vm nets from this session's fix-batch, wired by the runner-owner (078).
+  // Each runs green on tip 5d15e23 standalone and EMITS a run-derived COVERAGE line. The three
+  // editor/spawn nets stub `setTimeout` as a NO-OP sandbox key (`setTimeout: () => 0`) so a browser
+  // module survives a vm load — that is the OPPOSITE of a wall-clock dependence, and the refined
+  // clock-purity gate below no longer false-flags a stub DEFINITION (only a real timer CALL).
+  'tests/physics-teleport-step.test.js', // worker-3/115 — standalone teleport-step net (its 2 converted tests already ride collision/invariants above)
+  'tests/test-default-map-id.js',        // worker-5/116 — one owner for the __default__ sentinel; 3 consumers read it, no stray literal
+  'tools/verify-editor-load-guard.js',   // worker-6/111 — editor unsaved-changes load guard (blocks a declined load, no nag when clean)
+  'tools/verify-map-geometry-shared.js', // worker-6/064 — one shared shape builder; 3 callers delegate, none re-drifts
+  'tools/verify-spawn-primary-team.js',  // worker-6/113 — primary spawn team decided by geometry (same base → same team)
+  'tools/verify-editor-survivability.js' // worker-6/091 — editor copy/dup/undo/dirty survive (8 scenarios discriminate on the tip)
+];
+
+// Tier-2 committed nets: standalone, SELF-BOOTING browser nets (puppeteer + harness-server). Unlike
+// tier-1 nets these spawn a real server + Chromium, so (a) they run ONLY in a full run — never under
+// --tier1 — and (b) they are DELIBERATELY NOT subject to the clock-purity gate: a browser net is
+// legitimately async and self-boots on an ephemeral port with the 054 provenance guard. Wired by the
+// runner-owner (078) via the same runCommittedSuite contract as tier-1 (exit 0 green / 1 red / 2 BLOCKED).
+const TIER2_NET_SUITES = [
+  'tests/test-ffa-respawn.js'   // worker-1/114 — dead player respawns from the host tick + switch-hero-on-respawn (drives a live FFA round)
 ];
 
 // A tier-1 net that grows a wall-clock API has silently changed class into tier-2's
 // contaminated-by-load epistemics and must be REJECTED (worker-4's rule). A rule nobody can violate
 // beats a rule everybody must remember — same shape as the :3000 ban. Cheap to enforce: grep the
 // tier-1 net files for clock APIs and fail.
-var CLOCK_API_RE = /\b(setTimeout|setInterval|Date\.now|performance\.now|process\.hrtime|new Promise|async\s|await\s)/;
+//
+// This grep is a PROXY (a token match) for the real question (does the net DEPEND on wall time?), and a
+// proxy can false-fire — the very disease this batch exists to kill. A pure-Node net that loads a
+// browser module in a vm sandbox must STUB `setTimeout`/`setInterval` as no-op keys (`setTimeout: () =>
+// 0`) so the module doesn't crash on an undefined global; that stub is the OPPOSITE of a wall-clock
+// dependence — the timer becomes a no-op and nothing is ever scheduled. Real dependence is a CALL,
+// `setTimeout(cb, 500)`, so the timer alternatives require a call-paren and a stub DEFINITION
+// (`setTimeout:`) no longer matches. `new Promise`/`async`/`await`/`Date.now`/`performance.now`/
+// `process.hrtime` stay strict: none of those is ever a legitimate no-op sandbox stub in a synchronous
+// tier-1 net, so any occurrence is still a red. (The classic bad wait, `await new Promise(r =>
+// setTimeout(r, 500))`, is still triple-caught: the call-paren, `new Promise`, AND `await`.)
+var CLOCK_API_RE = /\b(setTimeout\s*\(|setInterval\s*\(|Date\.now|performance\.now|process\.hrtime|new Promise|async\s|await\s)/;
 
 function tailLines(s, n) {
   return String(s == null ? '' : s).replace(/\s+$/, '').split('\n').slice(-n).join('\n');
@@ -2009,7 +2040,14 @@ async function main() {
     recordCoverage('scene / overlay cleanup on exit', false);
     recordCoverage('pointer lock', false);
     recordCoverage('HUD / scoreboard', false);
+    // Task 118: the coverage aggregator ADDS errors (an unaudited net that ran but emitted no COVERAGE
+    // line is a hard fail, not a ⚠). It ran AFTER tier1Errors was finalized, so those errors used to
+    // print in the Errors section yet NEVER reach the exit code — a wired-but-uncovered net silently
+    // passed, the exact "green you cannot audit" hole this batch exists to kill (and the one this
+    // task's own teleport-net wiring exposed). Fold the aggregator's delta into the count.
+    var covBefore1 = errors.length;
     printCoverageInventory();
+    tier1Errors += (errors.length - covBefore1);
     printResults(tier1Errors, 0, startTime);
     process.exit(tier1Errors > 0 ? 1 : 0);
     return;
@@ -2341,6 +2379,24 @@ async function main() {
     }
   }
 
+  // ── Tier-2 committed nets: standalone, SELF-BOOTING browser nets ─────────────────────────────
+  // NOT the shared-browser checks above — each spawns its OWN server + Chromium (ephemeral port, 054
+  // provenance-guarded) via spawnSync, so it runs after the shared browser is closed (freed) and only in
+  // a full run (--tier1 returned long before this). Same runCommittedSuite contract as tier-1: exit 0 =
+  // green, 1 = a real red, 2 = 🛑 BLOCKED (could not verify — never a green, never a silent skip). The
+  // accounting mirrors the tier-1 loop exactly: an errorsBefore window folds each net's failure into
+  // tier2Errors so the exit code and the printed count agree, and every net is pushed to netDeclarations
+  // so the coverage aggregator audits its COVERAGE line just like a tier-1 net.
+  console.log('');
+  var t2errorsBefore = errors.length;
+  for (var t2 = 0; t2 < TIER2_NET_SUITES.length; t2++) {
+    tier2Checks++;
+    var t2res = runCommittedSuite(TIER2_NET_SUITES[t2], 'tier2-net', 'committed tier-2 net (self-booting browser, ephemeral port)');
+    netDeclarations.push({ path: TIER2_NET_SUITES[t2], ran: t2res.ran, ok: t2res.ok, decl: t2res.coverage });
+    console.log('  Net ' + TIER2_NET_SUITES[t2] + ': ' + (t2res.ok ? (t2res.summary || 'OK') : t2res.summary));
+  }
+  tier2Errors += (errors.length - t2errorsBefore);
+
   // Axes no net DECLARES today — stated so a green can be audited, not just trusted. No reasons here:
   // the last reason written on this line called the founding-class bug benign. (Task 084)
   recordCoverage('pointer lock', false);
@@ -2348,7 +2404,11 @@ async function main() {
   recordCoverage('settings / input-remap UI', false);
 
   console.log('');
+  // Task 118: fold the coverage aggregator's own hard-fails into the exit count (see the --tier1 path
+  // above for why — an unaudited net that emits no COVERAGE line must RED the run, not just print).
+  var covBefore2 = errors.length;
   printCoverageInventory();
+  tier2Errors += (errors.length - covBefore2);
   printResults(tier1Errors, tier2Errors, startTime);
   process.exit((tier1Errors + tier2Errors) > 0 ? 1 : 0);
 }

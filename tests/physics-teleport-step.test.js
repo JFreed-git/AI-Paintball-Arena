@@ -70,9 +70,14 @@ const { resolveCollisions3D, updateFullPhysics, getGroundHeight,
 
 let failures = 0, ran = 0;
 const failed = [];
+// task 118: this net is wired into validate.js TIER1_NET_SUITES, so — like every sibling physics net —
+// it must EMIT one COVERAGE line FROM THE RUN (never typed) or the coverage aggregator flags it as an
+// unaudited hole. Collect the names that actually ran green, mirror physics-edge-standing.test.js's slug.
+const _covered = [];
+function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
 function test(name, fn) {
   ran++;
-  try { fn(); console.log(`  ok   ${name}`); }
+  try { fn(); console.log(`  ok   ${name}`); _covered.push(slug(name)); }
   catch (e) { failures++; failed.push(name); console.log(`  FAIL ${name}\n       ${e.message}`); }
 }
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
@@ -210,4 +215,7 @@ test('E getGroundHeight (airborne) never reports a surface above the feet', () =
 });
 
 console.log(`\n${ran - failures}/${ran} passed`);
-if (failures) { console.log('FAILED: ' + failed.join(', ')); process.exit(1); }
+if (failures) console.log('FAILED: ' + failed.join(', '));
+// Emitted UNCONDITIONALLY before exit (even on a red) so a failing run still declares what it exercised.
+console.log('COVERAGE MODES=[] ROLES=[] HEROES=[] MAPS=[] NET=[' + _covered.join(',') + ']');
+process.exit(failures === 0 ? 0 : 1);
