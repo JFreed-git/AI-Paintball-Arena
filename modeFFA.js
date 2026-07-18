@@ -1372,7 +1372,11 @@
     var entities = [];
     for (var i = 0; i < candidates.length; i++) {
       var c = candidates[i];
-      targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, playerId: c.id });
+      // Victim resolution is by ENTITY (applyCombatHit / task 108), never by a playerId field —
+      // the shared fire engine reads `target.entity`. The old `playerId: c.id` here was the last
+      // vestige of Finding D (a stale playerId that could go undefined); deleted so no future reader
+      // can resurrect it. If you need attribution, resolve it from the entity, as the seam does.
+      targets.push({ segments: c.entity.getHitSegments(), entity: c.entity });
       entities.push(c.entity);
     }
     return { targets: targets, entities: entities };
