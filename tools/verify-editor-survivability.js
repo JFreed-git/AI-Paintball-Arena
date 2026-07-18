@@ -208,6 +208,11 @@ function makeSandbox(three) {
   win.__confirmReturns = true;
   win.alert = function () {};
   win.safeRequestPointerLock = function () {};
+  // task 110 made rebuildSpawnMeshes (which copy/paste/duplicate drive through) read
+  // window.getTeamColor for the marker colour. This net predates 110 and drove GREEN only
+  // against a pre-110 mapEditor.js; on the integrated tip it threw here. The colour is
+  // cosmetic to what this net checks (clipboard/undo/dirty data state), so any hex is fine.
+  win.getTeamColor = function () { return 0xffffff; };
   const sandbox = {
     window: win, document: doc, THREE: three, console: console,
     requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
