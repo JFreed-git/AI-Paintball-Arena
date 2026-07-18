@@ -55,13 +55,18 @@
     { name: "torso", shape: "cylinder", radius: 0.275, height: 0.9, offsetX: 0, offsetY: 1.1, offsetZ: 0 }
   ];
 
-  // World-space gap between a hero's model top and its floating 3D health bar. The bar is anchored
-  // to the model's actual head (bbox top) so every hero gets the SAME clearance regardless of model
-  // height. Chosen to reproduce the historical ~0.5 gap of standard-height models. See task 096: a
-  // fixed local offset floated compact models' bars ~0.7 higher, into arena geometry, where the
-  // camera→bar LOS check (update3DHealthBar checkLOS) hid them — the Slicer dummy showed no bar.
+  // World-space gap between a hero's HEAD and its floating 3D health bar. The bar is anchored a
+  // constant margin above the head-hitbox segment (the isHead segment every hero has), so every
+  // hero gets the SAME clearance above the HEAD regardless of model height, weapon, or raised arms.
+  //   task 096: a fixed local offset floated compact models' bars into arena geometry, where the
+  //             camera→bar LOS check hid them — the Slicer dummy showed no bar. Fixed by anchoring
+  //             to the model bounding box top.
+  //   task 105: the bbox top includes the WEAPON (the Slicer's sword sits above its head), so the
+  //             bar floated over the blade — "slightly too high". Re-anchored to the HEAD segment,
+  //             which no weapon or arm can push up. bbox-top anchoring survives only as a fallback
+  //             for a hero with no head segment.
   var HEALTH_BAR_HEAD_MARGIN = 0.5;
-  var DEFAULT_HEALTH_BAR_LOCAL_Y = 2.05; // fallback if mesh metrics can't be computed
+  var DEFAULT_HEALTH_BAR_LOCAL_Y = 2.05; // last-resort fallback if neither head nor bbox is available
 
   function Player(opts) {
     opts = opts || {};
@@ -300,6 +305,9 @@
     }
     this._buildHitSegments();
     this._updateHitboxes();
+    // Re-anchor the health bar now that the head segment reflects THIS hero (applyHeroToPlayer calls
+    // setHitboxConfig after rebuildMesh, so the earlier reposition used the previous hero's head).
+    this._positionHealthBar();
   };
 
   Player.prototype._buildHitSegments = function () {
@@ -738,13 +746,41 @@
     this._positionHealthBar();
   };
 
-  // Anchor the health bar a consistent margin above the model's head. Called after the bar is
-  // attached and whenever mesh metrics change (rebuildMesh → hero swap). Keeps the bar at the same
-  // above-head clearance for every hero instead of a fixed offset that varies with model height.
+  // Top of the head-hitbox segment expressed as a height ABOVE the feet (feetY), or null if the
+  // hero has no head segment. center.y is feetY + offsetY (see _updateHitboxes), so subtracting
+  // feetY yields a position/feet-independent offset; adding the segment's half-extent gives its top.
+  Player.prototype._headTopAboveFeet = function () {
+    var hs = this._headSegment;
+    if (!hs || !hs.center) return null;
+    var half;
+    if (hs.shape === 'sphere') half = hs.radius || 0;
+    else if (hs.shape === 'cylinder' || hs.shape === 'capsule') half = hs.halfHeight || 0;
+    else half = hs.halfH || 0; // box
+    return (hs.center.y - this.feetY) + half;
+  };
+
+  // Anchor the health bar a constant margin above the hero's HEAD. Called after the bar is attached
+  // and whenever the head geometry changes (rebuildMesh, setHitboxConfig → hero swap). Preference:
+  //   1. the head-hitbox segment top (task 105) — immune to weapons/arms that inflate the model bbox
+  //   2. the whole-model bbox top (task 096) — fallback for a hero with no head segment
+  //   3. a fixed local offset — last resort if neither is available
+  // The bar is a child of the mesh group (which is scaled and sits at feetY + _meshFeetOffset), so a
+  // world-space target height above the feet is converted back into the bar's LOCAL y.
   Player.prototype._positionHealthBar = function () {
     if (!this._healthBarGroup) return;
-    var y = (typeof this._healthBarLocalY === 'number') ? this._healthBarLocalY : DEFAULT_HEALTH_BAR_LOCAL_Y;
-    this._healthBarGroup.position.y = y;
+    var localY;
+    var headTopAboveFeet = this._headTopAboveFeet();
+    if (headTopAboveFeet != null) {
+      var scaleY = (this._meshGroup.scale && this._meshGroup.scale.y) || 1;
+      // world target = feetY + headTopAboveFeet + margin; bar world = (feetY + _meshFeetOffset) +
+      // localY*scale  ⇒  localY = (headTopAboveFeet + margin - _meshFeetOffset) / scale
+      localY = (headTopAboveFeet + HEALTH_BAR_HEAD_MARGIN - (this._meshFeetOffset || 0)) / scaleY;
+    } else if (typeof this._healthBarLocalY === 'number') {
+      localY = this._healthBarLocalY;
+    } else {
+      localY = DEFAULT_HEALTH_BAR_LOCAL_Y;
+    }
+    this._healthBarGroup.position.y = localY;
   };
 
   Player.prototype.update3DHealthBar = function (cameraPos, solids, opts) {

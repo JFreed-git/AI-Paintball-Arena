@@ -1,26 +1,28 @@
-// DOES A DAMAGED TRAINING DUMMY SHOW ITS 3D HEALTH BAR? — specifically the Slicer (task 096).
+// DOES A DAMAGED TRAINING DUMMY SHOW ITS 3D HEALTH BAR, AT THE RIGHT HEIGHT? — the Slicer (096+105).
 //
-// The operator reported: every Training-Range dummy shows a health bar when shot EXCEPT the Slicer.
-// Root cause (measured, not guessed): the 3D bar was pinned at a FIXED local offset above the mesh
-// group ORIGIN, but that origin's world height varies per hero (Player._meshFeetOffset, derived from
-// each model's bounding box). The Slicer's compact model floated its bar ~0.65 higher than every
-// other hero's — high enough that the camera→bar line-of-sight ray (update3DHealthBar's checkLOS
-// occlusion test, which the tick calls) clipped mid-arena geometry, so the bar was hidden while the
-// Slicer itself was in full view. The fix anchors the bar a CONSTANT margin above each hero's actual
-// head (model bbox top), so every hero gets identical above-head clearance.
+// TASK 096 — the operator reported: every Training-Range dummy shows a health bar when shot EXCEPT
+// the Slicer. Root cause (measured): the 3D bar was pinned at a FIXED local offset above the mesh
+// group ORIGIN, whose world height varies per hero (Player._meshFeetOffset). The Slicer's compact
+// model floated its bar high enough that the camera→bar LOS ray (update3DHealthBar's checkLOS test,
+// which the tick calls) clipped geometry and hid the bar while the Slicer was in full view.
+//
+// TASK 105 — the 096 fix anchored the bar above the whole-model BBOX top. But the bbox includes the
+// WEAPON: the Slicer's sword sits above its head, so the bar floated over the blade — "slightly too
+// high". The bar is now anchored a constant margin above the HEAD-hitbox segment (the isHead segment
+// every hero has), which no weapon or raised arm can push up. That is the "standard height above each
+// character model" the operator asked for.
 //
 // WHY THESE CHECKS (each is a lesson this crew paid for):
-//   MAIN      the user-visible outcome: after damage, the Slicer's bar is visible under the tick's
-//             REAL checkLOS:true call. This is the RED on the broken build.
-//   CONTROL   a NON-Slicer dummy's bar is visible under the same call. GREEN on BOTH builds — it is
-//             the discriminator: on the broken build MAIN is red while CONTROL is green, proving the
-//             failure is Slicer-SPECIFIC and the net is not simply always-red (Std 12/20).
-//   ISOLATION the Slicer's bar IS visible under checkLOS:FALSE even on the broken build. This pins
-//             the cause to OCCLUSION of the bar's position — NOT unregistered damage, NOT broken
-//             show-logic. It makes the MAIN red unambiguous: read the reason, don't trust the color.
-//   INVARIANT every dummy's bar sits the SAME distance above its own head (max-min clearance < eps).
-//             Asserts the fix's CONTRACT (consistent anchoring), not just today's symptom (Std 4) —
-//             a future hero with an odd model re-breaks this and goes red naming exactly what it did.
+//   MAIN      the 096 outcome: after damage, the Slicer's bar is visible under the tick's REAL
+//             checkLOS:true call. Guards against the occlusion bug ever returning.
+//   CONTROL   a NON-Slicer dummy's bar is visible under the same call. GREEN on both builds — the
+//             discriminator that proves the net is not simply always-red (Std 12/20).
+//   ISOLATION the Slicer's bar IS visible under checkLOS:FALSE. Pins any hide to OCCLUSION, not
+//             unregistered damage or broken show-logic.
+//   INVARIANT (task 105, the RED-first for this branch) every dummy's bar sits the SAME distance
+//             above its HEAD (not its bbox/weapon). RED on the 096 behaviour — the Slicer sat ~0.8
+//             above its head (0.5 above its sword) while others sat ~0.5. Asserts the CONTRACT
+//             (clearances AGREE), implementation-agnostic — does not hardcode the margin value.
 //
 // Damage is applied through Player.takeDamage — the same entry point the real hit pipeline calls
 // (modeFFA onHit → entity.takeDamage). This net does not raycast a weapon: the bug is purely about
@@ -78,8 +80,20 @@ function check(name, ok, detail) {
       const solids = (st.arena && st.arena.solids) || [];
       const ids = Object.keys(st.players).filter(k => k.indexOf('tbot_') === 0);
 
-      function modelTopWorldY(p) {
-        // bbox of the model EXCLUDING the health bar group (which we anchor ABOVE the model top)
+      // The reference the bar's clearance is measured against is the HEAD-hitbox segment top (task
+      // 105), NOT the whole-model bbox top (task 096). The whole-model bbox includes the WEAPON —
+      // the Slicer's sword sits above its head — so a bar anchored to the bbox floats over the blade
+      // "slightly too high". The head segment is what a player calls "the head", and no weapon or
+      // raised arm can push it up. wholeModelTopWorldY is measured too, only to log the gap.
+      function headTopWorldY(p) {
+        const hs = p._headSegment;
+        if (!hs || !hs.center) return null;
+        const half = (hs.shape === 'sphere') ? (hs.radius || 0)
+          : (hs.shape === 'cylinder' || hs.shape === 'capsule') ? (hs.halfHeight || 0)
+          : (hs.halfH || 0); // box
+        return hs.center.y + half;
+      }
+      function wholeModelTopWorldY(p) {
         const bar = p._healthBarGroup, parent = bar && bar.parent;
         if (parent) parent.remove(bar);
         p._meshGroup.updateMatrixWorld(true);
@@ -97,17 +111,22 @@ function check(name, ok, detail) {
         p.update3DHealthBar(cam.position, solids, { checkLOS: false });
         const visibleNoLOS = !!(p._healthBarGroup && p._healthBarGroup.visible);
 
-        // checkLOS:TRUE — exactly what the tick calls; this is where the Slicer bar was hidden
+        // checkLOS:TRUE — exactly what the tick calls; this is where the Slicer bar was hidden (096)
         p.update3DHealthBar(cam.position, solids, { checkLOS: true });
         const visibleLOS = !!(p._healthBarGroup && p._healthBarGroup.visible);
 
         const barW = new THREE.Vector3(); p._healthBarGroup.getWorldPosition(barW);
-        const aboveHead = barW.y - modelTopWorldY(p);
+        const headTop = headTopWorldY(p);
+        const wholeTop = wholeModelTopWorldY(p);
+        const aboveHead = (headTop == null) ? null : barW.y - headTop;
 
         return {
           id, heroId: p._heroId, maxHealth: p.maxHealth,
           damaged, visibleNoLOS, visibleLOS,
-          barWorldY: +barW.y.toFixed(3), aboveHead: +aboveHead.toFixed(3)
+          barWorldY: +barW.y.toFixed(3),
+          headTopY: headTop == null ? null : +headTop.toFixed(3),
+          wholeModelTopY: +wholeTop.toFixed(3),
+          aboveHead: aboveHead == null ? null : +aboveHead.toFixed(3)
         };
       });
       return { camY: +cam.position.y.toFixed(2), solids: solids.length, bots };
@@ -115,8 +134,9 @@ function check(name, ok, detail) {
 
     console.log('\n  camera y=' + R.camY + '   arena solids=' + R.solids);
     for (const b of R.bots) {
-      console.log('    ' + b.id + '  hero=' + b.heroId + '  maxHP=' + b.maxHealth +
-        '  damaged=' + b.damaged + '  bar@y=' + b.barWorldY + '  aboveHead=' + b.aboveHead +
+      console.log('    ' + b.id + '  hero=' + b.heroId + '  bar@y=' + b.barWorldY +
+        '  headTop=' + b.headTopY + '  modelTop=' + b.wholeModelTopY +
+        '  aboveHEAD=' + b.aboveHead +
         '  visible[noLOS=' + b.visibleNoLOS + ' LOS=' + b.visibleLOS + ']');
     }
 
@@ -133,6 +153,11 @@ function check(name, ok, detail) {
     // Every dummy actually took damage (precondition for the bar to show at all — assert, don't assume)
     check('every dummy registered damage (health < maxHealth)', R.bots.every(b => b.damaged),
       R.bots.filter(b => !b.damaged).map(b => b.heroId).join(',') || 'all damaged');
+
+    // Every dummy resolves a HEAD reference — otherwise the clearance below is silently measuring the
+    // whole-model bbox fallback, and the invariant would not be testing the head anchor at all.
+    check('every dummy has a head reference to anchor against', R.bots.every(b => b.headTopY != null),
+      R.bots.filter(b => b.headTopY == null).map(b => b.heroId).join(',') || 'all heroes have a head segment');
 
     // ISOLATION — the Slicer bar shows with occlusion OFF, on any build. Nails the cause as occlusion.
     check('ISOLATION: the Slicer bar shows with the LOS check OFF (damage & show-logic are fine)',
@@ -153,14 +178,24 @@ function check(name, ok, detail) {
         ? 'the operator\'s bug is fixed — the Slicer bar is no longer occluded'
         : 'THE BUG: the Slicer bar is hidden by the LOS check while the Slicer is in full view');
 
-    // INVARIANT — every hero's bar sits the SAME distance above its own head. Asserts the fix's
-    // contract (consistent anchoring), implementation-agnostic (does not hardcode the margin value).
+    // INVARIANT (task 105) — every hero's bar sits the SAME distance above its HEAD (not its model
+    // bbox top). This is the "standard height above each character model" the operator asked for.
+    // RED on the 096 behaviour: the Slicer's bar was anchored to its bbox top (above its sword), so
+    // it sat ~0.8 above its head while every other hero sat ~0.5. Implementation-agnostic: asserts
+    // the clearances AGREE, not that any equals a hardcoded margin.
     const clearances = R.bots.map(b => b.aboveHead);
     const spread = Math.max(...clearances) - Math.min(...clearances);
-    check('INVARIANT: every dummy\'s bar sits the same distance above its own head',
+    check('INVARIANT: every dummy\'s bar sits the same distance above its HEAD (not its weapon/bbox)',
       spread < CLEARANCE_EPS,
-      'clearance spread ' + spread.toFixed(3) + ' (< ' + CLEARANCE_EPS + ' required); per-hero ' +
-      R.bots.map(b => b.heroId + '=' + b.aboveHead).join(' '));
+      'above-HEAD clearance spread ' + spread.toFixed(3) + ' (< ' + CLEARANCE_EPS + ' required); ' +
+      'per-hero ' + R.bots.map(b => b.heroId + '=' + b.aboveHead).join(' '));
+
+    // And the operator's exact complaint, stated directly: the Slicer must not sit HIGHER above its
+    // head than the other dummies. RED on 096 (Slicer ~0.8 vs others ~0.5).
+    const maxOther = Math.max(...others.map(b => b.aboveHead));
+    check('the Slicer\'s bar is not higher above its head than the other dummies',
+      slicer.aboveHead <= maxOther + CLEARANCE_EPS,
+      'Slicer above-head ' + slicer.aboveHead + ' vs max other ' + maxOther.toFixed(3));
 
   } finally {
     await browser.close();
@@ -168,7 +203,8 @@ function check(name, ok, detail) {
   }
 
   console.log('\n' + (failures === 0
-    ? '\x1b[32mALL CHECKS PASSED\x1b[0m — every training dummy, Slicer included, shows a health bar when shot'
+    ? '\x1b[32mALL CHECKS PASSED\x1b[0m — every training dummy, Slicer included, shows a health bar when ' +
+      'shot, the same distance above its HEAD'
     : '\x1b[31m' + failures + ' FAILED\x1b[0m'));
   console.log('COVERAGE MODES=[training] ROLES=[local] HEROES=[marksman,brawler,mage,slicer] ' +
               'MAPS=[training-range] NET=[' + covered.join(',') + ']');
