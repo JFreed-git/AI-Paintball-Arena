@@ -389,31 +389,75 @@ async function assertGameLoopAlive(page, opts) {
   return { frames: frames, exempt: false };
 }
 
-// ARM AN FFA ROUND — BY THE ROUTE A PLAYER ACTUALLY TAKES.
+// DRIVE AN FFA MATCH TO A LIVE ROUND — the ONE way a net reaches roundActive===true.
 //
-// I first wrote this as `window.startFFARound()`. worker-2 and worker-6 caught it: THAT EXPORT IS
-// DEAD. Grep the whole tree and it occurs exactly ONCE — its own definition at modeFFA.js:3353. NO
-// PRODUCT CODE CALLS IT. A harness that arms the round through it is exercising a door the player
-// does not have, and it would have quietly become the thing every future net copied. **A test that
-// reaches the game by a route no player can take is not testing the game.**
+// worker-1 established BY HAND (task 079) what actually gates round start on the host path: after
+// startFFAHost, the game shows a pre-round HERO-SELECT overlay and does NOT start the round until it
+// closes. It self-releases two ways: a player picks a hero (round live after the ~3s COUNTDOWN_SECONDS
+// countdown), OR nobody touches it and it AUTO-LOCKS the default hero after HERO_SELECT_SECONDS (~15s),
+// then the same 3s countdown. So a net that just `startFFAHost` + waits for roundActive sits false for
+// ~18s and, headless, forever — nothing clicks. THAT is why worker-2's 12s host-tick run measured
+// `roundActive: false -> false`: not a bug, an un-driven gate. This helper drives past it.
 //
-// The real route is the hero-select overlay: CLICK A HERO CARD (round live in ~3s), or let the
-// auto-lock fire (~25s). Round start is TIMER-driven end to end, so it arms even on a dead-loop
-// browser — NEEDS_ROUND and NEEDS_GAME_LOOP are two INDEPENDENT axes and must not be collapsed
-// (worker-4's falsifiable prediction; worker-7 ran it and it held with rAF at 1).
+// NOT `window.startFFARound()`: worker-2/worker-6 proved that export was DEAD (its only occurrence was
+// its own definition — no product code ever called it), and task 080 has since DELETED it outright. A
+// harness that armed through it would have exercised a door no player has, and every net that copied us
+// would have inherited the cheat. A test that reaches the game by a route no player can take is not
+// testing the game.
 //
-// We CLICK rather than wait out the auto-lock: 3s beats 25s, and the click is what a player does.
-var ROUND_ARM_MS = 45000;   // the auto-lock alone is ~25s — puppeteer's 30s default has NO margin.
+// PREFERRED release: `window.lockInPreRoundHeroSelect()` — the game's OWN function (heroSelectUI.js),
+// the one the game itself calls when all humans confirm. It locks in the CURRENT hero (default
+// 'marksman', so it needs no card click) immediately, skipping the ~15s wait, and it is DOM-FREE — it
+// does not depend on a card being rendered or hittable. FALLBACK: click a `.hero-card`, exactly what a
+// player does, for the case the lock-in export is somehow absent.
+//
+// THE GOTCHA (task 079): the overlay (#heroSelectOverlay) is `position:fixed`, so `element.offsetParent`
+// is NULL even when it is fully visible. NEVER detect the overlay with offsetParent — a wait on it
+// would hang on a visible overlay. Use the product's own `window._heroSelectOpen` flag (below), or
+// `!overlay.classList.contains('hidden')`.
+//
+// Round start is TIMER-driven end to end, so the round arms even on a dead-loop (shim) browser —
+// NEEDS_ROUND and NEEDS_GAME_LOOP are two INDEPENDENT axes and must not be collapsed (worker-4's
+// prediction; worker-7 confirmed it holds with rAF at 1). The post-condition is POLLED, never slept on
+// (Std 24), so this is LOAD-IMMUNE BY CONSTRUCTION: a slow box just polls more, never false-resolves.
+var ROUND_ARM_MS = 45000;   // auto-lock alone is ~15s + a 3s countdown; puppeteer's 30s default has NO margin.
 
-async function armFFARound(page, opts) {
+async function driveToLiveRound(page, opts) {
   opts = opts || {};
   var deadline = opts.timeoutMs || ROUND_ARM_MS;
-  await waitInPage(page, "!!document.querySelector('.hero-card')",
-                   { timeoutMs: deadline, label: 'hero-select overlay rendered its cards' });
-  await page.click('.hero-card');   // a REAL, trusted click — the player's own way in
+
+  // 1) Wait for the pre-round hero-select GATE to be open AND lockable — via the product's own flag,
+  //    not the DOM (offsetParent is null on the fixed overlay; see THE GOTCHA above).
+  await waitInPage(page,
+    "window._heroSelectOpen === true && typeof window.lockInPreRoundHeroSelect === 'function'",
+    { timeoutMs: deadline, label: 'pre-round hero-select overlay open (window._heroSelectOpen)' });
+
+  // 2) Release the gate. Preferred: the game's own lock-in (DOM-free, skips the ~15s wait). Fallback:
+  //    a real hero-card click.
+  var locked = await page.evaluate(function () {
+    if (typeof window.lockInPreRoundHeroSelect === 'function') {
+      try { window.lockInPreRoundHeroSelect(); return true; } catch (e) { return false; }
+    }
+    return false;
+  });
+  if (!locked) {
+    await waitInPage(page, "!!document.querySelector('.hero-card')",
+                     { timeoutMs: deadline, label: 'hero-select cards rendered (click fallback)' });
+    await page.click('.hero-card');   // a REAL, trusted click — the player's own way in
+  }
+
+  // 3) Poll the REAL post-condition — the round is live. roundActive flips true after the 3s countdown
+  //    that follows lock-in. Never a fixed sleep (Std 24).
   await waitInPage(page,
     '!!(window.getFFAState && window.getFFAState() && window.getFFAState().match && window.getFFAState().match.roundActive)',
-    { timeoutMs: deadline, label: 'FFA round went live via the hero-select route (roundActive true)' });
+    { timeoutMs: deadline, label: 'FFA round went live (roundActive true)' });
+}
+
+// armFFARound — RETAINED NAME for existing callers (validate.js). There is exactly ONE round-arming
+// implementation: driveToLiveRound. Do NOT re-add a second path (Std 6: a copy doesn't have to drift to
+// be wrong — it can be born incomplete). New nets call driveToLiveRound directly.
+async function armFFARound(page, opts) {
+  return driveToLiveRound(page, opts);
 }
 
 module.exports = {
@@ -425,6 +469,7 @@ module.exports = {
   newGamePage: newGamePage,
   waitInPage: waitInPage,
   assertGameLoopAlive: assertGameLoopAlive,
+  driveToLiveRound: driveToLiveRound,
   armFFARound: armFFARound,
   CHROME_ARGS: CHROME_ARGS,
   PAGE_READY_MS: PAGE_READY_MS,
