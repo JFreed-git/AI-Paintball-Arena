@@ -113,11 +113,23 @@ function getGroundHeight(pos, solids, feetY, grounded, radius) {
   var originY = currentFeetY + EYE_HEIGHT + 5;
   var farDist = originY - GROUND_Y + 10;
 
-  // Cast from center + 4 foot corners to reliably detect ground at block edges
+  // Probe the ground under the player's whole FOOTPRINT — center, the 4 axis extremes, and the
+  // 4 diagonal corners — all at the FULL collision radius `r`, not a shrunken 0.7*r.
+  //
+  // This footprint must match resolveCollisions3D's, and that is the whole point. The resolver
+  // treats a block as solid (and snaps the player onto its top) out to the full radius-expanded
+  // AABB — a square of half-extent `r`. Ground detection previously probed only to 0.7*r, so in
+  // the band between 0.7*r and r past a block edge the two disagreed EVERY FRAME: getGroundHeight
+  // reported "no ground, fall", the resolver's surface-snap put the feet back on the block top,
+  // and the player vibrated up/down on the edge (task 095). Probing the same footprint the
+  // resolver supports makes the two agree by construction — on straight edges and, via the corner
+  // rays, on block corners too. It removes a coupling (two different radii for one capsule); it is
+  // not a re-tuned magic number — every offset is PLAYER_RADIUS, the one authoritative radius.
   var offsets = [
     [0, 0],
-    [r * 0.7, 0], [-r * 0.7, 0],
-    [0, r * 0.7], [0, -r * 0.7]
+    [r, 0], [-r, 0],
+    [0, r], [0, -r],
+    [r, r], [r, -r], [-r, r], [-r, -r]
   ];
 
   var bestY = GROUND_Y;
