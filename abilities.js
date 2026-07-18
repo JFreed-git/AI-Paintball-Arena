@@ -1518,8 +1518,9 @@
     var dir = _getFullLookDir(player);
     var origin = player.position.clone();
 
-    // Simple hitscan: check all enemy candidates
-    var hitCandidates = window.getAllHitCandidates(player);
+    // Simple hitscan: check all enemy candidates. Pass the shooter's team so same-team players (and
+    // allied deployables) are skipped in TDM — no friendly fire (task 107; mirrors the drone at 2920).
+    var hitCandidates = window.getAllHitCandidates(player, player._team || 0);
     var bestHit = null;
     var bestDist = beamRange + 1;
 
@@ -1985,9 +1986,10 @@
         continue;
       }
 
-      // Damage enemies in radius + height (host only)
+      // Damage enemies in radius + height (host only). Pass the owner's team so a teammate standing in
+      // the pool takes no DoT in TDM — no friendly fire (task 107; mirrors the drone at 2920).
       if (!isNonHostClient) {
-        var hitCandidates = window.getAllHitCandidates(player);
+        var hitCandidates = window.getAllHitCandidates(player, player._team || 0);
         for (var j = 0; j < hitCandidates.length; j++) {
           var candidate = hitCandidates[j].entity;
           if (!candidate.alive) continue;
@@ -2926,7 +2928,7 @@
     for (var i = 0; i < hitCandidates.length; i++) {
       var c = hitCandidates[i];
       if (c.entity && c.entity.alive && c.entity !== player && c.entity !== ownCC && c.entity !== ownDrone) {
-        targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, playerId: c.playerId });
+        targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, id: c.id });   // candidates emit `id`, not `playerId` (task 107 D)
         targetEntities.push(c.entity);
       }
     }
@@ -3001,7 +3003,7 @@
     for (var i = 0; i < hitCandidates.length; i++) {
       var c = hitCandidates[i];
       if (c.entity && c.entity.alive && c.entity !== player && c.entity !== ownCC && c.entity !== ownDrone) {
-        targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, playerId: c.playerId });
+        targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, id: c.id });   // candidates emit `id`, not `playerId` (task 107 D)
         targetEntities.push(c.entity);
       }
     }
