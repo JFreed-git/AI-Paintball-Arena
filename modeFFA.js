@@ -1896,6 +1896,15 @@
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
       var entry = state.players[id];
+      // Stamp the wrapper's team + owner id onto the entity so deployables (the Drone Pilot's CC and
+      // drone) — which live OUTSIDE state.players — can inherit their owner's team and attribution id
+      // (task 102). Without this, player._team / player._dpOwnerId are never set, so the deployables
+      // are teamless (team 0) and unowned: they damage allies, allied AI targets them, and the owner
+      // can shoot their own. Cheap two writes; kept current so a between-round team change is picked up.
+      if (entry && entry.entity) {
+        entry.entity._team = entry.team || 0;
+        entry.entity._dpOwnerId = id;
+      }
       if (!entry || !entry.entity || !entry.entity.abilityManager || entry.isTrainingBot) continue;
       entry.entity.abilityManager.update(dtMs);
 
