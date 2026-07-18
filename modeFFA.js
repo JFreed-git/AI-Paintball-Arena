@@ -642,10 +642,18 @@
       // the spawn's direction on frame one, and the host's first snapshot carries that yaw.
       applySpawnFacing(ai.player, spawn, false);
 
-      // Resolve 'random' hero to an actual random pick from available heroes
+      // Resolve the bot's hero. Bots may not play every hero — the Drone Pilot's deploy/pilot kit
+      // has no AI behaviour (task 103) — so BOTH a 'random' slot AND any explicit-but-unplayable id
+      // (e.g. a stale lobby/server config) are drawn from / coerced to the AI-playable set. This is
+      // the single chokepoint every bot passes through (lobby dropdown, random, server bots,
+      // aiConfigs), so gating it here catches all of them regardless of how the id arrived.
+      var aiPool = (typeof window.getAIPlayableHeroes === 'function' && window.getAIPlayableHeroes().length)
+        ? window.getAIPlayableHeroes()
+        : (window.HEROES || []);
       var resolvedHeroId = slot.heroId;
-      if (resolvedHeroId === 'random' && window.HEROES && window.HEROES.length > 0) {
-        resolvedHeroId = window.HEROES[Math.floor(Math.random() * window.HEROES.length)].id;
+      var notPlayable = (typeof window.isAIPlayableHero === 'function') && !window.isAIPlayableHero(resolvedHeroId);
+      if ((resolvedHeroId === 'random' || notPlayable) && aiPool.length > 0) {
+        resolvedHeroId = aiPool[Math.floor(Math.random() * aiPool.length)].id;
       }
 
       // Apply selected hero and adjust AI playstyle for weapon type

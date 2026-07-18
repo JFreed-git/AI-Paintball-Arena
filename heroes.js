@@ -226,6 +226,33 @@
     return null;
   }
 
+  // ── AI-playable hero filter (single source of truth) ────────────────
+  // Some heroes cannot be played by a bot. The Drone Pilot's kit is "deploy a fortified Command
+  // Center and pilot a drone" — a build-and-command loop the AI has no behaviour for, so a bot
+  // assigned to it just stands inert. A HUMAN picking any hero is unaffected; this gates ONLY
+  // bot/AI hero assignment (lobby dropdown + random/default pick). See task 103.
+  //
+  // Excluded by STABLE ID, and this is deliberate — it fails CLOSED. An id blocklist keeps
+  // excluding the hero even if the loaded hero list ever drops a field; a per-hero `aiPlayable`
+  // data flag would fail OPEN (a missing flag silently lets the hero back into the bot pool).
+  // To make a future hero un-pickable by bots, add its id here — the one place both paths read.
+  var AI_EXCLUDED_HERO_IDS = ['dronePilot'];
+
+  function isAIPlayableHero(id) {
+    return AI_EXCLUDED_HERO_IDS.indexOf(id) === -1;
+  }
+
+  // The subset of the live hero roster a bot may be assigned. Reads window.HEROES at call time,
+  // so it reflects the server-loaded roster (which the built-in fallback set does not include).
+  function getAIPlayableHeroes() {
+    var list = window.HEROES || BUILTIN_HEROES || [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id && isAIPlayableHero(list[i].id)) out.push(list[i]);
+    }
+    return out;
+  }
+
   /**
    * Load all heroes from the server API and replace window.HEROES.
    * Falls back to built-in heroes on failure.
@@ -427,6 +454,8 @@
   window.HEROES = HEROES;
   window.BUILTIN_HEROES = BUILTIN_HEROES;
   window.getHeroById = getHeroById;
+  window.isAIPlayableHero = isAIPlayableHero;
+  window.getAIPlayableHeroes = getAIPlayableHeroes;
   window.applyHeroToPlayer = applyHeroToPlayer;
   window.loadHeroesFromServer = loadHeroesFromServer;
 

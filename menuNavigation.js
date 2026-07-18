@@ -1333,14 +1333,25 @@ function lobbyRenderAISlot(row, slotIndex, aiConfig, isHost) {
     randomOpt.textContent = 'Random';
     heroSel.appendChild(randomOpt);
 
-    var heroes = lobbyGetHeroNames();
+    // Offer only heroes a bot can actually play — the Drone Pilot's deploy/pilot kit has no AI
+    // behaviour (task 103). Filtered from the single source of truth in heroes.js, so the lobby
+    // list and the random/spawn pool can never drift apart.
+    var heroes = (typeof window.getAIPlayableHeroes === 'function')
+      ? window.getAIPlayableHeroes().map(function (hh) { return { id: hh.id, name: hh.name }; })
+      : lobbyGetHeroNames();
     for (var h = 0; h < heroes.length; h++) {
       var opt = document.createElement('option');
       opt.value = heroes[h].id;
       opt.textContent = heroes[h].name;
       heroSel.appendChild(opt);
     }
-    heroSel.value = aiConfig.hero || 'random';
+    // A stored config carrying a now-unplayable hero (e.g. a stale slot) must not select a missing
+    // option — fall back to Random so the control never renders in a broken/empty state.
+    var storedHero = aiConfig.hero || 'random';
+    if (storedHero !== 'random' && typeof window.isAIPlayableHero === 'function' && !window.isAIPlayableHero(storedHero)) {
+      storedHero = 'random';
+    }
+    heroSel.value = storedHero;
     heroSel.addEventListener('change', function () {
       var idx = parseInt(this.getAttribute('data-slot'), 10);
       if (window._lobbyState && window._lobbyState.aiSlots[idx]) {
