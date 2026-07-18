@@ -1,3 +1,43 @@
+// RUNNER: manual
+//
+// ⚠️ THIS SAID `RUNNER: auto` AND THAT WAS A FALSE PROMISE. It is manual until the launcher is fixed.
+//
+// The declaration is a claim about THIS net (headless, ephemeral port, 0/1/2 exit contract) — every
+// clause of which is true. But it says nothing about the LAUNCHER underneath it, and that is where the
+// hazard lives: this net calls the shared launchGameBrowser(), which passes `channel: "chrome"`
+// (tests/harness-server.js:253) and starts the operator's real Chrome.app. On macOS that gets a DOCK
+// ICON even under --headless=new. Headless is not invisible. Eight agents x repeated suite runs put 41
+// Chrome processes on the operator's machine and ended a session.
+//
+//   `auto` IS NOT A PROPERTY OF THE NET. IT IS A PROPERTY OF THE NET *PLUS THE LAUNCHER IT CALLS*.
+//
+// I knew this and I put it in a hub message. A message dies with the session, and the agents most likely
+// to break a rule are the ones who respawned after it was announced — so the runner (078) would have
+// read `auto` off this line and done exactly the thing that stopped us. Crew Std 118: a constraint that
+// must survive a respawn is a FILE, not a message.
+//
+// TO RESTORE `auto` — AND READ THE CONDITION CAREFULLY, BECAUSE IT HAS ALREADY BEEN MISREAD ONCE:
+//
+//   FLIP THIS LINE IN THE SAME COMMIT THAT PUTS THE FIXED LAUNCHER ON *THIS* TREE.
+//
+// Not when someone has fixed the launcher SOMEWHERE. The condition is about the tree this file is
+// standing on, because that is the launcher this net will actually call. 078 fixed
+// tests/harness-server.js on `worker-8/task-078` — and while this file's branch still carried the
+// UNCONDITIONAL `channel:'chrome'` at line 253, flipping to `auto` here would have re-armed the exact
+// landmine, with the exact reasoning that planted it. "The fix reaches me for free" is true of the
+// MERGE, not of the day the fix was written.
+//
+// Verify before flipping — one command, no browser:
+//   grep -c "channel: *'chrome'" tests/harness-server.js     # must be OPT-IN only, not line 253
+//
+// No other edit is needed: this net calls the SHARED launcher, so the fix does reach it for free once
+// it is actually here. That is the payoff for not hand-rolling the boot.
+//
+// (This line used to end "Wire it." — it was written when the only thing blocking the gate was that
+// its red had no remedy. 087 turned the 33 spawns, so the remedy exists; the gate REDS on a
+// badly-authored facing, proven — spawn_7 aimed at a wall, exit 1. What blocks it now is the
+// LAUNCHER, not the gate. Wire it the day the Dock stays empty, and not before.)
+//
 // DOES A SPAWN POINT THE PLAYER AT THE MAP, OR AT A WALL?
 //
 // The Training Range shipped with the player spawning FACING AWAY from all nine targets — a bare
@@ -22,15 +62,26 @@
 // If the engine's geometry changes, this check changes with it. It cannot drift.
 //
 // ── `facing` IS READ WITH A DEFAULT OF 0, AND THAT IS LOAD-BEARING ──────────────────────────────
-// Task 089 adds a per-spawn `facing` field; today no map has one and modeFFA hardcodes yaw 0 at
-// four sites. worker-4 caught the trap in their own audit before it cost anyone a day:
+// Task 089 added a per-spawn `facing` field; task 087 authored 33 of them and built the rail that
+// makes modeFFA honour them. worker-4 caught the trap in their own audit before it cost anyone a day:
 //
 //   > "My audit HARDCODES THE EXACT ASSUMPTION THAT IS THE BUG. The red arm would SURVIVE the fix
 //   >  and keep screaming — and it fails in the FLATTERING direction: you land the format fix, the
 //   >  audit still says 20, and the obvious reading is 'the fix didn't work.'"
 //
-// `facing ?? 0` means: absent -> 0 -> exactly today's behaviour. So this check is RED before the
-// fix and GREEN after it, and A RED ARM THAT CANNOT GO GREEN IS NOT A CONTROL — IT IS A TRAP.
+// `facing ?? 0` means: absent -> 0 -> exactly today's behaviour. So this check was RED before the
+// fix and is GREEN after it, and A RED ARM THAT CANNOT GO GREEN IS NOT A CONTROL — IT IS A TRAP.
+//
+// AND IT STAYS A LIVE GATE, NOT A SPENT ONE: it measures clearance ALONG the authored yaw, so a
+// WRONGLY-authored `facing` is the very thing the raycast sees. Proven, not asserted — aiming
+// Quadrants/ffa/spawn_7 (19.8m clear at yaw 0, no facing) at a wall via facing=1.571 REDS it at
+// 4.8m, exit 1. A gate that merely IGNORED the field would have stayed green at 19.8m. That is
+// the discriminating control: this gate's verdict DEPENDS on the field.
+//
+// ── WHAT THIS GATE STILL CANNOT SEE ─────────────────────────────────────────────────────────────
+// It reads MAP DATA. It never boots the game. So it CANNOT tell you whether modeFFA reads `facing`
+// at all — with every facing authored and the rail reverted, THIS GATE IS GREEN AND EVERY PLAYER
+// STILL SPAWNS AT YAW 0. That question belongs to tools/verify-spawn-facing-rail.js. Run both.
 //
 // ── THE THRESHOLD IS SOURCED FROM THE PRODUCT, NOT INVENTED ─────────────────────────────────────
 // 8.5m is the clearance of the Training Range's old spawn (-32, -41.5), which worker-7 SCREENSHOTTED
@@ -109,6 +160,23 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
 
       // ── CONTROL FIRST. If the instrument cannot separate the known wall from the known range,
       //    nothing it says about the other 52 spawns is evidence.
+
+      // The unit boundary must EXIST before any of this means anything. Without it,
+      // `window.spawnFacingRadians(s)` yields undefined, every raycast fires down a NaN
+      // direction, and the gate reports whatever that happens to produce. A gate that can
+      // run without the thing it grades against is not a gate.
+      if (typeof window.spawnFacingRadians !== 'function') {
+        throw new Error('window.spawnFacingRadians is missing — mapSchema.js owns the `facing` ' +
+          'unit (degrees) and must load before this runs. Refusing to grade spawns against a ' +
+          'unit nobody defines.');
+      }
+      // CONTROL on the boundary itself (Standard 96): if someone flattens spawnFacingRadians()
+      // into an identity, every assertion below still runs and quietly grades radians again.
+      if (Math.abs(window.spawnFacingRadians({ facing: 180 }) - Math.PI) > 1e-9) {
+        throw new Error('control failed: spawnFacingRadians({facing:180}) != PI — the boundary is ' +
+          'not converting degrees, so this gate cannot be trusted to see the bug it exists for.');
+      }
+
       const cmap = await window.fetchMapData(cfg.map);
       const carena = window.buildArenaFromMap(cmap, cfg.mode);
       out.control = {
@@ -129,8 +197,15 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
           try { arena = window.buildArenaFromMap(data, mode); }
           catch (e) { out.rows.push({ map: name, mode, error: String(e && e.message || e) }); continue; }
           for (const s of spawns) {
-            // `facing` absent -> 0. Exactly today's hardcoded behaviour; correct after 089 too.
-            const yaw = (typeof s.facing === 'number') ? s.facing : 0;
+            // `facing` is stored in DEGREES (mapSchema.js:140). Ask the boundary that OWNS
+            // that unit; do not read the raw field and do not copy `deg * PI/180` here.
+            //
+            // This gate used to read `s.facing` raw — the SAME mistake modeFFA.js made — and
+            // that is precisely why it certified the bug. A gate that shares the code under
+            // test's misconception cannot fail: it grades the answer against itself and the
+            // two agree perfectly (Standard 111, the circular oracle). It went green on 33
+            // spawns that the editor drew face-first into a wall.
+            const yaw = window.spawnFacingRadians(s);
             out.rows.push({
               map: name, mode, id: s.id, team: (s.team || 0),
               pos: s.position, yaw: yaw, hasFacing: typeof s.facing === 'number',
@@ -180,7 +255,7 @@ function fail(n, d) { failures++;            console.log('  \x1b[31mFAIL\x1b[0m 
     const withFacing = rows.filter(r => r.hasFacing).length;
 
     console.log('\n  ' + rows.length + ' spawns across ' + result.names.length + ' maps' +
-                '   (declaring a `facing`: ' + withFacing + ' — 0 until task 089 lands)\n');
+                '   (declaring a `facing`: ' + withFacing + ' of ' + rows.length + ')\n');
     const byMap = {};
     for (const r of bad) (byMap[r.map + ' ' + r.mode] = byMap[r.map + ' ' + r.mode] || []).push(r);
     for (const k of Object.keys(byMap)) {

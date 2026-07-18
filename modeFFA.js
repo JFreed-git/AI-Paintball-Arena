@@ -226,6 +226,92 @@
     return d;
   }
 
+  // ── THE SPAWN → YAW RAIL ────────────────────────────────────────────────────────────────
+  // A spawn is a POSITION AND A DIRECTION. It always was — the map format simply had no
+  // field for the direction (task 089 added it), so this file hardcoded yaw 0 at four
+  // camera sites and REBUILT every spawn object with only {position, team}, dropping the
+  // direction on the floor three separate times. That is why players spawn facing walls.
+  //
+  // The rule this rail enforces: NOTHING IN THIS FILE HANDS OUT A BARE POSITION. A spawn
+  // result carries both halves, and `applySpawnFacing` applies both together. A caller
+  // cannot place a body and silently forget which way it points, because there is no
+  // position-only value for them to get hold of.
+
+  // The ENGINE YAW (radians) for a spawn. ABSENT MEANS 0 — exactly the old hardcoded
+  // behaviour, so every un-authored map behaves as it does today.
+  //
+  // ── `facing` IS STORED IN DEGREES. THIS FUNCTION DOES NOT KNOW THAT, AND MUST NOT. ──────
+  // The first version of this rail read the raw field and used it AS RADIANS. The game was
+  // self-consistent — I authored radians and read radians — and it disagreed with the editor,
+  // the mirror and the validator BY A FACTOR OF 57.3. The editor drew all 33 "fixed" spawns
+  // at 0.4°–5.9° (i.e. still at the wall), and one Mirror click wrote a corrupted file.
+  //
+  // `mapSchema.js` owns the unit and says so in its own comment: *"The value is interpreted
+  // exactly once, at the boundary, in spawnFacingRadians()."* THIS FILE WAS A SECOND
+  // INTERPRETATION POINT. So it no longer interprets: it ASKS.
+  //
+  // Do NOT "fix" this by writing `deg * Math.PI / 180` here. That is a second copy of the
+  // conversion, which is task 069 (crosshair.js owns the FOV bounds; menuNavigation.js
+  // re-implements them and nothing makes them agree) — the exact bug this repo is still
+  // paying for. Two copies of a unit is how the seam comes back.
+  //
+  // A MISSING BOUNDARY IS A HARD FAILURE, NOT A FALLBACK. If mapSchema.js has not loaded,
+  // a silent `|| 0` here would spawn every player at yaw 0 and the wall-facing bug would be
+  // back, green and invisible. `|| 0.3` — a plausible value with no owner — is the single
+  // most expensive line in this project's history. So: throw.
+  function spawnFacing(sp) {
+    if (typeof window.spawnFacingRadians !== 'function') {
+      throw new Error(
+        'modeFFA: window.spawnFacingRadians is missing — mapSchema.js owns the `facing` unit ' +
+        '(degrees) and must load before modeFFA.js. Refusing to guess the unit: guessing it ' +
+        'wrong is what made every spawn face a wall while the gate showed green.'
+      );
+    }
+    return window.spawnFacingRadians(sp);   // degrees -> radians, ONCE, at the owner's boundary
+  }
+
+  // ── TWO UNITS, TWO NAMES. THIS IS THE FIX FOR THE SEAM, NOT A TIDY-UP. ──────────────────
+  //   `facing`  = DEGREES.  What the map file stores and the editor writes. mapSchema owns it.
+  //   `yaw`     = RADIANS.  What the engine turns a body by.
+  //
+  // A spawn RESULT carries `yaw`, already converted, because it has crossed the boundary.
+  // A raw map spawn carries `facing`, because it has not.
+  //
+  // The names differ ON PURPOSE. My first fix delegated `spawnFacing()` to the boundary and
+  // left the result field called `facing` — so `applySpawnFacing` converted the ALREADY
+  // CONVERTED value a second time, and 3.5 radians became 0.06. One field name carrying two
+  // units is what produced the original seam; giving the same name to both sides of the
+  // boundary would have rebuilt it inside the fix for it.
+  //
+  // Now a double conversion is UNWRITABLE: `spawnFacingRadians()` reads `.facing`, and a
+  // result has no such field to give it (Std 47 — build the guard from the contract).
+  function spawnResult(position, yaw) {
+    return { position: position, yaw: yaw || 0 };
+  }
+
+  /**
+   * Point a body the way its spawn says to point.
+   *
+   * Takes a spawn RESULT (already in engine radians — see above). It does NOT convert:
+   * the value crossed the boundary once, in claimSpawn, and converting again here is
+   * precisely the bug this comment exists to prevent.
+   *
+   * For the LOCAL player the look direction IS the camera rotation (the mesh is hidden and
+   * the camera is synced to the entity — see CLAUDE.md), so turning the camera is the whole
+   * job. For a bot or a remote body it is the entity yaw. Both are set here, together, so
+   * that "placed" and "aimed" cannot come apart.
+   */
+  function applySpawnFacing(entity, spawn, isLocal) {
+    if (!entity || !spawn) return;
+    var yaw = (typeof spawn.yaw === 'number' && isFinite(spawn.yaw)) ? spawn.yaw : 0;
+    entity.yaw = yaw;
+    entity._hitboxYaw = yaw;
+    if (entity._meshGroup) entity._meshGroup.rotation.set(0, yaw, 0);
+    if (isLocal && typeof camera !== 'undefined' && camera) {
+      camera.rotation.set(0, yaw, 0, 'YXZ');
+    }
+  }
+
   // Spawn points eligible for a team (team 0 spawns are "any team").
   function spawnCandidates(team) {
     if (!state || !state.spawnsFFA || !state.spawnsFFA.length) return [];
@@ -299,13 +385,13 @@
    */
   function claimSpawn(team, opts) {
     opts = opts || {};
-    if (!state) return new THREE.Vector3(0, 0, 0);
+    if (!state) return spawnResult(new THREE.Vector3(0, 0, 0), 0);
     if (!state._spawnsClaimed) state._spawnsClaimed = [];
 
     var candidates = spawnCandidates(team);
     if (!candidates.length) {
       console.error('FFA: map has NO spawn points — falling back to origin.');
-      return new THREE.Vector3(0, 0, 0);
+      return spawnResult(new THREE.Vector3(0, 0, 0), 0);
     }
 
     // Occupancy: points already dealt this round, plus (on respawn) the living players.
@@ -331,7 +417,7 @@
       state._spawnsUsed.push(pick);
       var pos = pick.position.clone();
       state._spawnsClaimed.push(pos.clone());
-      return pos;
+      return spawnResult(pos, pick.yaw);   // already radians — converting again is the seam
     }
 
     // No distinct spawn is available. THIS IS THE LOUD PATH — the old code silently
@@ -365,8 +451,10 @@
         'Players WILL overlap. The map is unplayable at this player count.');
       offset = best.position.clone();
     }
+    // The offset point stands NEAR `best`, so it inherits `best`'s direction — a player
+    // shuffled 2m sideways should still be looking where that spawn looks, not at yaw 0.
     state._spawnsClaimed.push(offset.clone());
-    return offset;
+    return spawnResult(offset, best.yaw);   // already radians — do not re-convert
   }
 
   // Reset the per-round deal. Call at the start of every round.
@@ -376,8 +464,11 @@
     state._spawnsUsed = [];
   }
 
-  // Back-compat wrappers — every placement funnels through claimSpawn().
-  function getTeamSpawnPosition(team) {
+  // Every placement funnels through claimSpawn(). These are named `claim...Spawn`, NOT
+  // `get...Position`, because they no longer return a position — they return a spawn
+  // (position AND facing). A name that says "Position" is exactly how the direction got
+  // dropped for the life of this project.
+  function claimTeamSpawn(team) {
     return claimSpawn(team, {});
   }
 
@@ -506,7 +597,7 @@
   // Assign a spawn point. The `index` argument is vestigial — spawns are no longer handed
   // out by a rotating index (that was the bug: `spawns[index % len]` wrapped and stacked
   // players). Kept for call-site compatibility; claimSpawn() decides.
-  function getSpawnPosition() {
+  function claimAnySpawn() {
     return claimSpawn(0, {});
   }
 
@@ -539,14 +630,17 @@
       var slot = _aiSlots[i];
       var aiId = 'ai-' + i;
       var team = (slot.team && slot.team > 0) ? slot.team : assignTeam();
-      var spawnPos = getTeamSpawnPosition(team);
+      var spawn = claimTeamSpawn(team);
 
       var ai = new AIOpponent({
         difficulty: slot.difficulty,
         arena: state.arena,
-        spawn: { x: spawnPos.x, z: spawnPos.z },
+        spawn: { x: spawn.position.x, z: spawn.position.z },
         color: getTeamColor(team)
       });
+      // A bot re-aims within a frame, so this rarely shows — but its body and hitbox face
+      // the spawn's direction on frame one, and the host's first snapshot carries that yaw.
+      applySpawnFacing(ai.player, spawn, false);
 
       // Resolve 'random' hero to an actual random pick from available heroes
       var resolvedHeroId = slot.heroId;
@@ -805,16 +899,19 @@
     state._teamSpawnIndex = {};
     // Fresh deal each round: every player gets a distinct point, dealt without replacement.
     resetSpawnClaims();
+    var localSpawn = null;
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
       var entry = state.players[id];
       if (!entry || !entry.entity) continue;
-      var spawnPos = claimSpawn(entry.team || 0, {});
+      var spawn = claimSpawn(entry.team || 0, {});
+      if (id === state.localId) localSpawn = spawn;
       // Clean up Drone Pilot state before round reset
       if (entry.entity._dpCC && typeof window._dpFullCleanup === 'function') {
         window._dpFullCleanup(entry.entity);
       }
-      entry.entity.resetForRound(spawnPos);
+      entry.entity.resetForRound(spawn.position);
+      applySpawnFacing(entry.entity, spawn, false);
       entry.alive = true;
       entry.respawnAt = 0;
       state.match.scores[id] = { kills: 0, deaths: 0 };
@@ -825,11 +922,12 @@
     if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
     if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
 
-    // Sync local player camera
+    // Sync local player camera. The facing is applied AFTER syncCameraFromPlayer(), which
+    // only moves the camera — it does not turn it.
     var local = state.players[state.localId];
     if (local && local.entity) {
       local.entity.syncCameraFromPlayer();
-      camera.rotation.set(0, 0, 0, 'YXZ');
+      applySpawnFacing(local.entity, localSpawn, true);
     }
   }
 
@@ -843,8 +941,9 @@
     }
     // Respawn must place relative to where players ACTUALLY are — the old rotating index
     // never looked, so you could respawn directly on top of a living opponent.
-    var spawnPos = claimSpawn(entry.team || 0, { respawn: true, exceptId: id });
-    entry.entity.resetForRound(spawnPos);
+    var spawn = claimSpawn(entry.team || 0, { respawn: true, exceptId: id });
+    entry.entity.resetForRound(spawn.position);
+    applySpawnFacing(entry.entity, spawn, false);
     entry.alive = true;
     entry.respawnAt = 0;
 
@@ -859,7 +958,7 @@
       if (typeof window.resetScopeADS === 'function') window.resetScopeADS();
       if (typeof window.sharedClearBursts === 'function') window.sharedClearBursts();
       entry.entity.syncCameraFromPlayer();
-      camera.rotation.set(0, 0, 0, 'YXZ');
+      applySpawnFacing(entry.entity, spawn, true);
       updateHUDForLocalPlayer();
       if (typeof playGameSound === 'function') playGameSound('respawn');
       showRespawnHeroPrompt();
@@ -2966,12 +3065,13 @@
     if (!state || state.players[clientId]) return;
     var lobbyTeam = state._lobbyTeamAssignments && state._lobbyTeamAssignments[clientId];
     var team = (lobbyTeam && lobbyTeam > 0) ? lobbyTeam : assignTeam();
-    var spawnPos = getTeamSpawnPosition(team);
+    var spawn = claimTeamSpawn(team);
     var p = createPlayerInstance({
-      position: spawnPos,
+      position: spawn.position,
       color: getTeamColor(team),
       cameraAttached: false
     });
+    applySpawnFacing(p, spawn, false);
     state.players[clientId] = {
       entity: p,
       heroId: 'marksman',
@@ -3048,7 +3148,8 @@
         var sp = state.arena.spawnsList[si];
         state.spawnsFFA.push({
           position: new THREE.Vector3(sp.position[0], sp.position[1] || 0, sp.position[2]),
-          team: sp.team || 0
+          team: sp.team || 0,
+          yaw: spawnFacing(sp)   // degrees -> radians, ONCE
         });
       }
     }
@@ -3068,9 +3169,9 @@
     _colorIdx = 0;
     var lobbyHostTeam = state._lobbyTeamAssignments[state.localId];
     var hostTeam = (lobbyHostTeam && lobbyHostTeam > 0) ? lobbyHostTeam : assignTeam();
-    var hostSpawn = getTeamSpawnPosition(hostTeam);
+    var hostSpawn = claimTeamSpawn(hostTeam);
     var hostPlayer = createPlayerInstance({
-      position: hostSpawn,
+      position: hostSpawn.position,
       color: getTeamColor(hostTeam),
       cameraAttached: true
     });
@@ -3123,9 +3224,9 @@
       window.requestGameplayPointerLock();
     }
 
-    // Sync camera to host spawn
+    // Sync camera to host spawn — position, then the direction the spawn points.
     hostPlayer.syncCameraFromPlayer();
-    camera.rotation.set(0, 0, 0, 'YXZ');
+    applySpawnFacing(hostPlayer, hostSpawn, true);
 
     window.ffaActive = true;
     _registerFFAHitProvider();
@@ -3231,7 +3332,8 @@
           var sp = state.arena.spawnsList[si];
           state.spawnsFFA.push({
             position: new THREE.Vector3(sp.position[0], sp.position[1] || 0, sp.position[2]),
-            team: sp.team || 0
+            team: sp.team || 0,
+            yaw: spawnFacing(sp)   // degrees -> radians, ONCE
           });
         }
       }
@@ -3246,9 +3348,9 @@
       // Create local player with team assignment
       _colorIdx = 0;
       var localTeam = assignTeam();
-      var spawnPos = getTeamSpawnPosition(localTeam);
+      var localSpawn = claimTeamSpawn(localTeam);
       var localPlayer = createPlayerInstance({
-        position: spawnPos,
+        position: localSpawn.position,
         color: getTeamColor(localTeam),
         cameraAttached: true
       });
@@ -3289,7 +3391,7 @@
       }
 
       localPlayer.syncCameraFromPlayer();
-      camera.rotation.set(0, 0, 0, 'YXZ');
+      applySpawnFacing(localPlayer, localSpawn, true);
 
       window.ffaActive = true;
       _registerFFAHitProvider();
@@ -3432,7 +3534,8 @@
         var sp = state.arena.spawnsList[si];
         state.spawnsFFA.push({
           position: new THREE.Vector3(sp.position[0], sp.position[1] || 0, sp.position[2]),
-          team: sp.team || 0
+          team: sp.team || 0,
+          yaw: spawnFacing(sp)   // degrees -> radians, ONCE
         });
       }
     }
@@ -3445,9 +3548,9 @@
 
     // Create local player
     _colorIdx = 0;
-    var spawnPos = getSpawnPosition(state._spawnIndex++);
+    var soloSpawn = claimAnySpawn(state._spawnIndex++);
     var localPlayer = createPlayerInstance({
-      position: spawnPos,
+      position: soloSpawn.position,
       color: 0x66ffcc,
       cameraAttached: true
     });
@@ -3526,10 +3629,11 @@
       window.requestGameplayPointerLock();
     }
 
-    // Sync camera to spawn
+    // Sync camera to spawn. This path levelled pitch/roll but left YAW at whatever the
+    // camera happened to be carrying from the menu — so the spawn's direction was ignored
+    // here too, just by a different route than the hardcoded 0 elsewhere.
     localPlayer.syncCameraFromPlayer();
-    camera.rotation.x = 0;
-    camera.rotation.z = 0;
+    applySpawnFacing(localPlayer, soloSpawn, true);
 
     window.ffaActive = true;
     _registerFFAHitProvider();

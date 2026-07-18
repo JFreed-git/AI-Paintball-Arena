@@ -1,3 +1,18 @@
+> # ⚠️ THIS RECORD IS TRUE ABOUT THE RAIL AND SILENT ABOUT THE UNIT. READ THE CORRECTION FIRST.
+>
+> **Everything below is accurate about the spawn→yaw rail, and it was written before anyone
+> knew the rail read the wrong unit.** 087 was REVIEWED and FAILED after this was filed:
+> `facing` is **DEGREES** (089/`mapSchema.js`), and this branch read the raw field as
+> **RADIANS**. The game was self-consistent, so every instrument in this file agreed with it —
+> including the two gates I built. They went green on 33 spawns aimed into a wall.
+>
+> **The correction, and the current state of the task:
+> [`task-087-result-units-seam.md`](task-087-result-units-seam.md)**
+>
+> **The SHA below is stale. The branch is `worker-3/task-087-rail` — resolve the REF, not this
+> number.** Nothing in this file is retracted; it is incomplete, which is a different and more
+> dangerous thing, and that is why it is corrected here rather than deleted.
+
 # Task 087 — Result
 
 ## Status

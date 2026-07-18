@@ -701,9 +701,13 @@
       group.add(handle);
 
       group.position.set(sp.position[0], -0.94, sp.position[2]);
-      group.rotation.y = window.spawnFacingRadians
-        ? window.spawnFacingRadians(sp)
-        : ((sp.facing || 0) * Math.PI / 180);
+      // No fallback. mapSchema.js loads at dev.html:651, this file at :656 — the boundary is
+      // ALWAYS there, so `: (sp.facing || 0) * Math.PI / 180` was dead code that could never
+      // run and therefore could never be caught drifting. A dead second copy of a unit is the
+      // most dangerous kind: invisible to every test, and authoritative the day the load order
+      // changes. 087 shipped a live second copy of this exact conversion and put 33 spawns
+      // into a wall; this is the same seam with the fuse still in it.
+      group.rotation.y = window.spawnFacingRadians(sp);
       group.name = 'EditorGroup';
       editorScene.add(group);
       spawnEntries.push({ mesh: group, data: sp });
@@ -717,9 +721,7 @@
     for (var i = 0; i < spawnEntries.length; i++) {
       var e = spawnEntries[i];
       if (!e.mesh || !e.data) continue;
-      e.mesh.rotation.y = window.spawnFacingRadians
-        ? window.spawnFacingRadians(e.data)
-        : ((e.data.facing || 0) * Math.PI / 180);
+      e.mesh.rotation.y = window.spawnFacingRadians(e.data);   // see the note above: no fallback
     }
   }
 
