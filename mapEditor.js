@@ -617,7 +617,51 @@
     editorScene.children.forEach(function (c) {
       if (c.name === 'PaintballArena' || c.name === 'EditorGroup') toRemove.push(c);
     });
-    toRemove.forEach(function (c) { editorScene.remove(c); });
+    // The single biggest leak in the editor: this group holds EVERY arena mesh (floor, walls,
+    // every placed object). Removing it without disposing orphaned the whole map on each load.
+    toRemove.forEach(function (c) { disposeObject3D(c); });
+  }
+
+  // ── GPU resource disposal ────────────────────────────────────────────────────────────
+  //
+  // Three.js does NOT free anything when you remove a mesh from the scene: `parent.remove()`
+  // drops the JS reference, but the GPU-side geometry and material live until .dispose() is
+  // called. Before this, mapEditor.js called dispose() ZERO times — every rebuild orphaned
+  // buffers for the life of the session.
+  //
+  // The worst is the drag path: rebuildSingleObject() runs once per mousemove, and
+  // buildSingleMesh() allocates a fresh geometry + MeshLambertMaterial every call, so a
+  // multi-second drag orphaned hundreds of buffers.
+  //
+  // TRAVERSE, don't just look at the top node: a spawn "mesh" is a THREE.Group whose ring and
+  // direction meshes hold the actual geometry. A helper that only read obj.geometry would free
+  // nothing at all for spawns — and would look like it was working.
+  //
+  // The four handle resources at the top of this module are SHARED by every resize handle.
+  // Disposing one would break every handle drawn afterwards, so this REFUSES to dispose them
+  // rather than trusting each caller to remember (guard the boundary, not the caller).
+  function isSharedResource(res) {
+    return res === handleCornerMat || res === handleTopMat ||
+           res === handleCornerGeom || res === handleTopGeom;
+  }
+
+  function disposeObject3D(obj) {
+    if (!obj) return;
+    if (obj.parent) obj.parent.remove(obj);
+    if (typeof obj.traverse !== 'function') return;
+    obj.traverse(function (node) {
+      if (node.geometry && !isSharedResource(node.geometry) &&
+          typeof node.geometry.dispose === 'function') {
+        node.geometry.dispose();
+      }
+      if (!node.material) return;
+      var mats = Array.isArray(node.material) ? node.material : [node.material];
+      for (var mi = 0; mi < mats.length; mi++) {
+        if (mats[mi] && !isSharedResource(mats[mi]) && typeof mats[mi].dispose === 'function') {
+          mats[mi].dispose();
+        }
+      }
+    });
   }
 
   function clearEditorScene() {
@@ -634,18 +678,18 @@
 
     // Clear target meshes
     for (var ti = 0; ti < targetEntries.length; ti++) {
-      if (targetEntries[ti].mesh && targetEntries[ti].mesh.parent) targetEntries[ti].mesh.parent.remove(targetEntries[ti].mesh);
+      disposeObject3D(targetEntries[ti].mesh);
     }
     targetEntries = [];
 
     // Clear bot meshes
     for (var bi = 0; bi < botEntries.length; bi++) {
       var be = botEntries[bi];
-      if (be.mesh && be.mesh.parent) be.mesh.parent.remove(be.mesh);
-      if (be.pathLine && be.pathLine.parent) be.pathLine.parent.remove(be.pathLine);
+      disposeObject3D(be.mesh);
+      disposeObject3D(be.pathLine);
       if (be.waypointMeshes) {
         for (var wi = 0; wi < be.waypointMeshes.length; wi++) {
-          if (be.waypointMeshes[wi].parent) be.waypointMeshes[wi].parent.remove(be.waypointMeshes[wi]);
+          disposeObject3D(be.waypointMeshes[wi]);
         }
       }
     }
@@ -669,7 +713,7 @@
       if (c.userData && c.userData.isSpawnRing) arenaRingsToRemove.push(c);
     });
     for (var ri = 0; ri < arenaRingsToRemove.length; ri++) {
-      arena.group.remove(arenaRingsToRemove[ri]);
+      disposeObject3D(arenaRingsToRemove[ri]);   // RingGeometry meshes — discarded, so free them
     }
 
     for (var i = 0; i < arena.solids.length; i++) {
@@ -692,9 +736,7 @@
   function rebuildSpawnMeshes() {
     // Remove old spawn meshes
     for (var i = 0; i < spawnEntries.length; i++) {
-      if (spawnEntries[i].mesh && spawnEntries[i].mesh.parent) {
-        spawnEntries[i].mesh.parent.remove(spawnEntries[i].mesh);
-      }
+      disposeObject3D(spawnEntries[i].mesh);
     }
     spawnEntries = [];
     selectedSpawnEntry = null;
@@ -800,7 +842,7 @@
 
   function rebuildTargetMeshes() {
     for (var i = 0; i < targetEntries.length; i++) {
-      if (targetEntries[i].mesh && targetEntries[i].mesh.parent) targetEntries[i].mesh.parent.remove(targetEntries[i].mesh);
+      disposeObject3D(targetEntries[i].mesh);
     }
     targetEntries = [];
     selectedTargetEntry = null;
@@ -842,11 +884,11 @@
   function rebuildBotMeshes() {
     for (var i = 0; i < botEntries.length; i++) {
       var be = botEntries[i];
-      if (be.mesh && be.mesh.parent) be.mesh.parent.remove(be.mesh);
-      if (be.pathLine && be.pathLine.parent) be.pathLine.parent.remove(be.pathLine);
+      disposeObject3D(be.mesh);
+      disposeObject3D(be.pathLine);
       if (be.waypointMeshes) {
         for (var wi = 0; wi < be.waypointMeshes.length; wi++) {
-          if (be.waypointMeshes[wi].parent) be.waypointMeshes[wi].parent.remove(be.waypointMeshes[wi]);
+          disposeObject3D(be.waypointMeshes[wi]);
         }
       }
     }
@@ -915,7 +957,7 @@
   }
 
   function rebuildBotPathLine(entry) {
-    if (entry.pathLine && entry.pathLine.parent) entry.pathLine.parent.remove(entry.pathLine);
+    disposeObject3D(entry.pathLine);
     var path = entry.data.patrolPath || [];
     entry.pathLine = buildBotPathLine(path);
     if (entry.pathLine) {
@@ -928,7 +970,7 @@
 
   function removeMirrorLines() {
     for (var i = 0; i < mirrorLines.length; i++) {
-      if (mirrorLines[i].parent) mirrorLines[i].parent.remove(mirrorLines[i]);
+      disposeObject3D(mirrorLines[i]);
     }
     mirrorLines = [];
   }
@@ -985,10 +1027,10 @@
   // ── Boundary outline ──
 
   function removeBoundaryOutline() {
-    if (boundaryOutline && boundaryOutline.parent) boundaryOutline.parent.remove(boundaryOutline);
+    disposeObject3D(boundaryOutline);
     boundaryOutline = null;
     for (var i = 0; i < boundaryPosts.length; i++) {
-      if (boundaryPosts[i].parent) boundaryPosts[i].parent.remove(boundaryPosts[i]);
+      disposeObject3D(boundaryPosts[i]);
     }
     boundaryPosts = [];
   }
@@ -1230,15 +1272,11 @@
       if (axis === 'z') mirPos[2] = -mirPos[2];
       else if (axis === 'x') mirPos[0] = -mirPos[0];
 
-      var partnerData = {
-        id: 'spawn_' + (_nextSpawnId++),
-        position: mirPos,
-        team: 0,
+      var spawns = getOrCreateCurrentSpawns();   // adding the mirrored partner
+      pushPartnerSpawn(spawns, spData, mirPos, axis, {
         mirrorPairId: mpId,
         mirrorAxis: axis
-      };
-      var spawns = getOrCreateCurrentSpawns();   // adding the mirrored partner
-      spawns.push(partnerData);
+      });
       rebuildSpawnMeshes();
       // Re-select original
       for (var si = 0; si < spawnEntries.length; si++) {
@@ -1414,7 +1452,7 @@
 
   function removeResizeHandles() {
     for (var i = 0; i < resizeHandles.length; i++) {
-      if (resizeHandles[i].mesh.parent) resizeHandles[i].mesh.parent.remove(resizeHandles[i].mesh);
+      disposeObject3D(resizeHandles[i].mesh);
     }
     resizeHandles = [];
   }
@@ -1535,7 +1573,7 @@
 
   function removeAllBoxHelpers() {
     for (var i = 0; i < boxHelpers.length; i++) {
-      if (boxHelpers[i].parent) boxHelpers[i].parent.remove(boxHelpers[i]);
+      disposeObject3D(boxHelpers[i]);
     }
     boxHelpers = [];
   }
@@ -1947,7 +1985,7 @@
   }
 
   function rebuildSingleObject(entry) {
-    if (entry.mesh && entry.mesh.parent) entry.mesh.parent.remove(entry.mesh);
+    disposeObject3D(entry.mesh);
     if (arena) {
       var oldBoxes = entry.mesh.userData.colliderBoxes;
       if (oldBoxes) {
@@ -2083,6 +2121,70 @@
     updateStatusBar();
   }
 
+  // ── Team assignment for mirrored / quad partner spawns ──────────────────────────
+  //
+  // A team-mode map has ONE team axis: the axis whose sign separates the two teams. Every
+  // shipped TDM map obeys this — Arena and Tower split on Z (team 1 at z<0, team 2 at z>0,
+  // and BOTH x-sides of a base carry the SAME team: x=±3.5 are both team 1); Quadrants
+  // splits on X. So a partner reflected ACROSS the team axis belongs to the other team, and
+  // one reflected along the perpendicular axis stays on its own team.
+  //
+  // "Give the partner the opposite team" is therefore WRONG: applied to an x-mirror on
+  // Arena it drops a team-2 spawn into team 1's back line.
+  //
+  // Partners used to be hard-coded `team: 0`. That is not "teamless" — modeFFA's
+  // spawnCandidates() treats team 0 as ANY team (a wildcard), so in TDM those points were
+  // claimable by BOTH sides and a player could spawn inside the enemy base.
+
+  // Which axis separates team 1 from team 2 in the spawns placed so far? null = the map
+  // does not say yet (the first mirrored pair is what establishes it).
+  function deriveTeamAxis(spawns) {
+    var t1 = [], t2 = [];
+    for (var i = 0; i < spawns.length; i++) {
+      if (spawns[i].team === 1) t1.push(spawns[i].position);
+      else if (spawns[i].team === 2) t2.push(spawns[i].position);
+    }
+    if (!t1.length || !t2.length) return null;
+    var AXES = [{ key: 'x', idx: 0 }, { key: 'z', idx: 2 }];
+    for (var a = 0; a < AXES.length; a++) {
+      var idx = AXES[a].idx;
+      var min1 = Infinity, max1 = -Infinity, min2 = Infinity, max2 = -Infinity;
+      for (var p = 0; p < t1.length; p++) { min1 = Math.min(min1, t1[p][idx]); max1 = Math.max(max1, t1[p][idx]); }
+      for (var q = 0; q < t2.length; q++) { min2 = Math.min(min2, t2[q][idx]); max2 = Math.max(max2, t2[q][idx]); }
+      if (max1 < min2 || max2 < min1) return AXES[a].key;   // cleanly separated -> the team axis
+    }
+    return null;
+  }
+
+  // The team a mirrored/quad partner must carry: same side of the team axis as its primary
+  // -> same team; opposite side -> the other team. A teamless (FFA) primary stays teamless.
+  // axisHint is the symmetry the user is applying; it is consulted only until the map has
+  // both teams on it to derive from. Quad declares BOTH symmetries at once, so it passes no
+  // hint and falls back to Z — the axis Arena, Tower and the editor's own default map use.
+  function spawnPartnerTeam(primaryTeam, primaryPos, partnerPos, spawns, axisHint) {
+    if (primaryTeam !== 1 && primaryTeam !== 2) return 0;
+    var axis = deriveTeamAxis(spawns) || axisHint || 'z';
+    var idx = (axis === 'x') ? 0 : 2;
+    var sameSide = (primaryPos[idx] < 0) === (partnerPos[idx] < 0);
+    return sameSide ? primaryTeam : (primaryTeam === 1 ? 2 : 1);
+  }
+
+  // The ONE place a partner spawn is created. Every mirror/quad partner goes through here,
+  // so a partner's team cannot be hard-coded by hand — which is exactly how they all ended
+  // up as team-0 wildcards.
+  function pushPartnerSpawn(spawns, primary, partnerPos, axisHint, props) {
+    var data = {
+      id: 'spawn_' + (_nextSpawnId++),
+      position: partnerPos,
+      team: spawnPartnerTeam(primary.team, primary.position, partnerPos, spawns, axisHint)
+    };
+    for (var k in props) {
+      if (Object.prototype.hasOwnProperty.call(props, k)) data[k] = props[k];
+    }
+    spawns.push(data);
+    return data;
+  }
+
   function placeSpawnAt(worldX, worldZ) {
     pushUndo();
     var spawns = getOrCreateCurrentSpawns();   // genuinely adding — create the mode array
@@ -2121,10 +2223,7 @@
         var pairId = generateSpawnMirrorPairId();
         spawnData.mirrorPairId = pairId;
         spawnData.mirrorAxis = 'x';
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [-sx, 0, sz],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [-sx, 0, sz], 'x', {
           mirrorPairId: pairId,
           mirrorAxis: 'x'
         });
@@ -2133,36 +2232,25 @@
         var pairIdZ = generateSpawnMirrorPairId();
         spawnData.mirrorPairId = pairIdZ;
         spawnData.mirrorAxis = 'z';
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [sx, 0, -sz],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [sx, 0, -sz], 'z', {
           mirrorPairId: pairIdZ,
           mirrorAxis: 'z'
         });
       } else {
-        // Full quad: 4 spawns
+        // Full quad: 4 spawns. Quad declares both symmetries, so no axis hint — the team
+        // axis is derived from the map if it has one, else Z (see spawnPartnerTeam).
         var qgId = generateSpawnQuadGroupId();
         spawnData.quadGroupId = qgId;
         spawnData.quadRole = 'original';
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [-sz, 0, sx],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [-sz, 0, sx], null, {
           quadGroupId: qgId,
           quadRole: 'rot90'
         });
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [-sx, 0, -sz],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [-sx, 0, -sz], null, {
           quadGroupId: qgId,
           quadRole: 'rot180'
         });
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: [sz, 0, -sx],
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, [sz, 0, -sx], null, {
           quadGroupId: qgId,
           quadRole: 'rot270'
         });
@@ -2177,10 +2265,7 @@
         var mirPos = [sx, 0, sz];
         if (mirrorMode === 'z') mirPos[2] = -sz;
         else if (mirrorMode === 'x') mirPos[0] = -sx;
-        spawns.push({
-          id: 'spawn_' + (_nextSpawnId++),
-          position: mirPos,
-          team: 0,
+        pushPartnerSpawn(spawns, spawnData, mirPos, mirrorMode, {
           mirrorPairId: mpId,
           mirrorAxis: mirrorMode
         });
@@ -2336,7 +2421,7 @@
   }
 
   function removeObjectEntry(entry) {
-    if (entry.mesh && entry.mesh.parent) entry.mesh.parent.remove(entry.mesh);
+    disposeObject3D(entry.mesh);
     if (arena) {
       var oldBoxes = entry.mesh.userData.colliderBoxes;
       if (oldBoxes) {
