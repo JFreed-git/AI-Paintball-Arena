@@ -471,6 +471,9 @@
     undoDepth: function () { return undoStack.length; },
     clipboardState: function () { return { kind: clipboardKind, len: clipboard ? clipboard.length : 0 }; },
     dirty: function () { return _dirty; },
+    setDirty: function (v) { _dirty = v; },                 // task-111 (D6b): set up the guard test
+    loadConfirm: function () { onLoadConfirm(); },          // task-111 (D6b): drive the real Load handler
+    mapName: function () { return mapData && mapData.name; },
     copySelected: function () { copySelected(); },
     pasteClipboard: function () { pasteClipboard(); },
     duplicateSelected: function () { duplicateSelected(); },
@@ -2985,6 +2988,7 @@
       if (playerMode) exitPlayerMode(); else enterPlayerMode();
     });
     addUI('editorSettings', 'click', onSettingsOpen);
+    addUI('editorKeyLegend', 'click', toggleKeyLegend);   // task-111 (D3): show/hide shortcut legend
     addUI('editorExit', 'click', requestExitEditor);   // task-091 (D1): confirm if unsaved
     addUI('epropDelete', 'click', deleteSelected);
     addUI('epropMirror', 'click', mirrorSelected);
@@ -3398,6 +3402,64 @@
     }
   }
 
+  // ── task-111 (D3): in-editor keyboard/mouse legend ──
+  // The editor's vocabulary was invisible in-editor — the status bar showed 2 of the
+  // ~18 shortcuts. This table is the SINGLE source the "Keys" panel renders from, and
+  // it lives directly above onKeyDown() on purpose: if you add or change a key in the
+  // handler below, change it here too. (onKeyDown is a switch, not a data table, so this
+  // is a documented adjacency, not a runtime derivation — keep them in sync.)
+  var EDITOR_SHORTCUTS = [
+    { k: 'Right-drag + WASD', d: 'Fly the camera (Space = up)' },
+    { k: 'Mouse wheel', d: 'Fly mode: speed; else dolly camera' },
+    { k: 'Left-click / drag', d: 'Select, place, or move' },
+    { k: 'Drag the white ball', d: 'Turn a spawn to face a direction' },
+    { k: 'R', d: 'Rotate selected object 90°' },
+    { k: 'M', d: 'Mirror selected' },
+    { k: 'G', d: 'Toggle grid snap' },
+    { k: 'E', d: 'Toggle edge snap' },
+    { k: 'Up / Down', d: 'Raise / lower selected (Y)' },
+    { k: 'Delete / Backspace', d: 'Delete selected (+ mirror/quad partners)' },
+    { k: 'Ctrl/Cmd + C / V', d: 'Copy / paste (spawns too)' },
+    { k: 'Ctrl/Cmd + D', d: 'Duplicate selected' },
+    { k: 'Ctrl/Cmd + A', d: 'Select all objects' },
+    { k: 'Ctrl/Cmd + Z', d: 'Undo' },
+    { k: 'Ctrl/Cmd + Shift + Z', d: 'Redo' },
+    { k: 'Ctrl/Cmd + S', d: 'Save' },
+    { k: 'P', d: 'Enter / exit player test mode' },
+    { k: 'Esc', d: 'Close panel / deselect' }
+  ];
+
+  var _keyLegendPanel = null;
+
+  // Lazily build the legend panel (appended to editorUI, so it hides with the editor).
+  function buildKeyLegendPanel() {
+    if (_keyLegendPanel) return _keyLegendPanel;
+    if (!editorUI) editorUI = document.getElementById('editorUI');
+    if (!editorUI) return null;
+    var panel = document.createElement('div');
+    panel.id = 'editorKeyLegendPanel';
+    panel.className = 'hidden';
+    panel.style.cssText = 'position:absolute;bottom:44px;left:10px;width:280px;max-height:60vh;' +
+      'overflow-y:auto;background:rgba(10,10,10,0.94);border:1px solid #333;border-radius:8px;' +
+      'padding:12px;padding-top:8px;z-index:410;font-size:12px;color:#ccc;';
+    var html = '<h4 style="margin:4px 0 8px;color:#00ff88;font-size:13px;">Shortcuts</h4>';
+    for (var i = 0; i < EDITOR_SHORTCUTS.length; i++) {
+      var s = EDITOR_SHORTCUTS[i];
+      html += '<div style="display:flex;justify-content:space-between;gap:10px;padding:2px 0;">' +
+        '<kbd style="color:#ffd700;font-weight:bold;white-space:nowrap;">' + s.k + '</kbd>' +
+        '<span style="color:#aaa;text-align:right;">' + s.d + '</span></div>';
+    }
+    panel.innerHTML = html;
+    editorUI.appendChild(panel);
+    _keyLegendPanel = panel;
+    return panel;
+  }
+
+  function toggleKeyLegend() {
+    var panel = buildKeyLegendPanel();
+    if (panel) panel.classList.toggle('hidden');
+  }
+
   function onKeyDown(e) {
     var tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -3563,6 +3625,10 @@
     var sel = document.getElementById('editorLoadSelect');
     var name = sel.value;
     if (!name) return;
+    // task-111 (D6b): Load discards the current map, so guard unsaved work the same
+    // way Exit and New do. 091 added the _dirty confirm to those two doors but left
+    // Load — the one remaining door that silently threw away an edit session.
+    if (_dirty && !confirm('Load "' + name + '"? Unsaved changes will be lost.')) return;
     fetchMapData(name).then(function (data) {
       pushUndo();
       mapData = data;
