@@ -125,10 +125,17 @@ consumers.forEach(function (c) {
         ' — collapse it to window.' + c.ref + ' (Task 110: this is the red/blue swap / shade drift).');
     });
   } else {
-    // No own table → it must read from the owner (assert the consumption, Std 10).
-    check(src.indexOf(c.ref) !== -1,
-      c.file + ' has no team-color table AND does not reference window.' + c.ref +
-      ' — where does it get team colors? (a hardcoded color would silently diverge)');
+    // No own table → it must read from the owner (assert the CONSUMPTION, Std 10).
+    // Assert the CALL — `window.<ref>(` with the open paren — not the bare name and not even
+    // a bare `window.<ref>` reference. Two proxies this dodges, both live in modeFFA.js:
+    //   - bare `getTeamColor` is satisfied by its LOCAL `function getTeamColor` name;
+    //   - `window.getTeamColor` (no paren) is satisfied by the `typeof window.getTeamColor`
+    //     hard-fail guard and the error-message string — present even if the body stopped
+    //     delegating. Only the call `window.<ref>(` proves the color path actually reaches
+    //     the owner. (A check satisfied by the caller's own input checks nothing.)
+    check(src.indexOf('window.' + c.ref + '(') !== -1,
+      c.file + ' has no team-color table AND never CALLS window.' + c.ref +
+      '() — where does it get team colors? (a hardcoded color would silently diverge)');
   }
 });
 
