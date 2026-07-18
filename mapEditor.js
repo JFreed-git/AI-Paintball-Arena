@@ -438,6 +438,46 @@
     if (!mapData.trainingBots) mapData.trainingBots = [];
   }
 
+  // ── Test-only seam (task 091) ────────────────────────────────────────────────
+  // The editor is booted by NOTHING in the repo — it lives only in dev.html, which no
+  // test/net/validate loads — so its runtime behaviour (undo-on-select B1, spawn
+  // copy/paste/duplicate D2) is otherwise undrivable, and the 091 fixes shipped with
+  // only `node -c` + tier-1 (no behavioural proof). This exposes the LEAST needed to
+  // DRIVE the module's own real functions and OBSERVE their internal state. It is NOT a
+  // second API: every verb calls the real function or reads a real internal, so a net
+  // built on it exercises the shipped code, not a re-implementation. Sole consumer:
+  // tools/verify-editor-survivability.js.
+  window.__mapEditorTestApi = {
+    // Minimal boot: wire the scene/renderer/camera the real functions reach, WITHOUT
+    // startMapEditor()'s full DOM dance. Pass stubs — the data logic never inspects them.
+    _boot: function (scene, renderer, camera) {
+      getUI();   // bind the editor UI vars to whatever document.getElementById returns (real or stub)
+      editorActive = true; window.editorActive = true;
+      editorScene = scene; editorRenderer = renderer; editorCamera = camera;
+      currentTool = 'select'; playerMode = false; flyMode = false;
+      isDragging = false; isRotatingSpawn = false; _dragUndoPushed = false;
+    },
+    setMapData: function (d) { mapData = d; },
+    setSpawnMode: function (m) { _currentSpawnMode = m; },
+    recalcSpawnMirrorIds: function () { recalcNextSpawnMirrorIds(); },
+    rebuildSpawnMeshes: function () { rebuildSpawnMeshes(); },
+    spawnCount: function () { return getCurrentSpawns().length; },
+    spawnEntryCount: function () { return spawnEntries.length; },
+    spawnMesh: function (i) { return spawnEntries[i] ? spawnEntries[i].mesh : null; },
+    selectSpawn: function (i) { selectSpawnEntry(spawnEntries[i]); },
+    hasSpawnSelected: function () { return !!selectedSpawnEntry; },
+    undoDepth: function () { return undoStack.length; },
+    clipboardState: function () { return { kind: clipboardKind, len: clipboard ? clipboard.length : 0 }; },
+    dirty: function () { return _dirty; },
+    copySelected: function () { copySelected(); },
+    pasteClipboard: function () { pasteClipboard(); },
+    duplicateSelected: function () { duplicateSelected(); },
+    undo: function () { undo(); },
+    mouseDown: function (e) { onMouseDown(e); },
+    mouseMove: function (e) { onMouseMove(e); },
+    mouseUp: function (e) { onMouseUp(e); }
+  };
+
   // ── Start / Stop ──
 
   window.stopMapEditor = stopEditor;
