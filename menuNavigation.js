@@ -1459,8 +1459,51 @@ function lobbyCollectSlotConfigs() {
   return { players: ls.playerList || [], aiConfigs: aiConfigs };
 }
 
+// Reveal / hide the "Starting match…" cover (index.html #matchLoadingOverlay). Exposed on window so
+// modeFFA.js can hide it the instant the game view goes live, from either the host or client path.
+window.showMatchLoadingOverlay = function (message) {
+  var el = document.getElementById('matchLoadingOverlay');
+  if (!el) return;
+  var txt = document.getElementById('matchLoadingText');
+  if (txt && message) txt.textContent = message;
+  el.classList.remove('hidden');
+};
+window.hideMatchLoadingOverlay = function () {
+  var el = document.getElementById('matchLoadingOverlay');
+  if (el) el.classList.add('hidden');
+};
+
+// Run fn AFTER the browser has had a chance to paint the current DOM. rAF is the paint-correct
+// signal; the setTimeout is a fallback for any environment whose rAF never fires (a backgrounded tab,
+// a headless compositor) so the launch can never stall waiting on a frame. The `ran` guard means only
+// whichever fires first runs fn — never both.
+function runAfterPaint(fn) {
+  var ran = false;
+  function go() { if (ran) return; ran = true; fn(); }
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(function () { requestAnimationFrame(go); });
+  }
+  setTimeout(go, 50);
+}
+
 function launchFFAFromLobby() {
   if (!window._lobbyState) return;
+  // Reveal a "Starting match…" cover IMMEDIATELY so the player isn't staring at a frozen lobby while
+  // the match boots. The boot (arena build + bot spawn in startFFASession) is a SYNCHRONOUS ~1s+
+  // main-thread block with no other feedback — showing the cover first, then yielding one paint before
+  // that block starts, is what turns "looks hung" into "visibly starting". modeFFA.js hides it when
+  // the game view goes live.
+  if (typeof window.showMatchLoadingOverlay === 'function') window.showMatchLoadingOverlay('Starting match…');
+  runAfterPaint(launchFFAFromLobbyNow);
+}
+
+function launchFFAFromLobbyNow() {
+  // The lobby could have been torn down (back/room-closed) during the one-frame wait — abort and clear
+  // the cover so it can't get stuck.
+  if (!window._lobbyState) {
+    if (typeof window.hideMatchLoadingOverlay === 'function') window.hideMatchLoadingOverlay();
+    return;
+  }
   var ls = window._lobbyState;
   var cfg = window.gameSetupConfig || {};
   var slotData = lobbyCollectSlotConfigs();

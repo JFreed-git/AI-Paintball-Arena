@@ -184,6 +184,16 @@
             <div id="heroSelectHint">Press H to close</div>
         </div>
 
+        <!-- Shown during the lobby -> game-view transition so the boot (arena build + bot spawn) is
+             visibly in progress rather than a frozen lobby. Sits above every menu and the hero-select
+             overlay; menuNavigation.js reveals it on match launch and modeFFA.js hides it once the
+             game view is live. The spinner is a CSS transform animation so it keeps moving on the
+             compositor thread even while the main-thread build blocks. -->
+        <div id="matchLoadingOverlay" class="hidden">
+            <div id="matchLoadingSpinner"></div>
+            <div id="matchLoadingText">Starting match…</div>
+        </div>
+
         <!-- Scoreboard Overlay (shown when Tab held during FFA gameplay) -->
         <div id="scoreboardOverlay" class="hidden">
             <div id="scoreboardTitle">SCOREBOARD</div>
