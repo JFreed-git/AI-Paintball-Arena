@@ -746,39 +746,24 @@
         playerEntity: null,
         onPlayerHit: function (shooterId) {
           return function (damage, hitEntity) {
-            // Find victim by matching the hit entity to a player entry
-            var victimId = null;
-            var victimEntry = null;
-            var pids = Object.keys(state.players);
-            for (var j = 0; j < pids.length; j++) {
-              if (state.players[pids[j]].entity === hitEntity) {
-                victimId = pids[j];
-                victimEntry = state.players[pids[j]];
-                break;
-              }
-            }
-            if (!victimEntry || !victimEntry.entity || !victimEntry.entity.alive) return;
-            if (window.devGodMode && victimId === state.localId) return;
-
-            victimEntry.entity.takeDamage(damage);
-            if (victimId === state.localId) {
+            // Route through the central seam (task 108). Previously this early-returned on any
+            // non-player entity, so a bot could never damage a deployable (Finding C); the seam
+            // handles deployable victims uniformly, so bots now destroy an enemy CC/drone.
+            var aiShooterEntry = state.players[shooterId];
+            var r = window.applyCombatHit({
+              shooterEntity: aiShooterEntry ? aiShooterEntry.entity : null,
+              shooterId: shooterId,
+              victimEntity: hitEntity,
+              damage: damage,
+              weaponType: (aiShooterEntry && aiShooterEntry.aiInstance && aiShooterEntry.aiInstance.weapon) ? (aiShooterEntry.aiInstance.weapon.modelType || 'gun') : 'gun'
+            });
+            if (!r.applied) return;
+            // Cosmetics (unchanged): a bot shooter is never local, so only the local VICTIM reacts.
+            if (r.isPlayer && r.victimId === state.localId) {
               if (typeof playGameSound === 'function') playGameSound('damage_taken');
               updateHUDForLocalPlayer();
             }
-
-            // Weapon modifier effects (lifesteal stacks)
-            var aiShooterEntry = state.players[shooterId];
-            if (window.applyWeaponModifierEffects && aiShooterEntry) {
-              window.applyWeaponModifierEffects(aiShooterEntry.entity, shooterId, victimEntry.entity, victimId, damage);
-            }
-
-            if (state.match.roundActive && !victimEntry.entity.alive) {
-              victimEntry.alive = false;
-              victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
-              if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
-              recordKill(shooterId, victimId, state.players[shooterId] && state.players[shooterId].aiInstance ? state.players[shooterId].aiInstance.weapon.modelType || 'gun' : 'gun');
-              if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
-            }
+            if (r.killed && r.victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
           };
         }(id)
       };
@@ -1132,6 +1117,84 @@
     }
   }
 
+  // ── Central combat-hit seam (task 108) — HALF 2 ───────────────────────────
+  // ONE place that turns "shooter hit victim for `damage`" into the correct damage +
+  // attribution + death registration, for EVERY damage source (weapon, melee, AI now; the
+  // Drone Pilot deployables + Mage abilities in Phase 2). Callers keep their own COSMETICS
+  // (hit markers, HUD, tracers, projectile-stop return value); this owns the load-bearing
+  // invariants so a source can't forget one — the 102 / 107 / Finding-C bug class.
+  //
+  // The victim is resolved from the ENTITY, never a playerId field, which is what:
+  //   • damages a non-player victim (deployable / training target) instead of dropping it —
+  //     Finding C: bots can now destroy an enemy Command Center / drone; and
+  //   • makes the stale `playerId:undefined` on drone targets unreadable — Finding D.
+  // Team filtering is Half 1 (the provider), so anything the seam is handed is already hostile.
+  //
+  // Returns { applied, isPlayer, isDeployable, victimId, killed } for the caller's cosmetics.
+  function applyCombatHit(hit) {
+    var result = { applied: false, isPlayer: false, isDeployable: false, victimId: null, killed: false };
+    if (!state || !hit || !hit.victimEntity) return result;
+    // Fail LOUD on a mis-wired caller — a hit with no attacker cannot be attributed. This is the
+    // seam refusing ambiguity instead of silently misattributing (Std 8), and it is what makes a
+    // future source that wires the seam wrong go RED immediately instead of self-healing.
+    if (!hit.shooterEntity) {
+      throw new Error('applyCombatHit: shooterEntity is required — a damage source wired without its attacker cannot be attributed.');
+    }
+    var victimEntity = hit.victimEntity;
+    var shooterEntity = hit.shooterEntity;
+    var shooterId = hit.shooterId || null;
+    var damage = hit.damage || 0;
+    var weaponType = hit.weaponType || 'gun';
+
+    // Resolve the victim by ENTITY identity (not a playerId field).
+    var victimId = null, victimEntry = null;
+    var pids = Object.keys(state.players);
+    for (var pi = 0; pi < pids.length; pi++) {
+      if (state.players[pids[pi]].entity === victimEntity) { victimId = pids[pi]; victimEntry = state.players[pids[pi]]; break; }
+    }
+
+    if (victimEntry) {
+      result.isPlayer = true;
+      result.victimId = victimId;
+      if (window.devGodMode && victimId === state.localId) return result; // local player invulnerable
+      if (!victimEntry.entity || !victimEntry.entity.alive) return result;
+
+      victimEntity._lastDamagedByEntity = shooterEntity;
+      victimEntity.takeDamage(damage);
+      result.applied = true;
+
+      // Weapon modifier effects (lifesteal stacks) — credited to the real shooter entry.
+      var shooterEntry = shooterId ? state.players[shooterId] : null;
+      if (window.applyWeaponModifierEffects && shooterEntry) {
+        window.applyWeaponModifierEffects(shooterEntry.entity, shooterId, victimEntity, victimId, damage);
+      }
+
+      if (state.match && state.match.roundActive && !victimEntity.alive) {
+        victimEntry.alive = false;
+        victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
+        recordKill(shooterId, victimId, weaponType);
+        if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
+        result.killed = true;
+      }
+      return result;
+    }
+
+    // Non-player victim (deployable / training target). THE Finding-C fix: apply the damage
+    // instead of dropping it, and tag the attacker so owner/round attribution can see it.
+    // Destroying a deployable is not a scored elimination (round-end counts player kills only).
+    result.isDeployable = true;
+    if (typeof victimEntity.takeDamage === 'function') {
+      victimEntity._lastDamagedByEntity = shooterEntity;
+      victimEntity.takeDamage(damage);
+      result.applied = true;
+    } else if (typeof victimEntity.onHit === 'function') {
+      victimEntity.onHit();
+      result.applied = true;
+    }
+    return result;
+  }
+  window.applyCombatHit = applyCombatHit;
+
   function endRound(winnerId, winningTeam) {
     if (!state) return;
     state.match.roundActive = false;
@@ -1286,8 +1349,8 @@
         var entry = state.players[ids[i]];
         if (!entry || !entry.entity || !entry.entity.alive) continue;
         if (entry.entity === excludeEntity) continue;
-        // In TDM, skip same-team entities
-        if (state.mode === 'tdm' && excludeTeam && entry.team === excludeTeam) continue;
+        // Skip non-hostile (same-team in TDM) via the ONE shared predicate — task 108/F2.
+        if (!window.areHostile(excludeTeam, entry.team || 0, state.mode)) continue;
         results.push({ entity: entry.entity, id: ids[i], team: entry.team || 0 });
       }
       // Training mode: include static targets
@@ -1320,7 +1383,11 @@
     var entities = [];
     for (var i = 0; i < candidates.length; i++) {
       var c = candidates[i];
-      targets.push({ segments: c.entity.getHitSegments(), entity: c.entity, playerId: c.id });
+      // Victim resolution is by ENTITY (applyCombatHit / task 108), never by a playerId field —
+      // the shared fire engine reads `target.entity`. The old `playerId: c.id` here was the last
+      // vestige of Finding D (a stale playerId that could go undefined); deleted so no future reader
+      // can resurrect it. If you need attribution, resolve it from the entity, as the seam does.
+      targets.push({ segments: c.entity.getHitSegments(), entity: c.entity });
       entities.push(c.entity);
     }
     return { targets: targets, entities: entities };
@@ -1394,46 +1461,28 @@
       solids: state.arena.solids,
       targets: hitInfo.targets,
       onHit: function (target, point, dist, totalDamage, dmgMult) {
-        if (window.devGodMode && target.playerId === state.localId) return;
-        var victimEntry = null;
-        var victimId = null;
-        // Find which player was hit
-        for (var j = 0; j < hitInfo.targets.length; j++) {
-          if (hitInfo.targets[j].entity === target || hitInfo.targets[j].entity === target.entity) {
-            victimId = hitInfo.targets[j].playerId;
-            victimEntry = state.players[victimId];
-            break;
-          }
-        }
-        if (!victimEntry) {
-          // Non-player entity (static training target, deployable, etc.)
-          var ent = target.entity || target;
-          if (typeof ent.takeDamage === 'function') ent.takeDamage(totalDamage);
-          else if (typeof ent.onHit === 'function') ent.onHit();
-          if (id === state.localId && typeof playGameSound === 'function')
-            playGameSound('hit_marker', { headshot: (dmgMult || 1) > 1 });
-          if (id === state.localId) updateHUDForLocalPlayer();
-          return;
-        }
-        if (!victimEntry.entity.alive) return;
-
-        victimEntry.entity.takeDamage(totalDamage);
+        // Route through the central seam (task 108). Victim resolved from the entity inside.
+        var ent = target.entity || target;
+        var r = window.applyCombatHit({
+          shooterEntity: entry.entity,
+          shooterId: id,
+          victimEntity: ent,
+          damage: totalDamage,
+          weaponType: 'melee'
+        });
+        if (!r.applied) return;
+        // Cosmetics preserved exactly: hit marker for a local shooter in every applied case…
         if (id === state.localId && typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: (dmgMult || 1) > 1 });
-        if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('damage_taken');
-        if (victimId === state.localId) updateHUDForLocalPlayer();
-
-        // Weapon modifier effects (lifesteal stacks)
-        if (window.applyWeaponModifierEffects) {
-          window.applyWeaponModifierEffects(entry.entity, id, victimEntry.entity, victimId, totalDamage);
-        }
-
-        if (state.match.roundActive && !victimEntry.entity.alive) {
-          victimEntry.alive = false;
-          victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
-          if (id === state.localId && typeof playGameSound === 'function') playGameSound('elimination');
-          if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
-          recordKill(id, victimId, 'melee');
-          if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
+        if (r.isPlayer) {
+          if (r.victimId === state.localId && typeof playGameSound === 'function') playGameSound('damage_taken');
+          if (r.victimId === state.localId) updateHUDForLocalPlayer();
+          if (r.killed) {
+            if (id === state.localId && typeof playGameSound === 'function') playGameSound('elimination');
+            if (r.victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
+          }
+        } else {
+          // Non-player victim (deployable / training target): shooter-side HUD refresh, as before.
+          if (id === state.localId) updateHUDForLocalPlayer();
         }
       }
     });
@@ -1508,49 +1557,32 @@
       tracerColor: tracerColor,
       worldPos: (id !== state.localId) ? getPlayerOrigin(id) : null,
       onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
-        var victimId = null;
-        var victimEntry = null;
-        for (var j = 0; j < hitInfo.targets.length; j++) {
-          if (hitInfo.targets[j].entity === target || hitInfo.targets[j].entity === target.entity) {
-            victimId = hitInfo.targets[j].playerId;
-            victimEntry = state.players[victimId];
-            break;
-          }
-        }
-        if (!victimEntry) {
-          // Non-player entity (static training target, deployable, etc.)
-          var ent = target.entity || target;
-          var _mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
-          if (typeof ent.takeDamage === 'function') ent.takeDamage(w.damage * _mult);
-          else if (typeof ent.onHit === 'function') ent.onHit();
-          if (id === state.localId && typeof playGameSound === 'function')
-            playGameSound('hit_marker', { headshot: _mult > 1 });
-          if (id === state.localId) updateHUDForLocalPlayer();
-          return;
-        }
-        if (!victimEntry.entity.alive) return;
-        if (window.devGodMode && victimId === state.localId) return;
-
+        // Route through the central seam (task 108). Victim resolved from the entity inside.
+        var ent = target.entity || target;
         var mult = w.ignoreHeadshots ? 1.0 : (damageMultiplier || 1.0);
-        victimEntry.entity.takeDamage(w.damage * mult);
+        var r = window.applyCombatHit({
+          shooterEntity: entry.entity,
+          shooterId: id,
+          victimEntity: ent,
+          damage: w.damage * mult,
+          weaponType: w.modelType || 'gun'
+        });
+        if (!r.applied) return;
+        // Cosmetics preserved exactly: hit marker for a local shooter in every applied case…
         if (id === state.localId && typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: mult > 1 });
-        if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('damage_taken');
-        if (victimId === state.localId) updateHUDForLocalPlayer();
-
-        // Weapon modifier effects (lifesteal stacks)
-        if (window.applyWeaponModifierEffects) {
-          window.applyWeaponModifierEffects(entry.entity, id, victimEntry.entity, victimId, w.damage * mult);
+        if (r.isPlayer) {
+          if (r.victimId === state.localId && typeof playGameSound === 'function') playGameSound('damage_taken');
+          if (r.victimId === state.localId) updateHUDForLocalPlayer();
+          // Lifesteal healed the shooter inside the seam — refresh the local shooter's HUD, as before.
+          if (window.applyWeaponModifierEffects && id === state.localId) updateHUDForLocalPlayer();
+          if (r.killed) {
+            if (id === state.localId && typeof playGameSound === 'function') playGameSound('elimination');
+            if (r.victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
+            return false; // tell the projectile engine to stop this pellet
+          }
+        } else {
+          // Non-player victim (deployable / training target): shooter-side HUD refresh, as before.
           if (id === state.localId) updateHUDForLocalPlayer();
-        }
-
-        if (state.match.roundActive && !victimEntry.entity.alive) {
-          victimEntry.alive = false;
-          victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
-          if (id === state.localId && typeof playGameSound === 'function') playGameSound('elimination');
-          if (victimId === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
-          recordKill(id, victimId, w.modelType || 'gun');
-          if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
-          return false;
         }
       },
       onPelletFired: function (pelletResult) {
