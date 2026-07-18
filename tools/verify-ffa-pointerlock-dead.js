@@ -18,9 +18,9 @@
 // _splitScreenActive`. But at every one of the three call sites, `window.ffaActive = true` is set
 // EIGHT-TO-NINE LINES *BELOW* THE CALL:
 //
-//      modeFFA.js:3122  requestGameplayPointerLock()   ...  :3130  window.ffaActive = true
-//      modeFFA.js:3287  requestGameplayPointerLock()   ...  :3294  window.ffaActive = true
-//      modeFFA.js:3525  requestGameplayPointerLock()   ...  :3534  window.ffaActive = true
+//      modeFFA.js:3252  requestGameplayPointerLock()   ...  :3260  window.ffaActive = true   (host)
+//      modeFFA.js:3425  requestGameplayPointerLock()   ...  :3432  window.ffaActive = true   (client)
+//      modeFFA.js:3676  requestGameplayPointerLock()   ...  :3686  window.ffaActive = true   (local)
 //
 // So the call runs while the flag it depends on is still FALSE, returns immediately, and requests
 // nothing. THE TASK FILE SAYS TWO. THE PRODUCT SAYS THREE. The task file is prose, and prose is an
@@ -72,7 +72,7 @@
 const puppeteer = require('./require-puppeteer');
 const {
   findFreePort, startServer, stopServer,
-  launchGameBrowser, newGamePage, waitInPage, assertGameLoopAlive, armFFARound
+  launchGameBrowser, newGamePage, waitInPage, assertGameLoopAlive
 } = require('../tests/harness-server');
 
 const T = Number(process.env.HARNESS_TIMEOUT_MS || 180000);
@@ -140,8 +140,11 @@ function installLockSpy() {
       };
     });
 
-    // ── Drive the HOST path (modeFFA.js:3122) by the product's own door ──
-    await page.evaluate(() => window.startFFAHost({ mapName: '__default__', bots: 1 }));
+    // ── Drive the HOST path (modeFFA.js:3252) by the product's own door ──
+    // startFFAHost(roomId, settings): roomId MUST be a string (modeFFA.js:2729 alerts + returns on a
+    // non-string) — passing the settings object as roomId silently no-ops the whole session. One bot so
+    // the round can go live for ARM B.
+    await page.evaluate(() => window.startFFAHost('PLDEAD', { mapName: '__default__', aiConfigs: [{ hero: 'marksman', difficulty: 'Easy', team: 0 }] }));
     await waitInPage(page, 'window.ffaActive === true', { timeoutMs: T, label: 'FFA host session started (ffaActive)' });
 
     const atSessionStart = await page.evaluate(() => ({
@@ -181,7 +184,24 @@ function installLockSpy() {
     }
 
     // ── ARM B — POSITIVE CONTROL. Can this spy see a REAL lock request at all? ──
-    await armFFARound(page, { timeoutMs: T });
+    // The player's own route: click a hero card. In the HOST pre-round overlay the host is the only
+    // human, so ONE card click -> handlePreRoundCardClick -> onSelected -> checkAllHeroesConfirmed ->
+    // lockInPreRoundHeroSelect -> onLockIn -> closePreRoundHeroSelect (heroSelectUI.js:379). THAT is
+    // where the lock is re-acquired: requestGameplayPointerLock() now passes isGameplayInputLive()
+    // because ffaActive===true AND the overlay just closed (_heroSelectOpen===false, input.js:96) ->
+    // a REAL DOM request reaches the spy. (The session-start calls in ARM A fail the SAME guard on the
+    // OTHER clause — ffaActive still false — which is the whole finding.)
+    //
+    // We DISPATCH the click via .click() rather than puppeteer's page.click(): bundled Chromium never
+    // composites, and its hit-test reports the card "not clickable" — an Element-geometry artefact of
+    // the missing compositor, not a game fault. The card handler is a plain addEventListener('click')
+    // (heroSelectUI.js:133), so a dispatched click fires the IDENTICAL chain. ARM B asserts a REQUEST,
+    // never a GRANT, so the absence of a trusted click's user-activation is irrelevant here (Std 108).
+    await waitInPage(page, "!!document.querySelector('.hero-card')",
+      { timeoutMs: T, label: 'hero-select overlay rendered its cards' });
+    await page.evaluate(() => document.querySelector('.hero-card').click());
+    await waitInPage(page, 'window.__lockSpy.domRequests.length > ' + atSessionStart.domRequests,
+      { timeoutMs: T, label: 'a real DOM pointer-lock request appeared via the hero-select close (positive control)' });
     const afterRound = await page.evaluate(() => window.__lockSpy.domRequests.length);
 
     console.log('\n  ── ARM B — positive control (the player\'s own route) ──');

@@ -3247,11 +3247,9 @@
     setCrosshairSpread(0);
     updateHUDForLocalPlayer();
 
-    // Single acquirer: re-checks isGameplayInputLive() AND swallows the refusal a browser
-    // throws when the lock is re-requested too soon after a user Escape (task 081).
-    if (typeof window.requestGameplayPointerLock === 'function') {
-      window.requestGameplayPointerLock();
-    }
+    // Pointer lock is NOT acquired here: at this point window.ffaActive is still false (set below),
+    // so requestGameplayPointerLock() would no-op — a dead call (task 085). The lock is acquired the
+    // moment the pre-round hero-select overlay closes (heroSelectUI.js:379), which is the real route.
 
     // Sync camera to host spawn — position, then the direction the spawn points.
     hostPlayer.syncCameraFromPlayer();
@@ -3420,11 +3418,9 @@
       setCrosshairSpread(0);
       updateHUDForLocalPlayer();
 
-      // Single acquirer: re-checks isGameplayInputLive() AND swallows the refusal a browser
-      // throws when the lock is re-requested too soon after a user Escape (task 081).
-      if (typeof window.requestGameplayPointerLock === 'function') {
-        window.requestGameplayPointerLock();
-      }
+      // Pointer lock is NOT acquired here: window.ffaActive is still false (set below), so
+      // requestGameplayPointerLock() would no-op — a dead call (task 085). The lock is acquired when
+      // the pre-round hero-select overlay closes (heroSelectUI.js:379), the real route.
 
       localPlayer.syncCameraFromPlayer();
       applySpawnFacing(localPlayer, localSpawn, true);
@@ -3501,15 +3497,6 @@
       if (!res || !res.ok) { alert(res && res.error ? res.error : 'Failed to join room'); return; }
       initClientSession(res.settings || {});
     });
-  };
-
-  // Called when all players are in and host presses start
-  window.startFFARound = function () {
-    if (!state || !state.isHost) return;
-    resetAllPlayersForRound();
-    updateHUDForLocalPlayer();
-    startRoundCountdown(COUNTDOWN_SECONDS);
-    if (socket) socket.emit('startRound', { seconds: COUNTDOWN_SECONDS });
   };
 
   // ── Local FFA (Training Range via FFA tick loop) ──
@@ -3671,11 +3658,9 @@
     sharedSetMeleeOnlyHUD(!!localPlayer.weapon.isMelee, state.hud.ammoDisplay, state.hud.reloadIndicator, state.hud.meleeCooldown);
     updateHUDForLocalPlayer();
 
-    // Single acquirer: re-checks isGameplayInputLive() AND swallows the refusal a browser
-    // throws when the lock is re-requested too soon after a user Escape (task 081).
-    if (typeof window.requestGameplayPointerLock === 'function') {
-      window.requestGameplayPointerLock();
-    }
+    // Pointer lock is NOT acquired here: window.ffaActive is still false (set below), so
+    // requestGameplayPointerLock() would no-op — a dead call (task 085). Local FFA acquires the lock
+    // when the hero-select overlay closes (heroSelectUI.js:379); the canvas-click listener is the backup.
 
     // Sync camera to spawn. This path levelled pitch/roll but left YAW at whatever the
     // camera happened to be carrying from the menu — so the spawn's direction was ignored
