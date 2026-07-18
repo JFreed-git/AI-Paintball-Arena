@@ -3599,28 +3599,38 @@
         }
 
         // ── Ammo regeneration ──
+        // Economy (operator ruling, task 097): the SHARED POOL (cc.padBullets / cc.padMissiles) is the
+        // main reserve both the turret and the drone draw from at fire time. It regenerates FIRST; once
+        // it is full, the overflow tops up each deployable's PRIVATE buffer (turret and drone), which
+        // are mutually exclusive — neither can draw the other's. That private buffer is what keeps a
+        // drone that drains the shared pool from starving the turret (the reported bug).
         var padRegenRate = params.padBulletRegenRate || 15;
         var droneMaxBullets = params.droneMaxBullets || 200;
         var turretMaxBullets = params.turretMaxBullets || 100;
         var droneMaxMissiles = params.droneMaxMissiles || 5;
         var turretMaxMissiles = params.turretMaxMissiles || 3;
+        var sharedPoolMaxBullets = params.sharedPoolMaxBullets || 200;
+        var sharedPoolMaxMissiles = params.sharedPoolMaxMissiles || 5;
+        var regenDrone = player._dpDrone && player._dpDrone.alive ? player._dpDrone : null;
 
-        // Bullet regen on pad
+        // Shared pool refills first; overflow above its max spills into BOTH private buffers (capped).
         cc.padBullets += padRegenRate * dtSec;
-        if (cc.padBullets >= droneMaxBullets) {
-          var overflow = cc.padBullets - droneMaxBullets;
-          cc.padBullets = droneMaxBullets;
+        if (cc.padBullets > sharedPoolMaxBullets) {
+          var overflow = cc.padBullets - sharedPoolMaxBullets;
+          cc.padBullets = sharedPoolMaxBullets;
           cc.turretBullets = Math.min(cc.turretBullets + overflow, turretMaxBullets);
+          if (regenDrone) regenDrone.bullets = Math.min(regenDrone.bullets + overflow, droneMaxBullets);
         }
 
-        // Missile regen (interval-based)
+        // Missile regen (interval-based): shared pool first, then one into each private buffer.
         cc._missileRegenTimer -= dt;
         if (cc._missileRegenTimer <= 0) {
           cc._missileRegenTimer = params.padMissileRegenIntervalMs || 5000;
-          if (cc.padMissiles < droneMaxMissiles) {
+          if (cc.padMissiles < sharedPoolMaxMissiles) {
             cc.padMissiles++;
-          } else if (cc.turretMissiles < turretMaxMissiles) {
-            cc.turretMissiles++;
+          } else {
+            if (cc.turretMissiles < turretMaxMissiles) cc.turretMissiles++;
+            if (regenDrone && regenDrone.missiles < droneMaxMissiles) regenDrone.missiles++;
           }
         }
 
@@ -3797,26 +3807,29 @@
             }
 
             // ── Drone weapons ──
-            // Left click = bullets
-            if (inp.fireDown && drone.bullets > 0) {
+            // Left click = bullets. Shared pool first, then the drone's PRIVATE stock (task 097) — the
+            // drone draws the same shared pool the turret does, and each keeps its own private buffer.
+            if (inp.fireDown && ((cc && cc.padBullets >= 1) || drone.bullets > 0)) {
               var bulletOrigin = droneEnt.position.clone();
               bulletOrigin.y -= 0.15;
               if (_dpFireBullet(player, bulletOrigin,
                   params.droneBulletDamage || 12, params.droneBulletCooldownMs || 100,
                   params.droneBulletSpeed || 120, params.droneBulletRange || 150,
                   '_dpLastBulletFireTime')) {
-                drone.bullets--;
+                if (cc && cc.padBullets >= 1) cc.padBullets -= 1;
+                else drone.bullets--;
               }
             }
 
-            // Right click = missiles
-            if (inp.secondaryDown && drone.missiles > 0) {
+            // Right click = missiles. Shared pool first, then the drone's private stock.
+            if (inp.secondaryDown && ((cc && cc.padMissiles >= 1) || drone.missiles > 0)) {
               var missileOrigin = droneEnt.position.clone();
               if (_dpFireMissile(player, missileOrigin,
                   params.droneMissileDamage || 50, params.droneMissileCooldownMs || 800,
                   params.droneMissileSpeed || 60, params.droneMissileRange || 200,
                   '_dpLastMissileFireTime')) {
-                drone.missiles--;
+                if (cc && cc.padMissiles >= 1) cc.padMissiles -= 1;
+                else drone.missiles--;
                 // Remove one missile mesh
                 if (drone.missileMeshes.length > drone.missiles) {
                   var removedMesh = drone.missileMeshes.pop();
@@ -3827,7 +3840,10 @@
               }
             }
 
-            // ── Roof-contact ammo reload ──
+            // ── Roof-contact landing ──
+            // The drone no longer siphons the shared pool into its private stock on roof contact
+            // (task 097): it draws the shared pool DIRECTLY at fire time, so a roof-reload would just
+            // let it hoard the pool and re-starve the turret. Only the roof fall-through guard remains.
             if (cc) {
               var droneBottom = droneEnt.position.y - 0.1; // half body height
               var roofTop = cc.roofY;
@@ -3839,24 +3855,6 @@
               var localZ = relX * sinR + relZ * cosR;
               var overCC = Math.abs(localX) < cc.ccWidth / 2 && Math.abs(localZ) < cc.ccDepth / 2;
               if (overCC && droneBottom <= roofTop + 0.3) {
-                // Touching roof — transfer available ammo
-                var droneMaxB = params.droneMaxBullets || 200;
-                var droneMaxM = params.droneMaxMissiles || 5;
-                if (drone.bullets < droneMaxB && cc.padBullets > 0) {
-                  var bulletsNeeded = droneMaxB - drone.bullets;
-                  var bulletsGiven = Math.min(bulletsNeeded, cc.padBullets);
-                  drone.bullets += bulletsGiven;
-                  cc.padBullets -= bulletsGiven;
-                }
-                if (drone.missiles < droneMaxM && cc.padMissiles >= 1) {
-                  var missilesNeeded = droneMaxM - drone.missiles;
-                  var missilesGiven = Math.min(missilesNeeded, Math.floor(cc.padMissiles));
-                  drone.missiles += missilesGiven;
-                  cc.padMissiles -= missilesGiven;
-                  // Rebuild missile meshes to match count
-                  _cleanupMissileDrones(drone.missileMeshes);
-                  drone.missileMeshes = _buildMissileDrones(drone.missiles, 0xff6644);
-                }
                 // Prevent drone from falling through the roof
                 if (droneBottom < roofTop) {
                   droneEnt.position.y = roofTop + 0.1;
@@ -3885,25 +3883,29 @@
             cc.meshGroup._turretPivot.rotation.x = Math.asin(-lookDir.y);
           }
 
-          // Left click = turret bullets
-          if (inp.fireDown && cc.turretBullets > 0) {
+          // Left click = turret bullets. Draw from the SHARED POOL first, fall back to the turret's
+          // PRIVATE stock when the pool is empty (task 097). The drone can drain the pool but never the
+          // turret's private stock.
+          if (inp.fireDown && (cc.padBullets >= 1 || cc.turretBullets > 0)) {
             var turretOrigin = cc.turretPos.clone();
             if (_dpFireBullet(player, turretOrigin,
                 params.turretBulletDamage || 12, params.turretBulletCooldownMs || 100,
                 params.turretBulletSpeed || 120, params.turretBulletRange || 150,
                 '_dpLastBulletFireTime')) {
-              cc.turretBullets--;
+              if (cc.padBullets >= 1) cc.padBullets -= 1;
+              else cc.turretBullets--;
             }
           }
 
-          // Right click = turret missiles
-          if (inp.secondaryDown && cc.turretMissiles > 0) {
+          // Right click = turret missiles. Shared pool first, then the turret's private stock.
+          if (inp.secondaryDown && (cc.padMissiles >= 1 || cc.turretMissiles > 0)) {
             var turretMissileOrigin = cc.turretPos.clone();
             if (_dpFireMissile(player, turretMissileOrigin,
                 params.turretMissileDamage || 50, params.turretMissileCooldownMs || 1500,
                 params.turretMissileSpeed || 60, params.turretMissileRange || 200,
                 '_dpLastMissileFireTime')) {
-              cc.turretMissiles--;
+              if (cc.padMissiles >= 1) cc.padMissiles -= 1;
+              else cc.turretMissiles--;
             }
           }
         }
@@ -4205,17 +4207,19 @@
       ammoEl.style.cssText = 'position:fixed;top:160px;right:12px;color:#fff;font-size:12px;font-family:monospace;background:rgba(0,0,0,0.5);padding:4px 8px;border-radius:4px;z-index:60;pointer-events:none;';
       document.body.appendChild(ammoEl);
     }
+    // Show the EFFECTIVE ammo this deployable can fire = shared pool + its own private stock (task 097),
+    // since fire draws the pool first then the private buffer.
     if (player._dpMode === 'turret') {
-      ammoEl.textContent = 'Bullets: ' + Math.floor(cc.turretBullets) + ' | Missiles: ' + cc.turretMissiles;
+      ammoEl.textContent = 'Bullets: ' + Math.floor(cc.padBullets + cc.turretBullets) + ' | Missiles: ' + Math.floor(cc.padMissiles + cc.turretMissiles);
       ammoEl.style.display = '';
     } else if (player._dpMode === 'drone' && player._dpDrone) {
-      ammoEl.textContent = 'Bullets: ' + Math.floor(player._dpDrone.bullets) + ' | Missiles: ' + player._dpDrone.missiles;
+      ammoEl.textContent = 'Bullets: ' + Math.floor(cc.padBullets + player._dpDrone.bullets) + ' | Missiles: ' + Math.floor(cc.padMissiles + player._dpDrone.missiles);
       ammoEl.style.display = '';
     } else {
       ammoEl.style.display = 'none';
     }
 
-    // CC stock (ammo available for drone reload on roof contact)
+    // Shared pool — the "main reserve" both the turret and drone draw from first (task 097).
     var padEl = document.getElementById('dpPadStatus');
     if (!padEl) {
       padEl = document.createElement('div');
