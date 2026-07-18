@@ -2916,7 +2916,8 @@
     if (ccSolids.length > 0) {
       solids = solids.filter(function (s) { return ccSolids.indexOf(s) === -1; });
     }
-    var hitCandidates = window.getAllHitCandidates ? window.getAllHitCandidates(player) : [];
+    // Pass the owner's team so same-team entities are excluded (no drone/turret friendly fire in TDM).
+    var hitCandidates = window.getAllHitCandidates ? window.getAllHitCandidates(player, player._team || 0) : [];
     var targets = [];
     var targetEntities = [];
     // Exclude own CC and drone entities from targets
@@ -2956,7 +2957,11 @@
         onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
           var mult = damageMultiplier || 1.0;
           var ent = target.entity || target;
-          if (typeof ent.takeDamage === 'function') ent.takeDamage(damage * mult);
+          // Route the kill through modeFFA's existing death-sweep attribution (modeFFA.js Phase 1d):
+          // tag the victim with the pilot entity as its last attacker so a drone/turret kill is
+          // credited to the pilot and counts toward round-end (task 102). Without this tag the drone
+          // applies damage but the kill is never recorded, so the round can never end.
+          if (typeof ent.takeDamage === 'function') { ent._lastDamagedByEntity = player; ent.takeDamage(damage * mult); }
           if (player.cameraAttached) {
             if (typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: mult > 1 });
           }
@@ -2986,7 +2991,8 @@
     if (ccSolids.length > 0) {
       solids = solids.filter(function (s) { return ccSolids.indexOf(s) === -1; });
     }
-    var hitCandidates = window.getAllHitCandidates ? window.getAllHitCandidates(player) : [];
+    // Pass the owner's team so same-team entities are excluded (no drone/turret friendly fire in TDM).
+    var hitCandidates = window.getAllHitCandidates ? window.getAllHitCandidates(player, player._team || 0) : [];
     var targets = [];
     var targetEntities = [];
     // Exclude own CC and drone entities from targets
@@ -3025,7 +3031,11 @@
         onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
           var mult = damageMultiplier || 1.0;
           var ent = target.entity || target;
-          if (typeof ent.takeDamage === 'function') ent.takeDamage(damage * mult);
+          // Route the kill through modeFFA's existing death-sweep attribution (modeFFA.js Phase 1d):
+          // tag the victim with the pilot entity as its last attacker so a drone/turret kill is
+          // credited to the pilot and counts toward round-end (task 102). Without this tag the drone
+          // applies damage but the kill is never recorded, so the round can never end.
+          if (typeof ent.takeDamage === 'function') { ent._lastDamagedByEntity = player; ent.takeDamage(damage * mult); }
           if (player.cameraAttached) {
             if (typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: mult > 1 });
           }
@@ -3442,9 +3452,12 @@
           player._dpHitProvider = function (excludeEntity, team) {
             var results = [];
             var ownerTeam = player._team || 0;
-            // Mirror the FFA provider's TDM guard: never offer a teammate's deployable as a target.
-            // Inert while ownerTeam is 0 (no entity carries a team today — see task-039 M1);
-            // becomes correct for free once team is stamped onto the entity.
+            // The owner can never target their OWN deployables (the shooter is passed as excludeEntity;
+            // for the pilot's rifle AND while piloting the drone/turret it is the pilot entity). This is
+            // what stops "even I can kill it" in every mode, including FFA where teams are 0 (task 102).
+            if (excludeEntity === player) return results;
+            // TDM guard: never offer a teammate's deployable as a target. Now live — task 102 stamps the
+            // owner's team onto player._team (modeFFA per-entry loop), so ownerTeam is real, not 0.
             if (team && ownerTeam && team === ownerTeam) return results;
             var ownerId = player._dpOwnerId || 'local';
             if (player._dpCC && player._dpCC.entity && player._dpCC.entity.alive && player._dpCC.entity !== excludeEntity) {
