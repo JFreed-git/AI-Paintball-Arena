@@ -1313,75 +1313,16 @@
     var rotY = (obj.rotation || 0) * Math.PI / 180;
     var yOff = obj.position[1] || 0;
 
-    if (obj.type === 'box') {
-      var sx = obj.size[0], sy = obj.size[1], sz = obj.size[2];
-      mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
-      mesh.position.set(obj.position[0], -1 + sy / 2 + yOff, obj.position[2]);
-    } else if (obj.type === 'cylinder') {
-      var r = obj.radius || 1.5, h = obj.height || 3.0;
-      mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), mat);
-      mesh.position.set(obj.position[0], -1 + h / 2 + yOff, obj.position[2]);
-    } else if (obj.type === 'halfCylinder') {
-      // Legacy: convert halfCylinder to cylinder
-      obj.type = 'cylinder';
-      var r2 = obj.radius || 1.5, h2 = obj.height || 3.0;
-      mesh = new THREE.Mesh(new THREE.CylinderGeometry(r2, r2, h2, 24), mat);
-      mesh.position.set(obj.position[0], -1 + h2 / 2 + yOff, obj.position[2]);
-    } else if (obj.type === 'sphere') {
-      var sr = obj.radius || 1.5;
-      mesh = new THREE.Mesh(new THREE.SphereGeometry(sr, 24, 16), mat);
-      mesh.position.set(obj.position[0], -1 + sr + yOff, obj.position[2]);
-    } else if (obj.type === 'ramp' || obj.type === 'wedge') {
-      var rsx = obj.size[0], rsy = obj.size[1], rsz = obj.size[2];
-      var shape = new THREE.Shape();
-      shape.moveTo(0, 0);
-      shape.lineTo(rsz, 0);
-      shape.lineTo(0, rsy);
-      shape.closePath();
-      var extGeom = new THREE.ExtrudeGeometry(shape, { depth: rsx, bevelEnabled: false });
-      extGeom.translate(-rsz / 2, 0, -rsx / 2);
-      mesh = new THREE.Mesh(extGeom, mat);
-      mesh.position.set(obj.position[0], -1 + yOff, obj.position[2]);
-    } else if (obj.type === 'lshape') {
-      var lw = obj.size[0], lh = obj.size[1], ld = obj.size[2];
-      var lt = obj.thickness || 1.0;
-      var lShape = new THREE.Shape();
-      // L cross-section: outer from (0,0) going clockwise
-      lShape.moveTo(-lw / 2, -ld / 2);
-      lShape.lineTo(lw / 2, -ld / 2);
-      lShape.lineTo(lw / 2, -ld / 2 + lt);
-      lShape.lineTo(-lw / 2 + lt, -ld / 2 + lt);
-      lShape.lineTo(-lw / 2 + lt, ld / 2);
-      lShape.lineTo(-lw / 2, ld / 2);
-      lShape.closePath();
-      var lGeom = new THREE.ExtrudeGeometry(lShape, { depth: lh, bevelEnabled: false });
-      // Rotate so extrude goes up (Y axis)
-      lGeom.rotateX(-Math.PI / 2);
-      mesh = new THREE.Mesh(lGeom, mat);
-      mesh.position.set(obj.position[0], -1 + yOff, obj.position[2]);
-    } else if (obj.type === 'arch') {
-      var aw = obj.size[0], ah = obj.size[1], ad = obj.size[2];
-      var openW = aw * 0.6; // opening is 60% of width
-      var openH = (obj.thickness != null) ? Math.max(0.5, ah - obj.thickness) : ah * 0.65;
-      var holeHW = openW / 2;
-      var rectH = openH - holeHW; // straight part of opening
-      if (rectH < 0) rectH = 0;
-      // Single path tracing the arch profile (no hole — avoids bottom face under opening)
-      // CCW: outer boundary → inward around the opening
-      var archShape = new THREE.Shape();
-      archShape.moveTo(-aw / 2, -0.05);       // bottom-left
-      archShape.lineTo(-aw / 2, ah);           // up left side
-      archShape.lineTo(aw / 2, ah);            // across top
-      archShape.lineTo(aw / 2, -0.05);         // down right side
-      archShape.lineTo(holeHW, -0.05);         // inward along bottom to right opening edge
-      archShape.lineTo(holeHW, rectH);         // up right side of opening
-      archShape.absarc(0, rectH, holeHW, 0, Math.PI, false); // arc across top of opening
-      archShape.lineTo(-holeHW, -0.05);        // down left side of opening
-      archShape.closePath();                    // back to start under left pillar
-      var archGeom = new THREE.ExtrudeGeometry(archShape, { depth: ad, bevelEnabled: false });
-      archGeom.translate(0, 0, -ad / 2);
-      mesh = new THREE.Mesh(archGeom, mat);
-      mesh.position.set(obj.position[0], -1 + yOff, obj.position[2]);
+    // task 064: geometry comes from the shared mapGeometry.js (the one copy, ported from
+    // the game's mapFormat.js). The editor keeps its own material, ground offset (-1 =
+    // GROUND_Y), rotation, mirror and userData below. Applying doubleSide here also fixes
+    // a drift: the editor's arch used to render single-sided while the game's was double.
+    if (obj.type === 'halfCylinder') obj.type = 'cylinder'; // legacy migration (as the game does)
+    var g = window.MapGeometry ? window.MapGeometry.createObjectGeometry(obj) : null;
+    if (g) {
+      if (g.doubleSide) mat.side = THREE.DoubleSide;
+      mesh = new THREE.Mesh(g.geometry, mat);
+      mesh.position.set(obj.position[0], -1 + g.yCenter + yOff, obj.position[2]);
     }
 
     if (mesh && rotY !== 0) mesh.rotation.y = rotY;

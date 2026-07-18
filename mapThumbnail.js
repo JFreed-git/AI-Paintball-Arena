@@ -136,80 +136,26 @@
   }
 
   function buildObjectMesh(obj, wallHeight) {
-    var color = parseColor(obj.color);
-    var mat = new THREE.MeshLambertMaterial({ color: color });
-    var mesh = null;
-    var pos = obj.position || [0, 0];
-    var x = pos[0] || 0;
-    var z = pos[1] || 0;
+    // task 064: geometry from the shared mapGeometry.js — the ONE copy, ported from the
+    // game (mapFormat.js). This file's own copy had drifted TWO ways and both are fixed
+    // by delegating:
+    //   1. ramp/wedge/lshape/arch rendered as plain BOXES — now real extruded shapes.
+    //   2. it read position[1] (the Y coordinate) as Z, collapsing every object onto the
+    //      z=0 line — now placed at its real X/Z. (The thumbnail ground plane is at y=0.)
+    var g = window.MapGeometry ? window.MapGeometry.createObjectGeometry(obj) : null;
+    if (!g) return null;
+    var mat = new THREE.MeshLambertMaterial({ color: parseColor(obj.color) });
+    if (g.doubleSide) mat.side = THREE.DoubleSide;
+    var mesh = new THREE.Mesh(g.geometry, mat);
+    var pos = obj.position || [0, 0, 0];
+    mesh.position.set(pos[0] || 0, g.yCenter + (pos[1] || 0), pos[2] || 0);
 
-    switch (obj.type) {
-      case 'box': {
-        var s = obj.size || [2, 2, 2];
-        var geo = new THREE.BoxGeometry(s[0], s[1], s[2]);
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(x, (s[1] || 2) / 2, z);
-        break;
-      }
-      case 'cylinder': {
-        var r = obj.radius || 1;
-        var h = obj.height || 2;
-        var geo = new THREE.CylinderGeometry(r, r, h, 16);
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(x, h / 2, z);
-        break;
-      }
-      case 'halfCylinder': {
-        // Legacy: treat as cylinder
-        var r = obj.radius || 1;
-        var h = obj.height || 2;
-        var geo = new THREE.CylinderGeometry(r, r, h, 16);
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(x, h / 2, z);
-        break;
-      }
-      case 'sphere': {
-        var r = obj.radius || 1.5;
-        var geo = new THREE.SphereGeometry(r, 16, 12);
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(x, r, z);
-        break;
-      }
-      case 'ramp':
-      case 'wedge': {
-        var s = obj.size || [2, 2, 4];
-        // Simplified: render as a box for the overhead view
-        var geo = new THREE.BoxGeometry(s[0], s[1], s[2]);
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(x, (s[1] || 2) / 2, z);
-        break;
-      }
-      case 'lshape': {
-        var s = obj.size || [4, 2, 4];
-        // Simplified: render as a box for overhead view
-        var geo = new THREE.BoxGeometry(s[0], s[1], s[2]);
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(x, (s[1] || 2) / 2, z);
-        break;
-      }
-      case 'arch': {
-        var s = obj.size || [4, 3, 2];
-        // Simplified: render as a box for overhead view
-        var geo = new THREE.BoxGeometry(s[0], s[1], s[2]);
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(x, (s[1] || 3) / 2, z);
-        break;
-      }
-      default:
-        return null;
-    }
-
-    if (mesh && obj.rotation) {
+    if (obj.rotation) {
       mesh.rotation.y = (obj.rotation * Math.PI) / 180;
     }
 
     // Mirror flip
-    if (mesh && obj.mirrorFlip) {
+    if (obj.mirrorFlip) {
       var axis = obj.mirrorAxis || 'z';
       if (axis === 'z') mesh.scale.z *= -1;
       else if (axis === 'x') mesh.scale.x *= -1;
