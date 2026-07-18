@@ -2725,11 +2725,18 @@
       _usingLobbySocket = true;
       attachSocketHandlers();
       function doStartLobby(mapData) {
-        startFFASession(settings || {}, mapData);
+        // try/catch lives here so every path (preloaded, fetched, default) is protected: a boot that
+        // throws must NOT leave the "Starting match…" cover stuck over a dead screen.
+        try {
+          startFFASession(settings || {}, mapData);
+        } catch (err) {
+          console.error('FFA session start failed:', err);
+          if (typeof window.hideMatchLoadingOverlay === 'function') window.hideMatchLoadingOverlay();
+        }
       }
       // Prefer pre-loaded mapData from game setup (avoids re-fetch + silent fallback)
       if (preloadedMapData) {
-        try { doStartLobby(preloadedMapData); } catch (err) { console.error('FFA session start failed:', err); }
+        doStartLobby(preloadedMapData);
       } else if (mapName && mapName !== '__default__' && typeof fetchMapData === 'function') {
         fetchMapData(mapName).then(doStartLobby).catch(function (err) { console.error('Map fetch failed, using default:', err); doStartLobby(null); });
       } else {
@@ -3229,6 +3236,9 @@
     applySpawnFacing(hostPlayer, hostSpawn, true);
 
     window.ffaActive = true;
+    // Game view is live (menu hidden, HUD up) — drop the "Starting match…" cover. The hero-select
+    // overlay is shown synchronously just below, so it is already up by the next paint (no flash).
+    if (typeof window.hideMatchLoadingOverlay === 'function') window.hideMatchLoadingOverlay();
     _registerFFAHitProvider();
     if (typeof window.startFFAScoreboardPolling === 'function') window.startFFAScoreboardPolling();
     state.lastTs = 0;
@@ -3394,6 +3404,8 @@
       applySpawnFacing(localPlayer, localSpawn, true);
 
       window.ffaActive = true;
+      // Game view is live — drop the "Starting match…" cover (client path). See host path above.
+      if (typeof window.hideMatchLoadingOverlay === 'function') window.hideMatchLoadingOverlay();
       _registerFFAHitProvider();
       if (typeof window.startFFAScoreboardPolling === 'function') window.startFFAScoreboardPolling();
       state.lastTs = 0;
@@ -3427,10 +3439,20 @@
       // Client countdown is started by the socket 'startRound' handler
     }
 
+    // Guard every client-boot path so a throw can't leave the "Starting match…" cover stuck (mirrors
+    // the host's doStartLobby). On success setupClient hides the cover itself at ffaActive = true.
+    function safeSetupClient(mapData) {
+      try {
+        setupClient(mapData);
+      } catch (err) {
+        console.error('Client session start failed:', err);
+        if (typeof window.hideMatchLoadingOverlay === 'function') window.hideMatchLoadingOverlay();
+      }
+    }
     if (mapName && mapName !== '__default__' && typeof fetchMapData === 'function') {
-      fetchMapData(mapName).then(setupClient).catch(function (err) { console.error('Client map fetch failed, using default:', err); setupClient(null); });
+      fetchMapData(mapName).then(safeSetupClient).catch(function (err) { console.error('Client map fetch failed, using default:', err); safeSetupClient(null); });
     } else {
-      setupClient(null);
+      safeSetupClient(null);
     }
   }
 

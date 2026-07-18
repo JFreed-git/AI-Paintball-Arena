@@ -1779,6 +1779,47 @@ body {
     display: none;
 }
 
+/* "Starting match…" cover shown during the lobby -> game-view transition (task 094). Above the
+   hero-select overlay (z 600) so it covers the whole boot, revealing hero-select underneath when
+   hidden. The spinner animates via transform, which the compositor keeps running even while the
+   synchronous arena/bot build blocks the main thread — so it reads as "working", not "frozen". */
+#matchLoadingOverlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 700;
+    background: rgba(0, 0, 0, 0.82);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    backdrop-filter: blur(6px);
+}
+
+#matchLoadingOverlay.hidden {
+    display: none;
+}
+
+#matchLoadingSpinner {
+    width: 54px;
+    height: 54px;
+    border: 5px solid rgba(0, 255, 136, 0.2);
+    border-top-color: #00ff88;
+    border-radius: 50%;
+    animation: matchLoadingSpin 0.9s linear infinite;
+}
+
+@keyframes matchLoadingSpin {
+    to { transform: rotate(360deg); }
+}
+
+#matchLoadingText {
+    font-size: 22px;
+    font-weight: bold;
+    color: #fff;
+    letter-spacing: 2px;
+}
+
 .hero-card {
     width: 220px;
     background: rgba(20, 20, 20, 0.9);
