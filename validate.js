@@ -1227,10 +1227,11 @@ const NODE_BIN = process.execPath;
 // is meaningful even on today's oversubscribed box (a loaded box strengthens a tier-1 green rather
 // than undermining it). Explicit list; the last entry is unstaged and hard-fails until it lands.
 const TIER1_NET_SUITES = [
-  'tests/physics-collision.test.js',   // worker-3/066 — staged
-  'tests/physics-invariants.test.js',  // worker-3/053 — staged
-  'tests/physics-pointclear.test.js',  // worker-3/066 — staged
-  'test-input.js'                      // worker-4/058 — UNSTAGED; hard-fails as MISSING until it stages (req-2)
+  'tests/physics-collision.test.js',    // worker-3/066 — staged
+  'tests/physics-invariants.test.js',   // worker-3/053 — staged
+  'tests/physics-pointclear.test.js',   // worker-3/066 — staged
+  'tests/physics-edge-standing.test.js',// worker-3/095 — edge-standing must not vibrate
+  'test-input.js'                       // worker-4/058 — UNSTAGED; hard-fails as MISSING until it stages (req-2)
 ];
 
 // A tier-1 net that grows a wall-clock API has silently changed class into tier-2's
