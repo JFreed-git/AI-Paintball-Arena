@@ -43,6 +43,17 @@
 
   window.GAME_CONFIG = GAME_CONFIG;
 
+  // ── Hostility predicate (task 108, absorbs 109/F2) ───────────────
+  // The ONE rule for "are these two hostile?", so no provider or damage path re-derives it
+  // (they used to, inconsistently — the ffa provider gated on TDM, the drone provider did not).
+  // Two entities are hostile UNLESS we're in a team mode and they share a real (non-zero) team.
+  // FFA / arena / training carry team 0 for everyone, so everyone is hostile there — unchanged
+  // behaviour. Only 'tdm' is team-based today; extend HERE if another mode becomes team-based.
+  window.areHostile = function (shooterTeam, targetTeam, mode) {
+    if (mode === 'tdm' && shooterTeam && targetTeam && shooterTeam === targetTeam) return false;
+    return true;
+  };
+
   // ── Hit Candidate Provider Registry ──────────────────────────────
   // Each game mode registers a provider that returns hittable entities.
   // getAllHitCandidates() concatenates results from all active providers.
@@ -50,7 +61,8 @@
   // Provider signature: function(excludeEntity, team) → [{ entity, id, team }]
   //   entity — hittable object with .alive, .position, .getHitSegments(), .takeDamage()
   //   id     — string for kill attribution (socket ID, "bot_0", "target_3", etc.)
-  //   team   — number (0 = no team)
+  //   team   — number (0 = no team). DERIVED from the shooter entity if the caller omits it
+  //            (see getAllHitCandidates) so a source can't friendly-fire by forgetting the arg.
 
   var _hitCandidateProviders = [];
 
@@ -88,9 +100,14 @@
   }
 
   window.getAllHitCandidates = function (excludeEntity, team) {
+    // HALF 1 of the central damage seam (task 108): derive the shooter's team from the shooter
+    // ENTITY when the caller omits it, so friendly-fire filtering can't be lost by forgetting the
+    // arg. `_team` is stamped on every player/pilot entity each frame (modeFFA Phase 1c). A caller
+    // that passes a truthy team still wins (belt-and-suspenders for the explicit 102/107 args).
+    var effTeam = team || (excludeEntity && typeof excludeEntity._team === 'number' ? excludeEntity._team : 0) || 0;
     var results = [];
     for (var i = 0; i < _hitCandidateProviders.length; i++) {
-      var batch = _hitCandidateProviders[i](excludeEntity, team);
+      var batch = _hitCandidateProviders[i](excludeEntity, effTeam);
       if (batch) {
         _validateBatch(batch, i);
         for (var j = 0; j < batch.length; j++) results.push(batch[j]);
