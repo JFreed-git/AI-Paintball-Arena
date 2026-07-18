@@ -55,6 +55,14 @@
     { name: "torso", shape: "cylinder", radius: 0.275, height: 0.9, offsetX: 0, offsetY: 1.1, offsetZ: 0 }
   ];
 
+  // World-space gap between a hero's model top and its floating 3D health bar. The bar is anchored
+  // to the model's actual head (bbox top) so every hero gets the SAME clearance regardless of model
+  // height. Chosen to reproduce the historical ~0.5 gap of standard-height models. See task 096: a
+  // fixed local offset floated compact models' bars ~0.7 higher, into arena geometry, where the
+  // camera→bar LOS check (update3DHealthBar checkLOS) hid them — the Slicer dummy showed no bar.
+  var HEALTH_BAR_HEAD_MARGIN = 0.5;
+  var DEFAULT_HEALTH_BAR_LOCAL_Y = 2.05; // fallback if mesh metrics can't be computed
+
   function Player(opts) {
     opts = opts || {};
 
@@ -229,11 +237,20 @@
 
       var size = bbox.getSize(new THREE.Vector3());
       this._hitRadius = Math.max(size.x, size.z) * 0.5;
+
+      // Health bar sits a consistent margin above the model's actual head (bbox top), not at a
+      // fixed local offset. bbox is measured at the origin with the parent scale applied, so
+      // bbox.max.y is the model top in the same units the bar's world height uses; dividing by the
+      // parent scale converts the desired above-origin height back into the bar's LOCAL y. See
+      // HEALTH_BAR_HEAD_MARGIN (task 096).
+      var scaleY = (this._meshGroup.scale && this._meshGroup.scale.y) || 1;
+      this._healthBarLocalY = (bbox.max.y + HEALTH_BAR_HEAD_MARGIN) / scaleY;
     } catch (e) {
       console.warn('Player: failed to compute mesh metrics:', e);
       this._meshFeetOffset = 0;
       this._hitCenterRelative = EYE_HEIGHT * 0.5;
       this._hitRadius = 0.6;
+      this._healthBarLocalY = DEFAULT_HEALTH_BAR_LOCAL_Y;
     }
   };
 
@@ -504,9 +521,10 @@
     this._computeMeshMetrics();
     this._syncMeshPosition();
 
-    // Re-attach health bar
+    // Re-attach health bar and re-anchor it above the new model's head (metrics just recomputed)
     if (healthBarGroup) {
       this._meshGroup.add(healthBarGroup);
+      this._positionHealthBar();
     }
 
     // Re-hide if camera-attached
@@ -711,11 +729,22 @@
     this._healthBarGroup = new THREE.Group();
     this._healthBarGroup.add(this._healthBarBg);
     this._healthBarGroup.add(this._healthBarFill);
-    // Position above head (local coords, before parent scale)
-    this._healthBarGroup.position.set(0, 2.05, 0);
+    // Position above the head (local coords, before parent scale). Anchored to the model top by
+    // _positionHealthBar() so compact heroes (e.g. the Slicer) don't float their bar into geometry.
+    this._healthBarGroup.position.set(0, DEFAULT_HEALTH_BAR_LOCAL_Y, 0);
     this._healthBarGroup.visible = false;
     this._healthBarWidth = barWidth;
     this._meshGroup.add(this._healthBarGroup);
+    this._positionHealthBar();
+  };
+
+  // Anchor the health bar a consistent margin above the model's head. Called after the bar is
+  // attached and whenever mesh metrics change (rebuildMesh → hero swap). Keeps the bar at the same
+  // above-head clearance for every hero instead of a fixed offset that varies with model height.
+  Player.prototype._positionHealthBar = function () {
+    if (!this._healthBarGroup) return;
+    var y = (typeof this._healthBarLocalY === 'number') ? this._healthBarLocalY : DEFAULT_HEALTH_BAR_LOCAL_Y;
+    this._healthBarGroup.position.y = y;
   };
 
   Player.prototype.update3DHealthBar = function (cameraPos, solids, opts) {
