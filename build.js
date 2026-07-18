@@ -36,6 +36,7 @@ const SCRIPTS = [
   'arenaCompetitive.js',
   'arenaTraining.js',
   'mapSchema.js',   // must precede mapFormat.js — mapFormat delegates normalizeSpawns to it
+  'mapGeometry.js', // must precede mapFormat/mapThumbnail — the shared shape-geometry builder (task 064)
   'mapFormat.js',
   'mapThumbnail.js',
   'menuNavigation.js',

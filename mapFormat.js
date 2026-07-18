@@ -501,74 +501,20 @@
       var rotY = (obj.rotation || 0) * Math.PI / 180;
 
       var yOff = obj.position[1] || 0;
-      if (obj.type === 'box') {
-        var sx = obj.size[0], sy = obj.size[1], sz = obj.size[2];
-        var geom = new THREE.BoxGeometry(sx, sy, sz);
-        mesh = new THREE.Mesh(geom, mat);
-        mesh.position.set(obj.position[0], GROUND_Y + sy / 2 + yOff, obj.position[2]);
-      } else if (obj.type === 'cylinder') {
-        var r = obj.radius || 1.5, h = obj.height || 3.0;
-        mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), mat);
-        mesh.position.set(obj.position[0], GROUND_Y + h / 2 + yOff, obj.position[2]);
-      } else if (obj.type === 'halfCylinder') {
-        // Legacy: convert halfCylinder to cylinder
-        obj.type = 'cylinder';
-        var r2 = obj.radius || 1.5, h2 = obj.height || 3.0;
-        mesh = new THREE.Mesh(new THREE.CylinderGeometry(r2, r2, h2, 24), mat);
-        mesh.position.set(obj.position[0], GROUND_Y + h2 / 2 + yOff, obj.position[2]);
-      } else if (obj.type === 'sphere') {
-        var sr = obj.radius || 1.5;
-        mesh = new THREE.Mesh(new THREE.SphereGeometry(sr, 24, 16), mat);
-        mesh.position.set(obj.position[0], GROUND_Y + sr + yOff, obj.position[2]);
-      } else if (obj.type === 'ramp' || obj.type === 'wedge') {
-        var rsx = obj.size[0], rsy = obj.size[1], rsz = obj.size[2];
-        var shape = new THREE.Shape();
-        shape.moveTo(0, 0);
-        shape.lineTo(rsz, 0);
-        shape.lineTo(0, rsy);
-        shape.closePath();
-        var extrudeSettings = { depth: rsx, bevelEnabled: false };
-        var extGeom = new THREE.ExtrudeGeometry(shape, extrudeSettings);
-        extGeom.translate(-rsz / 2, 0, -rsx / 2);
-        mesh = new THREE.Mesh(extGeom, mat);
-        mesh.position.set(obj.position[0], GROUND_Y + yOff, obj.position[2]);
-      } else if (obj.type === 'lshape') {
-        var lw = obj.size[0], lh = obj.size[1], ld = obj.size[2];
-        var lt = obj.thickness || 1.0;
-        var lShape = new THREE.Shape();
-        lShape.moveTo(-lw / 2, -ld / 2);
-        lShape.lineTo(lw / 2, -ld / 2);
-        lShape.lineTo(lw / 2, -ld / 2 + lt);
-        lShape.lineTo(-lw / 2 + lt, -ld / 2 + lt);
-        lShape.lineTo(-lw / 2 + lt, ld / 2);
-        lShape.lineTo(-lw / 2, ld / 2);
-        lShape.closePath();
-        var lGeom = new THREE.ExtrudeGeometry(lShape, { depth: lh, bevelEnabled: false });
-        lGeom.rotateX(-Math.PI / 2);
-        mesh = new THREE.Mesh(lGeom, mat);
-        mesh.position.set(obj.position[0], GROUND_Y + yOff, obj.position[2]);
-      } else if (obj.type === 'arch') {
-        var aw2 = obj.size[0], ah2 = obj.size[1], ad2 = obj.size[2];
-        var openW = aw2 * 0.6;
-        var openH = (obj.thickness != null) ? Math.max(0.5, ah2 - obj.thickness) : ah2 * 0.65;
-        var holeHW = openW / 2;
-        var rectH = openH - holeHW;
-        if (rectH < 0) rectH = 0;
-        // Single path tracing the arch profile (no hole — avoids bottom face under opening)
-        var archShape = new THREE.Shape();
-        archShape.moveTo(-aw2 / 2, -0.05);
-        archShape.lineTo(-aw2 / 2, ah2);
-        archShape.lineTo(aw2 / 2, ah2);
-        archShape.lineTo(aw2 / 2, -0.05);
-        archShape.lineTo(holeHW, -0.05);
-        archShape.lineTo(holeHW, rectH);
-        archShape.absarc(0, rectH, holeHW, 0, Math.PI, false);
-        archShape.lineTo(-holeHW, -0.05);
-        archShape.closePath();
-        var archGeom = new THREE.ExtrudeGeometry(archShape, { depth: ad2, bevelEnabled: false });
-        archGeom.translate(0, 0, -ad2 / 2);
-        mesh = new THREE.Mesh(archGeom, new THREE.MeshLambertMaterial({ color: obj.color || '#7A6A55', side: THREE.DoubleSide }));
-        mesh.position.set(obj.position[0], GROUND_Y + yOff, obj.position[2]);
+      // Legacy: convert halfCylinder to cylinder (persisted on re-save). The shared
+      // builder renders either the same way, but the game migrates the stored type.
+      if (obj.type === 'halfCylinder') obj.type = 'cylinder';
+      // task 064: geometry is built by the shared mapGeometry.js — the ONE copy, ported
+      // from this file (the authoritative one). Material + ground offset stay here.
+      var geoInfo = window.MapGeometry ? window.MapGeometry.createObjectGeometry(obj) : null;
+      if (geoInfo) {
+        // The arch keeps its own double-sided material (its default color differs, and
+        // the opening needs both faces); everything else uses the standard lambert mat.
+        var objMat = geoInfo.doubleSide
+          ? new THREE.MeshLambertMaterial({ color: obj.color || '#7A6A55', side: THREE.DoubleSide })
+          : mat;
+        mesh = new THREE.Mesh(geoInfo.geometry, objMat);
+        mesh.position.set(obj.position[0], GROUND_Y + geoInfo.yCenter + yOff, obj.position[2]);
       }
 
       if (!mesh) {
