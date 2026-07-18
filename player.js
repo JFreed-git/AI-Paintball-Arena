@@ -503,6 +503,10 @@
       this._meshGroup.remove(healthBarGroup);
     }
 
+    // Preserve the team outline color: the outline shells are _meshGroup children and get disposed
+    // below, so remember the color and rebuild them against the new model after _buildMesh().
+    var teamOutlineColor = this._teamOutlineColor;
+
     // Dispose old mesh children (body parts + weapon attach point)
     while (this._meshGroup.children.length > 0) {
       var old = this._meshGroup.children[0];
@@ -530,6 +534,11 @@
     // Re-hide if camera-attached
     if (this.cameraAttached) {
       this._meshGroup.visible = false;
+    }
+
+    // Re-apply the team outline against the freshly built body parts (hero swap / respawn rebuild).
+    if (teamOutlineColor !== null && teamOutlineColor !== undefined) {
+      this.setTeamOutline(teamOutlineColor);
     }
   };
 
@@ -860,9 +869,12 @@
   // --- Team Outline ---
 
   Player.prototype.setTeamOutline = function (color) {
-    // Remove existing outlines
+    // Remove existing outlines (also clears the remembered color)
     this.removeTeamOutline();
     if (color === null || color === undefined) return;
+    // Remember the team color so a later mesh rebuild (hero swap / respawn) can re-apply it:
+    // rebuildMesh() disposes every _meshGroup child, the outline shells included.
+    this._teamOutlineColor = color;
 
     this._outlineMeshes = [];
     var outlineColor = new THREE.Color(color);
@@ -891,6 +903,9 @@
   };
 
   Player.prototype.removeTeamOutline = function () {
+    // Forget the remembered color too, so a later rebuildMesh() does not resurrect an outline
+    // that was deliberately removed (e.g. moving to a no-team / FFA context).
+    this._teamOutlineColor = null;
     if (!this._outlineMeshes) return;
     for (var i = 0; i < this._outlineMeshes.length; i++) {
       var m = this._outlineMeshes[i];

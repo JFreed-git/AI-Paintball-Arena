@@ -3193,6 +3193,11 @@
     };
     state.match.scores[state.localId] = { kills: 0, deaths: 0 };
     state._meleeSwingState[state.localId] = { swinging: false, swingEnd: 0 };
+    // Team outline for the local (host) player. Hidden from the operator in first-person (the mesh
+    // is camera-attached), but it is the team-identity source of truth and survives hero rebuilds.
+    if (hostTeam > 0 && typeof hostPlayer.setTeamOutline === 'function') {
+      hostPlayer.setTeamOutline(getTeamColor(hostTeam));
+    }
 
     // Load AI configs from lobby settings into _aiSlots
     clearAISlots();
@@ -3375,6 +3380,10 @@
       };
       state.match.scores[state.localId] = { kills: 0, deaths: 0 };
       state._meleeSwingState[state.localId] = { swinging: false, swingEnd: 0 };
+      // Team outline for the local (client) player — see the host note above.
+      if (localTeam > 0 && typeof localPlayer.setTeamOutline === 'function') {
+        localPlayer.setTeamOutline(getTeamColor(localTeam));
+      }
 
       // Reset prediction state
       _predictedPos = localPlayer.position.clone();
