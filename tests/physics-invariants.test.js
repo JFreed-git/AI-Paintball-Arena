@@ -25,15 +25,42 @@ const sandbox = {
   document: { getElementById: () => null, createElement: () => ({ style: {} }), body: { appendChild() {} } },
   performance: { now: () => 0 },
   THREE: {
-    Vector3: class { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } },
-    Raycaster: class { set() {} intersectObjects() { return []; } },
+    // Vector3 carries the handful of methods computeMoveDirXZ / updateFullPhysics call, so a
+    // FLOOR invariant can be driven through the real tick (below). Existing WALL/slide tests
+    // only read .x/.y/.z; the extra methods are additive.
+    Vector3: class {
+      constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+      clone() { return new sandbox.THREE.Vector3(this.x, this.y, this.z); }
+      set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+      lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+      length() { return Math.sqrt(this.lengthSq()); }
+      normalize() { const l = this.length(); if (l > 1e-9) { this.x /= l; this.y /= l; this.z /= l; } return this; }
+      divideScalar(s) { this.x /= s; this.y /= s; this.z /= s; return this; }
+      addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; }
+      crossVectors(a, b) { this.x = a.y * b.z - a.z * b.y; this.y = a.z * b.x - a.x * b.z; this.z = a.x * b.y - a.y * b.x; return this; }
+    },
+    // A functional downward raycaster over box tops (solids carry their AABB in __box). Only
+    // getGroundHeight uses it, and only the full-tick FLOOR test below passes it any solids.
+    Raycaster: class {
+      set(origin) { this.origin = origin; }
+      intersectObjects(objs) {
+        const out = [];
+        for (const o of (objs || [])) {
+          const b = o.__box; if (!b) continue;
+          if (this.origin.x >= b.min.x && this.origin.x <= b.max.x &&
+              this.origin.z >= b.min.z && this.origin.z <= b.max.z) out.push({ point: { y: b.max.y } });
+        }
+        return out;
+      }
+    },
   },
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'physics.js'), 'utf8'), sandbox);
 
-const { resolveCollisions3D, GROUND_Y, EYE_HEIGHT, MAX_STEP_HEIGHT } = sandbox.window;
+const { resolveCollisions3D, updateFullPhysics, GROUND_Y, EYE_HEIGHT, MAX_STEP_HEIGHT } = sandbox.window;
+const V3 = sandbox.THREE.Vector3;
 
 let failures = 0, ran = 0;
 const failed = [];
@@ -105,17 +132,25 @@ test('F1: a grounded player is not shoved away from a legal step-up', () => {
   near(p.position.x, x0, 1e-9, 'a legal step must not be treated as a wall');
 });
 
-test('F2: landing on a block top grounds the player and zeroes vertical velocity', () => {
+// Landing is a FULL-TICK contract, not a bare-resolver one — and after task 115 that distinction
+// is load-bearing. In updateFullPhysics ground detection lands a falling player (step 5) BEFORE
+// the resolver runs (step 7), so the resolver never sees an airborne body embedded in a block.
+// Testing this invariant against resolveCollisions3D in isolation asserted a state the tick never
+// produces, and depended on the resolver's block-top up-snap to resolve it — the very snap that
+// teleported a jumping player onto a wall (task 115). The up-snap is now grounded-only, so the
+// isolated form is meaningless; this drives the real tick, where the contract genuinely holds.
+test('F2: a falling player landing on a block top ends grounded with zero vertical velocity', () => {
+  const b = { min: { x: 2.0, y: GROUND_Y, z: -5 }, max: { x: 20.0, y: GROUND_Y + 1.0, z: 5 } };
+  const arena = { colliders: [b], solids: [{ __box: b }] };
   const p = makePlayer({
-    position: { x: 3.0, y: 0, z: 0 },              // over the ledge footprint
-    feetY: GROUND_Y + MAX_STEP_HEIGHT - 0.15,      // just below its top, falling
-    verticalVelocity: -3,
-    grounded: false,
+    position: new V3(6.0, GROUND_Y + 1.0 + 2.0, 0),  // over the block footprint, up in the air
+    feetY: GROUND_Y + 3.0,                            // well above the top, about to fall onto it
+    verticalVelocity: 0, grounded: false,
   });
-  resolveCollisions3D(p, [LEDGE]);
-  near(p.feetY, GROUND_Y + MAX_STEP_HEIGHT, 1e-6, 'must land on the ledge top');
+  for (let i = 0; i < 60; i++) updateFullPhysics(p, { moveX: 0, moveZ: 0 }, arena, 1 / 60);
+  near(p.feetY, GROUND_Y + 1.0, 1e-3, 'must come to rest on the block top');
   assert(p.grounded === true, 'must be grounded after landing');
-  assert(p.verticalVelocity === 0, 'landing must zero vertical velocity');
+  near(p.verticalVelocity, 0, 1e-6, 'a settled landing has zero vertical velocity');
 });
 
 test('F3: NO STANDING ON AIR — if grounded on a block, the feet must be OVER the block', () => {
