@@ -1243,7 +1243,8 @@ const TIER1_NET_SUITES = [
   'tools/verify-editor-load-guard.js',   // worker-6/111 — editor unsaved-changes load guard (blocks a declined load, no nag when clean)
   'tools/verify-map-geometry-shared.js', // worker-6/064 — one shared shape builder; 3 callers delegate, none re-drifts
   'tools/verify-spawn-primary-team.js',  // worker-6/113 — primary spawn team decided by geometry (same base → same team)
-  'tools/verify-editor-survivability.js' // worker-6/091 — editor copy/dup/undo/dirty survive (8 scenarios discriminate on the tip)
+  'tools/verify-editor-survivability.js', // worker-6/091 — editor copy/dup/undo/dirty survive (8 scenarios discriminate on the tip)
+  'tools/verify-editor-walk-collider.js' // worker-3/129 — editor "walk the map" validates at PLAYER_RADIUS via the engine mover, not legacy r=0.3 2D (RED arm from committed pre-129 fixture)
 ];
 
 // Tier-2 committed nets: standalone, SELF-BOOTING browser nets (puppeteer + harness-server). Unlike

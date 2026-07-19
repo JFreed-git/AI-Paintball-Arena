@@ -107,8 +107,14 @@
   var savedSpectatorPitch = 0;
   var playerYaw = 0;
   var playerPitch = 0;
-  var playerKeys = { w: false, a: false, s: false, d: false, shift: false };
+  var playerKeys = { w: false, a: false, s: false, d: false, shift: false, jump: false };
   var playerPos = new THREE.Vector3();
+  // task-129: the walk preview is a REAL player body driven by the engine's own mover
+  // (window.updateFullPhysics) — same radius (window.PLAYER_RADIUS), same 3D resolver,
+  // ramps/steps/falls/head-clearance and all. It used to hand-roll movement + a legacy
+  // r=0.3 2D push-out, so authors could stand 0.2 closer to every wall than a real 0.5
+  // player and shipped spawns a real player could not occupy. See stepPlayerWalk().
+  var walkBody = null;
 
   // Undo/redo
   var undoStack = [];
@@ -483,7 +489,15 @@
     undo: function () { undo(); },
     mouseDown: function (e) { onMouseDown(e); },
     mouseMove: function (e) { onMouseMove(e); },
-    mouseUp: function (e) { onMouseUp(e); }
+    mouseUp: function (e) { onMouseUp(e); },
+    // task-129: drive the walk preview headlessly (sole consumer: verify-editor-walk-collider.js).
+    // Every verb calls the module's OWN walk internals — no re-implementation.
+    setArena: function (a) { arena = a; },
+    enterWalkAt: function (x, z) { playerMode = true; initWalkBody(x, z); },
+    setPlayerKeys: function (k) { playerKeys = k; },
+    walkStep: function (dt) { stepPlayerWalk(dt); },
+    walkBodyPos: function () { return walkBody ? { x: walkBody.position.x, y: walkBody.position.y, z: walkBody.position.z } : null; },
+    walkBodyRadius: function () { return walkBody ? walkBody.radius : null; }
   };
 
   // ── Start / Stop ──
@@ -2676,6 +2690,67 @@
 
   // ── Player Walk Mode ──
 
+  // task-129: build the walk-preview player body from the ENGINE's own constants, so the
+  // editor validates spawns/cover against exactly what a real player obeys. The radius is
+  // READ from window.PLAYER_RADIUS (physics.js, task 066) — never hardcoded — and feet start
+  // on the floor so the first tick regrounds to the geometry under the start point.
+  //
+  // The walk preview lives ONLY in dev.html, which loads physics.js before mapEditor.js, so
+  // the engine is always present. If it somehow is not, refuse loudly rather than silently
+  // falling back to the legacy r=0.3 2D path this task exists to delete (crew standard: a
+  // missing dependency is a HARD failure, not a quiet degradation).
+  function initWalkBody(startX, startZ) {
+    if (typeof window.updateFullPhysics !== 'function' ||
+        typeof window.PLAYER_RADIUS !== 'number') {
+      throw new Error('mapEditor walk preview requires physics.js (window.updateFullPhysics + ' +
+        'window.PLAYER_RADIUS). It is loaded before mapEditor.js in dev.html — if this fires, the ' +
+        'load order regressed.');
+    }
+    var groundY = (typeof window.GROUND_Y === 'number') ? window.GROUND_Y : -1;
+    var eye = (typeof window.EYE_HEIGHT === 'number') ? window.EYE_HEIGHT : 2.0;
+    walkBody = {
+      isPlayerBody: true,                 // the engine's player-mover contract (task 072 guard)
+      position: new THREE.Vector3(startX, groundY + eye, startZ),
+      feetY: groundY,
+      verticalVelocity: 0,
+      grounded: true,
+      radius: window.PLAYER_RADIUS,       // THE FIX: the engine's real player radius, not 0.3
+      walkSpeed: 5,                       // preview feel unchanged; collision is now engine-correct
+      sprintSpeed: 8
+    };
+    // Keep playerPos tracking the body so any legacy reader stays consistent.
+    playerPos.set(startX, 0, startZ);
+    return walkBody;
+  }
+
+  // task-129: one walk tick, driven through the shared engine mover. WASD is turned into a
+  // camera-relative world direction and handed to window.updateFullPhysics — the SAME entry
+  // point every real player uses — which resolves walls/cylinders/OBBs at PLAYER_RADIUS,
+  // steps ramps, applies gravity, and clears ceilings. The camera then rides the body's real
+  // eye position (feetY + EYE_HEIGHT), computed by the engine. No hand-rolled push-out.
+  function stepPlayerWalk(dt) {
+    if (!walkBody || !arena) return;
+    var dir = new THREE.Vector3();
+    editorCamera.getWorldDirection(dir);
+    dir.y = 0;
+    if (dir.lengthSq() > 1e-6) dir.normalize();
+    var right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
+    var move = new THREE.Vector3();
+    if (playerKeys.w) move.addScaledVector(dir, 1);
+    if (playerKeys.s) move.addScaledVector(dir, -1);
+    if (playerKeys.a) move.addScaledVector(right, -1);
+    if (playerKeys.d) move.addScaledVector(right, 1);
+    var input = {
+      worldMoveDir: move,
+      sprint: !!playerKeys.shift,
+      jump: !!playerKeys.jump,
+      jumpHeld: !!playerKeys.jump
+    };
+    window.updateFullPhysics(walkBody, input, arena, dt);
+    playerPos.set(walkBody.position.x, 0, walkBody.position.z);
+    editorCamera.position.set(walkBody.position.x, walkBody.position.y, walkBody.position.z);
+  }
+
   function enterPlayerMode() {
     if (playerMode) return;
     if (flyMode) {
@@ -2687,13 +2762,13 @@
     savedSpectatorPos = editorCamera.position.clone();
     savedSpectatorYaw = flyYaw;
     savedSpectatorPitch = flyPitch;
-    playerPos.set(editorCamera.position.x, 0, editorCamera.position.z);
+    initWalkBody(editorCamera.position.x, editorCamera.position.z);
     playerYaw = flyYaw;
     playerPitch = 0;
-    editorCamera.position.set(playerPos.x, 2, playerPos.z);
+    editorCamera.position.set(walkBody.position.x, walkBody.position.y, walkBody.position.z);
     editorCamera.rotation.order = 'YXZ';
     editorCamera.rotation.set(playerPitch, playerYaw, 0);
-    playerKeys = { w: false, a: false, s: false, d: false, shift: false };
+    playerKeys = { w: false, a: false, s: false, d: false, shift: false, jump: false };
     // Safety only, NOT the gameplay gate: requestGameplayPointerLock() would REFUSE here
     // (isGameplayInputLive() is false while the editor is active) and would lock the wrong
     // canvas. The editor decides whether to lock; input.js only stops a refusal from throwing.
@@ -3428,6 +3503,7 @@
       if (pk === 's') playerKeys.s = true;
       if (pk === 'd') playerKeys.d = true;
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') playerKeys.shift = true;
+      if (e.code === 'Space') { playerKeys.jump = true; e.preventDefault(); }  // task-129: jump like a real player (validates step-up / head-clearance)
       if (pk === 'p' || e.key === 'Escape') { exitPlayerMode(); e.preventDefault(); }
       return;
     }
@@ -3488,6 +3564,7 @@
       if (pk === 's') playerKeys.s = false;
       if (pk === 'd') playerKeys.d = false;
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') playerKeys.shift = false;
+      if (e.code === 'Space') playerKeys.jump = false;  // task-129
       return;
     }
     var k = e.key.toLowerCase();
@@ -3749,18 +3826,7 @@
     if (!editorActive) return;
 
     if (playerMode) {
-      var speed = playerKeys.shift ? 8 : 5;
-      var dt = 1 / 60;
-      var dir = new THREE.Vector3();
-      editorCamera.getWorldDirection(dir);
-      dir.y = 0; dir.normalize();
-      var right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
-      if (playerKeys.w) playerPos.addScaledVector(dir, speed * dt);
-      if (playerKeys.s) playerPos.addScaledVector(dir, -speed * dt);
-      if (playerKeys.a) playerPos.addScaledVector(right, -speed * dt);
-      if (playerKeys.d) playerPos.addScaledVector(right, speed * dt);
-      if (arena) resolveCollisions2D(playerPos, 0.3, arena.colliders);
-      editorCamera.position.set(playerPos.x, 2, playerPos.z);
+      stepPlayerWalk(1 / 60);
     }
 
     if (flyMode) {
