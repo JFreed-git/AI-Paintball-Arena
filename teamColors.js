@@ -42,7 +42,18 @@
     return '#' + ('000000' + hex.toString(16)).slice(-6);
   }
 
+  // Display NAME for a real team (1..N); null for teamless — the caller supplies its own
+  // fallback (e.g. '' on the scoreboard), matching getTeamColor's teamless contract. Names
+  // were never centralized: consumers hand-typed 2-entry `['Team 1','Team 2']` tables that
+  // folded team 3 -> "Team 1" and team 4 -> "Team 2" (ffaScoreboard did exactly that). This
+  // is the one owner for the name, as the hex tables above are for the color. (Task 128)
+  function getTeamName(team) {
+    if (!team) return null;
+    return 'Team ' + team;
+  }
+
   window.TEAM_COLORS_HEX = TEAM_COLORS_HEX;
   window.getTeamColor = getTeamColor;
   window.getTeamColorCSS = getTeamColorCSS;
+  window.getTeamName = getTeamName;
 })();
