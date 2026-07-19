@@ -167,6 +167,46 @@ check(!/TEAM_NAMES\s*=/.test(sbSrc) && !/TEAM_CSS_CLASSES\s*=/.test(sbSrc),
   'ffaScoreboard.js still declares a local TEAM_NAMES / TEAM_CSS_CLASSES table — that is the straggler that folds teams 3/4 onto 1/2. Delete it and read the SSOT.');
 cover('scoreboard:calls-owner-no-local-table');
 
+// ── C1 CONTRACT: a missing owner is a HARD FAILURE, never a silent echo. ──
+// The consumer must not re-derive the owner's name formula or fall back to null — a plausible value
+// with no owner is the exact bug factory this task removes (it silently returns "Team 3" the moment
+// team names get real custom values). Load both modules, then DELETE the owner functions (simulating
+// a load-order regression, since the helpers check at CALL time) and assert the renderer THROWS a
+// teamColors-load-order error rather than rendering. RED against a silent-echo consumer (returns
+// 'Team N' / null and never throws); GREEN against the fail-loud one.
+(function assertFailsLoudWithoutOwner() {
+  var els2 = {};
+  var doc2 = {
+    getElementById: function (id) { if (!els2[id]) els2[id] = makeEl('div'); return els2[id]; },
+    createElement: function (tag) { return makeEl(tag); },
+    addEventListener: function () {}
+  };
+  var sb2 = { window: {}, document: doc2, console: console, setInterval: function () { return 0; }, clearInterval: function () {} };
+  sb2.window.window = sb2.window;
+  vm.createContext(sb2);
+  try {
+    vm.runInContext(readRepo('teamColors.js'), sb2, { filename: 'teamColors.js' });
+    sb2.window.escapeHTML = function (s) { return String(s == null ? '' : s); };
+    sb2.window.getHeroById = function (id) { return { name: id }; };
+    sb2.window.getFFAState = function () { return fakeState; };
+    vm.runInContext(readRepo('ffaScoreboard.js'), sb2, { filename: 'ffaScoreboard.js' });
+  } catch (e) {
+    fails.push('C1 setup: could not load modules for the fail-loud scenario — ' + e.message);
+    return;
+  }
+  // Remove the owner AFTER load, then render — the helpers check typeof at call time.
+  delete sb2.window.getTeamName;
+  delete sb2.window.getTeamColorCSS;
+  var threw = false, msg = '';
+  try { sb2.window.updateFFAScoreboard(); }
+  catch (e) { msg = e.message || ''; threw = /getTeamName|getTeamColorCSS|teamColors\.js/.test(msg); }
+  check(threw,
+    'with the owner (getTeamName/getTeamColorCSS) absent, updateFFAScoreboard must THROW a teamColors ' +
+    'load-order error — a silent echo ("Team N") or null fallback is the plausible-value-with-no-owner ' +
+    'bug this task removes. Instead it ' + (msg ? 'threw the wrong error: ' + msg : 'did not throw at all.'));
+  cover('scoreboard:fail-loud-when-owner-absent');
+})();
+
 // ── report ──
 console.log('COVERAGE MODES=[] ROLES=[] HEROES=[] MAPS=[] NET=[' + covered.join(',') + ']');
 if (fails.length) {

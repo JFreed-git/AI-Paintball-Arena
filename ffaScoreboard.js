@@ -32,15 +32,25 @@
   // team match teams 3 & 4 folded onto 1 & 2: wrong LABEL (Team 3 rendered "Team 1") and wrong
   // COLOR (the `team-1`/`team-2` CSS classes carried the pre-110 red/blue swap, so the whole
   // scoreboard disagreed with the spawn rings / outlines / lobby dots). Both now read the SSOT.
+  // Delegate straight to the owner — NO local formula. A re-derived `'Team ' + team` echo would
+  // be a plausible value with no owner: byte-identical today, but silently wrong the moment team
+  // names get real custom values (the deferred modeFFA/menuNavigation adoption), recreating the
+  // very team-name-tail bug this task removes, one consumer deeper. So a missing owner is a HARD
+  // FAILURE, matching mapFormat.js's getTeamColor adoption. ('' for teamless, per the owner's contract.)
   function getTeamDisplayName(team) {
-    if (typeof window.getTeamName === 'function') return window.getTeamName(team) || '';
-    return team ? ('Team ' + team) : '';   // teamColors.js loads first; defensive echo, identical formula
+    if (typeof window.getTeamName !== 'function') {
+      throw new Error('ffaScoreboard: window.getTeamName is missing — teamColors.js must load before ffaScoreboard.js.');
+    }
+    return window.getTeamName(team) || '';
   }
 
-  // '#rrggbb' for a real team, null for teamless (caller supplies its own fallback — the CSS
-  // default gray for the divider, base green for the winner). Delegates to the SSOT.
+  // '#rrggbb' for a real team, null for teamless (callers already handle null — the divider's CSS
+  // default gray, the winner's base green). A missing owner is a HARD FAILURE, same as above.
   function getTeamCSSColor(team) {
-    return (typeof window.getTeamColorCSS === 'function') ? window.getTeamColorCSS(team) : null;
+    if (typeof window.getTeamColorCSS !== 'function') {
+      throw new Error('ffaScoreboard: window.getTeamColorCSS is missing — teamColors.js must load before ffaScoreboard.js.');
+    }
+    return window.getTeamColorCSS(team);
   }
 
   function buildSortedScoreList() {
