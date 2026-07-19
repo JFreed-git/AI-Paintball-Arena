@@ -169,6 +169,95 @@ let failures = 0;
         ammoBefore: ammoBefore, ammoAfter: ammoAfter, ammoDropped: ammoBefore - ammoAfter
       };
 
+      // ── STAGE 3: does a "stuck round" STATE freeze the turret? ──
+      // The operator's freeze is "in that same stuck round". Test whether the round-lifecycle flags a
+      // stuck/limbo round would carry — roundActive=false + _roundTransition=true (endRound limbo, before
+      // the next round resets), and inputEnabled=false (countdown) — freeze the turret while it stays in
+      // turret mode with the CC alive. Fire the turret under each state via the REAL input path.
+      const fireProbe = async (label) => {
+        player._dpLastBulletFireTime = 0;
+        const kb = player._dpLastBulletFireTime || 0;
+        window.__testInput.fireDown = true;
+        await sleep(700);
+        window.__testInput.fireDown = false;
+        await sleep(50);
+        const ka = player._dpLastBulletFireTime || 0;
+        return { label, fired: ka > kb, dpMode: player._dpMode, hasCC: !!(player._dpCC && player._dpCC.entity) };
+      };
+      res.stage3 = {};
+      // A) endRound limbo: roundActive false, _roundTransition true, CC still present.
+      const st3 = window.getFFAState();
+      st3.match.roundActive = false; window._roundTransition = true;
+      res.stage3.roundLimbo = await fireProbe('roundActive=false,_roundTransition=true');
+      // B) countdown: inputEnabled false (applyLocalInput zeroes ALL input — body would freeze too here).
+      st3.match.roundActive = true; window._roundTransition = false;
+      st3.inputEnabled = false;
+      res.stage3.inputDisabled = await fireProbe('inputEnabled=false');
+      // C) control: restore live-round state, confirm it fires again (proves the probe is non-vacuous).
+      st3.inputEnabled = true;
+      res.stage3.restored = await fireProbe('restored-live');
+
+      // ── STAGE 4: the DRONE path + the death→rebuild→re-toggle cycle (the operator: "drone can't move") ──
+      res.stage4 = {};
+      // Toggle turret→drone (needs _dpDrone.alive), move it, fire it — all via the REAL input path.
+      const toggled1 = am.activate('dpToggleDroneTurret');
+      await sleep(60);
+      const droneMoveProbe = async (label) => {
+        const dr = player._dpDrone;
+        const p0 = (dr && dr.entity) ? dr.entity.position.clone() : null;
+        window.__testInput.moveX = 1; window.__testInput.moveZ = -1; window.__testInput.jumpHeld = true;
+        await sleep(600);
+        window.__testInput.moveX = 0; window.__testInput.moveZ = 0; window.__testInput.jumpHeld = false;
+        await sleep(40);
+        const p1 = (dr && dr.entity) ? dr.entity.position.clone() : null;
+        return { label, dpMode: player._dpMode, droneAlive: !!(dr && dr.alive), rebuilding: !!(dr && dr.rebuilding),
+          moved: (p0 && p1) ? +p0.distanceTo(p1).toFixed(3) : null };
+      };
+      res.stage4.toggledToDrone = { activated: toggled1, dpMode: player._dpMode };
+      res.stage4.droneMove = await droneMoveProbe('drone-move-fresh');
+      // Drone fire via real input.
+      player._dpLastBulletFireTime = 0;
+      const dkb = player._dpLastBulletFireTime || 0;
+      window.__testInput.fireDown = true; await sleep(400); window.__testInput.fireDown = false; await sleep(40);
+      res.stage4.droneFire = { fired: (player._dpLastBulletFireTime || 0) > dkb, dpMode: player._dpMode };
+      // Kill the drone (simulate enemy fire): the death path (abilities.js:3696) should flip mode→turret and
+      // start an 8s rebuild. Then confirm the TURRET fires during rebuild, and re-toggle after rebuild.
+      if (player._dpDrone && player._dpDrone.entity) {
+        player._dpDrone.entity.alive = false;
+        player._dpDrone.entity.health = 0;
+      }
+      await sleep(120); // let the death path run
+      res.stage4.afterDroneDeath = { dpMode: player._dpMode, droneAlive: !!(player._dpDrone && player._dpDrone.alive),
+        rebuilding: !!(player._dpDrone && player._dpDrone.rebuilding),
+        rebuildTimer: player._dpDrone && player._dpDrone.rebuildTimer };
+      res.stage4.turretFireDuringRebuild = await fireProbe('turret-during-rebuild');
+      // Try to toggle to drone while it's dead/rebuilding — should FAIL (returns false), mode stays turret.
+      const toggleDead = am.activate('dpToggleDroneTurret');
+      await sleep(40);
+      res.stage4.toggleWhileDead = { activated: toggleDead, dpMode: player._dpMode };
+
+      // ── STAGE 5: THE FREEZE MECHANISM — entity.alive=false while the wrapper entry.alive=true ──
+      // abilityManager.update early-returns when this._player.alive===false (abilities.js:259), so the
+      // deployable onTick never runs → turret/drone FREEZE. Meanwhile the BODY input/physics phase gates
+      // on the WRAPPER entry.alive (modeFFA.js:1828), so the body keeps working. The death-sweep that
+      // syncs entry.alive ← entity.alive is gated on state.match.roundActive (modeFFA.js:1970), so in a
+      // STUCK round (roundActive=false) the two flags diverge and the freeze is permanent. Prove it:
+      res.stage5 = {};
+      const st5 = window.getFFAState();
+      const entry5 = st5.players[st5.localId];
+      // Baseline: both alive, live round → turret fires (control-before).
+      st5.match.roundActive = true; player.alive = true; entry5.alive = true;
+      res.stage5.bothAlive = await fireProbe('both-alive (control)');
+      // FREEZE: entity dead, wrapper alive, round stuck — the exact operator state.
+      st5.match.roundActive = false;      // stuck round: death-sweep won't run
+      player.alive = false;               // entity took lethal damage
+      entry5.alive = true;                // wrapper never updated (sweep skipped) → body still "works"
+      res.stage5.freeze = await fireProbe('entity-dead+wrapper-alive+stuck-round (FREEZE expected)');
+      res.stage5.wrapperStillAlive = entry5.alive === true; // body path would still run
+      // RECOVER: restore entity.alive → deployable tick runs again (non-vacuous).
+      player.alive = true; st5.match.roundActive = true;
+      res.stage5.recovered = await fireProbe('entity-alive-again (recover)');
+
       return res;
     });
 
