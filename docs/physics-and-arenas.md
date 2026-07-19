@@ -13,7 +13,7 @@ Movement is full 3D — horizontal XZ walking plus vertical gravity, jumping, an
 - Ramp and wedge colliders use a staircase approximation (progressively shorter AABBs, no back wall). Step count is dynamic based on `MAX_STEP_HEIGHT`. Removing the back wall lets players transition smoothly onto adjacent blocks at the ramp's high end; the tallest step still blocks entry from the steep face.
 - L-shape colliders decompose into 2 AABBs (horizontal leg + vertical leg) to avoid blocking the empty inner corner.
 - Arch colliders decompose into 3 AABBs (2 full-height pillars + top lintel above the opening). Arch opening height is controlled by `thickness` (lintel height in absolute units); defaults to `ah * 0.35` for backward compatibility.
-- Cylinder colliders use radial push-out (not AABB). The collider object has `isCylinder: true`, `centerX`, `centerZ`, `radius`, `min.y`, `max.y`. Both `resolveCollisions3D` and `resolveCollisions2D` handle this before the AABB branch. Waypoint generation checks cylinder containment via distance-from-center instead of `containsPoint`.
+- Cylinder colliders use radial push-out (not AABB). The collider object has `isCylinder: true`, `centerX`, `centerZ`, `radius`, `min.y`, `max.y`. `resolveCollisions3D` (player), `resolveVolumeCollisions3D` (flyers/drone) and `resolveCollisions2D` (editor fly-camera) all handle this before the AABB branch — the radial geometry itself lives in one shared helper (`_cylinderRadialXZ`). Waypoint generation checks cylinder containment via distance-from-center instead of `containsPoint`.
 - Sphere shapes use default AABB collision (mesh raycaster handles projectile accuracy).
 - `arena.solids` (Mesh array) = ground-height raycasting, bullet raycasting, AI line-of-sight.
 - `arena.colliders` (Box3 or cylinder collider array) = movement collision.
@@ -24,14 +24,15 @@ Movement is full 3D — horizontal XZ walking plus vertical gravity, jumping, an
 
 This is not only a high-speed ability problem. The engine's own walking path open-coded the unsafe write for a long time, and a **sprinting Slicer went through the Training Range's 0.5m lane divider** — no ability involved. Sprint speed (`heroes/_global.json`), the dt clamp (`modeFFA.js`) and each arena's wall thickness are three numbers in three files that nothing knows are coupled; the whole roster sat within 0.025 units of tunnelling. All displacement is therefore substepped, which is correct at **any speed and any dt** and retires that coupling rather than rebalancing it. **If a body ever clips a wall, do not fix it by lowering a constant.**
 
-`physics.js` exposes two substepped movers over a private core:
+`physics.js` exposes substepped movers over a private core. Which one depends on how the body relates to the ground:
 
 | Call this | When | What it writes |
 |---|---|---|
-| `movePlayerWithCollisions(state, dx, dz, arena)` | you are moving a **player or bot** | `position.x`, `position.z`, `feetY`, **and** `position.y` |
-| `moveWithCollisions(state, dx, dz, arena)` | you are moving **anything else** (a deployable — Command Center, drone) | `position.x`, `position.z`, `feetY` — **never** `position.y` |
+| `movePlayerWithCollisions(state, dx, dz, arena)` | you are moving a **player or bot** (walks the ground: step-up, gravity via the tick) | `position.x`, `position.z`, `feetY`, **and** `position.y` |
+| `moveWithCollisions(state, dx, dz, arena)` | you are horizontally displacing a **grounded non-player** (a knocked/pulled deployable) | `position.x`, `position.z`, `feetY` — **never** `position.y` |
+| `moveVolumeWithCollisions(body, dt, arena)` | you are flying a **volumetric body that owns its own y** (the Drone Pilot's drone; any flyer) — integrates `body.velocity` | `position.{x,y,z}`, zeroes `velocity` on contact |
 
-The split exists because *how `position.y` relates to `feetY` is an entity convention, not a fact about geometry*. A player's origin rides `EYE_HEIGHT` above their feet; a Command Center's does not. The generic mover therefore contains no code path that writes `position.y` at all — so it is structurally incapable of snapping a building to head height, rather than merely documented not to. If you move a non-player, you own its `y`.
+The walker/non-player split exists because *how `position.y` relates to `feetY` is an entity convention, not a fact about geometry*. A player's origin rides `EYE_HEIGHT` above their feet; a Command Center's does not. The horizontal mover therefore contains no code path that writes `position.y` at all — so it is structurally incapable of snapping a building to head height. A **flyer** is a third case: it owns its `y` outright and collides symmetrically in 3D (tops and undersides), so it uses `moveVolumeWithCollisions` → `resolveVolumeCollisions3D`, the volumetric resolver. That resolver and the player's `resolveCollisions3D` share ONE set of per-collider geometry primitives (`_obbToLocalXZ` / `_applyOBBWorldPush` / `_cylinderRadialXZ`) — only the resolution *policy* (a walker steps up ramps; a flyer does not) differs. This is why the drone can no longer be born missing a collider shape: before, it hand-rolled its own box+OBB push-out in `abilities.js` and silently omitted cylinders, so it flew through `Tower.json`'s pillars. The collision math has one home.
 
 **Each mover refuses the body it cannot correctly move — both directions.**
 
@@ -40,6 +41,7 @@ The split exists because *how `position.y` relates to `feetY` is an entity conve
 | a player | `moveWithCollisions` | **throws** — the generic mover won't restore the eye origin, so the player's `position.y` would be stale for the rest of the frame |
 | a non-player | `movePlayerWithCollisions` | **throws** — the player mover snaps the origin to `feetY + EYE_HEIGHT`, which levitates a Command Center and **NaNs** anything with no `feetY` at all |
 | a player with a non-numeric `feetY` | `movePlayerWithCollisions` | **throws** — it is a player, but `feetY + EYE_HEIGHT` is still `NaN`. The LAN path writes `entity.feetY = sp.feetY` straight off the wire, so a malformed packet lands here |
+| a player | `moveVolumeWithCollisions` | **throws** — a player walks (ground detection, step-up) and must not be flown with no ground rules |
 
 Player bodies declare themselves with `this.isPlayerBody = true` (set once, in the `Player` constructor — every player body in the game is a `Player`, including bots: a `TrainingBot` registers its **inner** `Player` as the entity, not the wrapper). Guards key on that declared field rather than `instanceof window.Player`, which is `undefined` in Node and would silently never fire in the only environment that tests it.
 
