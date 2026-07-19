@@ -74,6 +74,13 @@ let failures = 0;
 
     const out = await page.evaluate(async () => {
       const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+      // Poll a post-condition instead of a fixed sleep (crew Std 24): returns as soon as it holds, and on
+      // the BUGGY build (where it never holds) it exhausts the cap and returns false — a CLEAN assertion
+      // RED, not an infra timeout (Std 20). The fix's effect lands in ONE host tick; the cap is generous.
+      const waitUntil = async (pred, maxTicks) => {
+        for (let k = 0; k < (maxTicks || 60); k++) { if (pred()) return true; await sleep(16); }
+        return pred();
+      };
       const st = window.getFFAState();
       const ids = Object.keys(st.players);
       const localId = st.localId;
@@ -106,7 +113,8 @@ let failures = 0;
       st.players[botId].entity.health = 0;
       st.players[botId].alive = true;        // <- the divergence
       const aBefore = { botWrapperAlive: st.players[botId].alive, roundTransition: !!window._roundTransition };
-      await sleep(300);                       // let the real host loop tick (the death sweep runs)
+      // Post-condition: the death sweep re-syncs the wrapper and checkEliminationWin ends the round.
+      await waitUntil(() => window._roundTransition === true, 60);
       const aAfter = {
         botWrapperAlive: st.players[botId].alive,     // FIX: sweep syncs this to false
         botEntityAlive: st.players[botId].entity.alive,
@@ -125,7 +133,8 @@ let failures = 0;
       st.players[localId].entity.alive = false;
       st.players[localId].entity.health = 0;
       st.players[localId].alive = true;      // <- the divergence, on the DP itself
-      await sleep(300);
+      // Post-condition: the sweep syncs the pilot's own wrapper to dead (no frozen-but-alive limbo).
+      await waitUntil(() => st.players[localId].alive === false, 60);
       res.scenarioB = {
         dpWrapperAliveAfter: st.players[localId].alive,
         dpSynced: st.players[localId].alive === false
