@@ -102,12 +102,49 @@ let failures = 0;
 
       // Deploy the CC through the ability manager (deploy itself is not the suspect); confirm placement with
       // fireDown via the REAL input path, let the real loop's am.update build it.
+      //
+      // CONFIRM TIMING (abilities.js:3251-3255): the confirm needs a RISING edge of fireDown that occurs
+      // AFTER the activation frame clears — onTick sets player._dpPrevFire = inp.fireDown at the end of the
+      // activation tick (abilities.js:3316), so if fireDown is already HIGH when _dpActivatedFrame clears,
+      // _dpPrevFire latches HIGH and the rising edge is never seen → the CC never builds. So: activate,
+      // hold fireDown LOW for a few frames (activation frame clears, _dpPrevFire settles false), THEN raise.
+      // Also pitch the camera DOWN so the placement raycast (_getFullLookDir reads camera.rotation for the
+      // local player, abilities.js:982) hits the ground and yields a valid dest.
       am.activate('deployCommandCenter');
-      window.__testInput.fireDown = true; await sleep(150);
-      window.__testInput.fireDown = false; await sleep(3600);   // build completes ~3000ms via the live loop
+      // The pilot spawned near arena geometry, so the placement overlap-check (abilities.js:3182) rejects
+      // the dest. Search a ring of candidate stand-points around the spawn+origin, looking STRAIGHT DOWN
+      // so the dest lands right under the pilot on open ground; hold at each until the live loop's onTick
+      // recomputes _dpPlaceValid. Keep fireDown LOW throughout (so _dpPrevFire settles false → a clean
+      // rising edge later). This is a repro-setup search, NOT part of the freeze under test.
+      const spawn = { x: player.position.x, z: player.position.z };
+      const cand = [];
+      for (const r of [0, 4, 8, 12]) for (const a of [0, 1, 2, 3, 4, 5]) {
+        const ang = a * Math.PI / 3;
+        cand.push({ x: spawn.x + r * Math.cos(ang), z: spawn.z + r * Math.sin(ang) });
+      }
+      cand.push({ x: 0, z: 0 });
+      let placed = false;
+      for (const c of cand) {
+        player.position.x = c.x; player.position.z = c.z;
+        for (let k = 0; k < 6; k++) {
+          if (window.camera) window.camera.rotation.x = -1.45; // ~straight down each frame (loop won't reset rotation)
+          await sleep(28);
+          if (player._dpPlaceValid) { placed = true; break; }
+        }
+        if (placed) break;
+      }
+      res.placeSearch = { placed, tried: cand.length, placeValid: !!player._dpPlaceValid, dest: player._dpPlaceDest };
+      // Clean rising edge → confirm the (now valid) placement.
+      window.__testInput.fireDown = true;  await sleep(120);
+      window.__testInput.fireDown = false; await sleep(3400);  // build completes at buildTimeMs=3000 via the live loop
       snap('afterDeploy');
       const cc = player._dpCC;
-      if (!cc || !cc.entity) return Object.assign(res, { error: 'CC not built in the live round' });
+      if (!cc || !cc.entity) return Object.assign(res, {
+        error: 'CC not built in the live round',
+        placeDebug: { placeValid: player._dpPlaceValid, previewing: !!player._dpPreviewing,
+          building: !!player._dpBuilding, buildConfirmed: !!player._dpBuildConfirmed,
+          buildTimer: player._dpBuildTimer, placeDest: player._dpPlaceDest }
+      });
 
       // Enter turret mode (place pilot at the door first).
       player.position.set(cc.doorCenter.x, cc.position.y + 1, cc.doorCenter.z);
