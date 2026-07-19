@@ -1047,7 +1047,11 @@
   }
 
   function checkEliminationWin() {
-    if (!state || !state.noRespawns || !state.match.roundActive) return;
+    // NOT gated on roundActive (task 101): the last-player-standing check must fire whenever only one
+    // player remains — even if roundActive was wrongly left false during active play. Otherwise a death
+    // that never synced entry.alive keeps the alive-count high and the round can never end (the operator's
+    // "everyone else was dead but the round never ended"). endRound() self-guards against re-entry.
+    if (!state || !state.noRespawns) return;
     var ids = Object.keys(state.players);
     if (state.mode === 'tdm') {
       // Count alive players per team
@@ -1180,7 +1184,12 @@
         window.applyWeaponModifierEffects(shooterEntry.entity, shooterId, victimEntity, victimId, damage);
       }
 
-      if (state.match && state.match.roundActive && !victimEntity.alive) {
+      // Sync the wrapper entry.alive from the entity's death REGARDLESS of roundActive (task 101): the
+      // invariant is that entry.alive never diverges from entry.entity.alive. An unsynced death freezes
+      // the Drone Pilot's deployables (abilityManager.update early-returns on entity.alive===false, while
+      // the body input phase keeps running because it gates on the wrapper entry.alive) and hides the
+      // death from the round-end check.
+      if (state.match && !victimEntity.alive) {
         victimEntry.alive = false;
         victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
         recordKill(shooterId, victimId, weaponType);
@@ -1208,6 +1217,12 @@
 
   function endRound(winnerId, winningTeam) {
     if (!state) return;
+    // Re-entry guard (task 101): now that the death-processing paths above are no longer gated on
+    // roundActive, endRound can be reached again during the legit between-round window. _roundTransition
+    // stays true from here through the banner + hero-select until the next round starts, so guarding on
+    // it (NOT on roundActive) blocks a double round-end in that window while still letting a stuck-active
+    // round — one where roundActive was wrongly left false — end the first time it is decided.
+    if (window._roundTransition) return;
     state.match.roundActive = false;
     hideRespawnHeroPrompt();
     window._roundTransition = true;
@@ -1976,9 +1991,12 @@
       }
     }
 
-    // Phase 1d: Death sweep — catch kills from ability damage (abilities call takeDamage
-    // but don't handle death/respawn like handleShooting/handleMelee do)
-    if (state.isHost && state.match.roundActive) {
+    // Phase 1d: Death sweep — catch kills from ability/deployable damage (abilities call takeDamage
+    // but don't handle death/respawn like handleShooting/handleMelee do). NOT gated on roundActive
+    // (task 101): this is the universal backstop that keeps the wrapper entry.alive from diverging from
+    // entry.entity.alive for ANY damage source, in any round state — the divergence that froze the DP
+    // deployables and left the round unable to end.
+    if (state.isHost) {
       for (var i = 0; i < ids.length; i++) {
         var did = ids[i];
         var dEntry = state.players[did];
