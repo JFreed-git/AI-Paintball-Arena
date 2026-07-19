@@ -1132,6 +1132,27 @@
     }
   }
 
+  // ── applyKill — the ONE place per-kill bookkeeping happens (task 130 / F6) ─────────────────
+  // EVERY death path routes through here — the combat-hit seam (gun/melee/AI, inside applyCombatHit)
+  // AND the Phase-1d ability/deployable death-sweep — so none can silently forget a step. The bug this
+  // unifies: the sweep marked the victim dead and recorded the kill but did NOT clear the victim's
+  // weapon-modifier (lifesteal) stacks, while the gun/melee path DID — so an ability/deployable kill
+  // left a stale lifesteal stack alive (F6). Putting the bookkeeping in one place makes that class of
+  // "one path forgot a step" bug unwritable, not merely findable.
+  //
+  // Owns the load-bearing invariants ONLY: mark the wrapper dead, schedule respawn, record the kill
+  // (when a killer is attributed — the sweep can fire on an unattributed death), and clear the victim's
+  // modifier stacks (UNCONDITIONALLY — a death clears stacks whether or not we identified the killer).
+  // Attribution-specific COSMETICS (kill sounds, HUD refresh) and applyCombatHit's result.killed stay
+  // at the call site. Does NOT touch applyCombatHit's signature (task 130 seam contract with FB-1).
+  function applyKill(victimId, victimEntry, killerId, weapon) {
+    if (!victimEntry) return;
+    victimEntry.alive = false;
+    victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
+    if (killerId != null) recordKill(killerId, victimId, weapon);
+    if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
+  }
+
   // ── Central combat-hit seam (task 108) — HALF 2 ───────────────────────────
   // ONE place that turns "shooter hit victim for `damage`" into the correct damage +
   // attribution + death registration, for EVERY damage source (weapon, melee, AI now; the
@@ -1190,10 +1211,7 @@
       // the body input phase keeps running because it gates on the wrapper entry.alive) and hides the
       // death from the round-end check.
       if (state.match && !victimEntity.alive) {
-        victimEntry.alive = false;
-        victimEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
-        recordKill(shooterId, victimId, weaponType);
-        if (window.clearWeaponModifierStacksForPlayer) window.clearWeaponModifierStacksForPlayer(victimId);
+        applyKill(victimId, victimEntry, shooterId, weaponType);
         result.killed = true;
       }
       return result;
@@ -2004,9 +2022,8 @@
         if (dEntry.isTrainingBot) continue; // training bots handle own death/respawn
         // Entity marked dead by takeDamage() but state entry still alive = missed death
         if (!dEntry.entity.alive && dEntry.alive) {
-          dEntry.alive = false;
-          dEntry.respawnAt = state.noRespawns ? 0 : performance.now() + RESPAWN_DELAY_MS;
-          // Attribute kill: find killer by matching _lastDamagedByEntity
+          // Attribute kill: find killer by matching _lastDamagedByEntity (resolved BEFORE applyKill so
+          // it can record the kill). The sweep can also fire on an unattributed death (killerId null).
           var killerId = null;
           var killerEntity = dEntry.entity._lastDamagedByEntity;
           if (killerEntity) {
@@ -2016,10 +2033,13 @@
             }
             delete dEntry.entity._lastDamagedByEntity;
           }
+          // Unified bookkeeping (task 130): marks dead, schedules respawn, records the kill, AND clears
+          // the victim's lifesteal stacks — the step this sweep used to skip (F6). Attribution-specific
+          // sounds + HUD stay here as cosmetics.
+          applyKill(did, dEntry, killerId, 'ability');
           if (killerId) {
             if (killerId === state.localId && typeof playGameSound === 'function') playGameSound('elimination');
             if (did === state.localId && typeof playGameSound === 'function') playGameSound('own_death');
-            recordKill(killerId, did, 'ability');
           }
           if (did === state.localId) updateHUDForLocalPlayer();
         }

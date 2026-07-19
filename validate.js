@@ -1245,7 +1245,8 @@ const TIER1_NET_SUITES = [
   'tools/verify-spawn-primary-team.js',  // worker-6/113 — primary spawn team decided by geometry (same base → same team)
   'tools/verify-editor-survivability.js', // worker-6/091 — editor copy/dup/undo/dirty survive (8 scenarios discriminate on the tip)
   'tools/verify-editor-walk-collider.js', // worker-3/129 — editor "walk the map" validates at PLAYER_RADIUS via the engine mover, not legacy r=0.3 2D (RED arm from committed pre-129 fixture)
-  'tests/test-scoreboard-team-colors.js' // worker-4/128 — FFA scoreboard + post-match adopt teamColors.js (no team 3/4 fold, no red/blue swap)
+  'tests/test-scoreboard-team-colors.js', // worker-4/128 — FFA scoreboard + post-match adopt teamColors.js (no team 3/4 fold, no red/blue swap)
+  'tools/verify-kill-unification.js'     // worker-1/130 — F6: all kill bookkeeping unified through applyKill (recordKill + stack-clear have ONE owner)
 ];
 
 // Tier-2 committed nets: standalone, SELF-BOOTING browser nets (puppeteer + harness-server). Unlike
@@ -1254,7 +1255,8 @@ const TIER1_NET_SUITES = [
 // legitimately async and self-boots on an ephemeral port with the 054 provenance guard. Wired by the
 // runner-owner (078) via the same runCommittedSuite contract as tier-1 (exit 0 green / 1 red / 2 BLOCKED).
 const TIER2_NET_SUITES = [
-  'tests/test-ffa-respawn.js'   // worker-1/114 — dead player respawns from the host tick + switch-hero-on-respawn (drives a live FFA round)
+  'tests/test-ffa-respawn.js',  // worker-1/114 — dead player respawns from the host tick + switch-hero-on-respawn (drives a live FFA round)
+  'tools/verify-ability-kill-clears-stacks.js' // worker-1/130 — F6: an ability death-sweep kill clears lifesteal stacks (real host loop; combat-kill positive control)
 ];
 
 // A tier-1 net that grows a wall-clock API has silently changed class into tier-2's
