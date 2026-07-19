@@ -5,7 +5,8 @@
  *          and post-match results screen with live FFA game data.
  * EXPORTS (window): updateFFAScoreboard, showPostMatchResults, clearFFAScoreboard
  * DEPENDENCIES: modeFFA.js (getFFAState), heroes.js (getHeroById),
- *               menuNavigation.js (showOnlyMenu, setHUDVisible)
+ *               menuNavigation.js (showOnlyMenu, setHUDVisible),
+ *               teamColors.js (getTeamColorCSS, getTeamName — THE owner for team color+name)
  */
 
 (function () {
@@ -26,12 +27,30 @@
     return prefix + 'Player ' + (id || '').substring(0, 4);
   }
 
-  var TEAM_NAMES = ['Team 1', 'Team 2'];
-  var TEAM_CSS_CLASSES = ['team-1', 'team-2'];
-
+  // Team name AND color come from teamColors.js (THE owner) — never a local table. A local
+  // `TEAM_NAMES`/`TEAM_CSS_CLASSES` pair used to live here with only TWO entries, so in a 3-4
+  // team match teams 3 & 4 folded onto 1 & 2: wrong LABEL (Team 3 rendered "Team 1") and wrong
+  // COLOR (the `team-1`/`team-2` CSS classes carried the pre-110 red/blue swap, so the whole
+  // scoreboard disagreed with the spawn rings / outlines / lobby dots). Both now read the SSOT.
+  // Delegate straight to the owner — NO local formula. A re-derived `'Team ' + team` echo would
+  // be a plausible value with no owner: byte-identical today, but silently wrong the moment team
+  // names get real custom values (the deferred modeFFA/menuNavigation adoption), recreating the
+  // very team-name-tail bug this task removes, one consumer deeper. So a missing owner is a HARD
+  // FAILURE, matching mapFormat.js's getTeamColor adoption. ('' for teamless, per the owner's contract.)
   function getTeamDisplayName(team) {
-    if (!team) return '';
-    return TEAM_NAMES[(team - 1) % TEAM_NAMES.length] || ('Team ' + team);
+    if (typeof window.getTeamName !== 'function') {
+      throw new Error('ffaScoreboard: window.getTeamName is missing — teamColors.js must load before ffaScoreboard.js.');
+    }
+    return window.getTeamName(team) || '';
+  }
+
+  // '#rrggbb' for a real team, null for teamless (callers already handle null — the divider's CSS
+  // default gray, the winner's base green). A missing owner is a HARD FAILURE, same as above.
+  function getTeamCSSColor(team) {
+    if (typeof window.getTeamColorCSS !== 'function') {
+      throw new Error('ffaScoreboard: window.getTeamColorCSS is missing — teamColors.js must load before ffaScoreboard.js.');
+    }
+    return window.getTeamColorCSS(team);
   }
 
   function buildSortedScoreList() {
@@ -77,24 +96,29 @@
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
 
-      // Insert team divider header when team changes
+      // Insert team divider header when team changes. Color feeds the existing CSS var
+      // (.scoreboard-team-divider { color: var(--team-color, #aaa) }) from the SSOT, so it
+      // works for EVERY team, not just the two that had a hardcoded CSS class.
       if (e.team && e.team !== lastTeam) {
         lastTeam = e.team;
         rankInTeam = 0;
         var divider = document.createElement('div');
-        divider.className = 'scoreboard-team-divider ' + (TEAM_CSS_CLASSES[(e.team - 1) % TEAM_CSS_CLASSES.length] || '');
+        divider.className = 'scoreboard-team-divider';
+        var dColor = getTeamCSSColor(e.team);
+        if (dColor) divider.style.setProperty('--team-color', dColor);
         divider.textContent = getTeamDisplayName(e.team);
         container.appendChild(divider);
       }
       rankInTeam++;
 
       var row = document.createElement('div');
-      var teamClass = e.team ? (' ' + (TEAM_CSS_CLASSES[(e.team - 1) % TEAM_CSS_CLASSES.length] || '')) : '';
-      row.className = 'scoreboard-row' + (e.isLocal ? ' sb-local' : '') + teamClass;
+      row.className = 'scoreboard-row' + (e.isLocal ? ' sb-local' : '');
+      var rColor = getTeamCSSColor(e.team);           // SSOT hex ('#rrggbb') or null for teamless
+      var playerStyle = rColor ? ' style="color:' + rColor + '"' : '';
 
       row.innerHTML =
         '<span class="sb-rank">' + rankInTeam + '</span>' +
-        '<span class="sb-player">' + escapeHTML(e.name) + '</span>' +
+        '<span class="sb-player"' + playerStyle + '>' + escapeHTML(e.name) + '</span>' +
         '<span class="sb-hero">' + escapeHTML(getHeroName(e.heroId)) + '</span>' +
         '<span class="sb-kills">' + e.kills + '</span>' +
         '<span class="sb-deaths">' + e.deaths + '</span>' +
@@ -144,7 +168,17 @@
           if (entries[k].team === winningTeam) teamKills += entries[k].kills;
         }
         winnerEl.textContent = teamName + ' wins!  (' + teamKills + ' total kills)';
-        winnerEl.className = 'post-match-winner ' + (TEAM_CSS_CLASSES[(winningTeam - 1) % TEAM_CSS_CLASSES.length] || '');
+        winnerEl.className = 'post-match-winner';
+        // Color from the SSOT (inline beats the #postMatchWinner base rule; works for any team).
+        // '...66' ≈ 0.4 alpha, matching the glow the old .post-match-winner.team-N rules had.
+        var wColor = getTeamCSSColor(winningTeam);
+        if (wColor) {
+          winnerEl.style.color = wColor;
+          winnerEl.style.textShadow = '0 0 8px ' + wColor + '66';
+        } else {
+          winnerEl.style.color = '';
+          winnerEl.style.textShadow = '';
+        }
       } else {
         var winnerName = 'Unknown';
         if (entries.length > 0) winnerName = entries[0].name;
@@ -157,6 +191,8 @@
         }
         winnerEl.textContent = winnerName + ' wins!';
         winnerEl.className = 'post-match-winner';
+        winnerEl.style.color = '';        // clear any team color carried over from a prior match
+        winnerEl.style.textShadow = '';
       }
     }
 
