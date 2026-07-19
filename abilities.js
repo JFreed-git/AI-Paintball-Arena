@@ -1508,6 +1508,79 @@
     }
   });
 
+  // ─── Ability combat helpers (task 127) ───────────────────────────
+  // ONE place that turns "an ability hit an entity for `damage`" into applied damage. In a host FFA
+  // match it routes through modeFFA's central applyCombatHit seam (task 108) — devGodMode guard, kill
+  // attribution and lifesteal, identical to gun/melee. In the Training Range (no FFA match state) it
+  // applies directly, mirroring how weapon damage splits between modeFFA and modeTraining. Before
+  // this, every ability hand-copied `entity.takeDamage()` and bypassed the seam, so the godmode guard
+  // and attribution silently differed from weapon fire (task-120 finding S1).
+  //
+  // The applyCombatHit SIGNATURE is untouched — abilities only CALL it (task 127 seam contract).
+  function _resolveShooterId(shooterEntity) {
+    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
+    if (!ffaState || !ffaState.players) return null;
+    var pids = Object.keys(ffaState.players);
+    for (var i = 0; i < pids.length; i++) {
+      if (ffaState.players[pids[i]] && ffaState.players[pids[i]].entity === shooterEntity) return pids[i];
+    }
+    return null;
+  }
+
+  function _applyAbilityDamage(shooterEntity, victimEntity, damage, weaponType) {
+    if (!victimEntity || !(damage > 0) || typeof victimEntity.takeDamage !== 'function') return false;
+    var ffaState = (typeof window.getFFAState === 'function') ? window.getFFAState() : null;
+    if (ffaState) {
+      // FFA is host-authoritative: only the host applies damage; clients wait for the snapshot.
+      if (!ffaState.isHost) return false;
+      if (typeof window.applyCombatHit === 'function') {
+        window.applyCombatHit({
+          shooterEntity: shooterEntity,
+          shooterId: _resolveShooterId(shooterEntity),
+          victimEntity: victimEntity,
+          damage: damage,
+          weaponType: weaponType || 'ability'
+        });
+        return true;
+      }
+    }
+    // Training Range (no FFA match, or the seam is unavailable): apply directly + run the lifesteal
+    // hook if present, exactly as the sites did before (the hook is installed only in FFA today).
+    victimEntity._lastDamagedByEntity = shooterEntity;
+    victimEntity.takeDamage(damage);
+    if (shooterEntity && typeof shooterEntity._onDamageDealt === 'function') shooterEntity._onDamageDealt(victimEntity, damage);
+    return true;
+  }
+
+  // Select the mage piercing beam's target: the nearest alive enemy candidate along the ray that is
+  // NOT occluded by a wall. Occlusion uses the SHARED LOS test (physics.js hasBlockingBetween) — the
+  // same one weapons and teleport use — instead of the hand-rolled ray the beam had, which tested no
+  // geometry and so damaged enemies THROUGH walls (operator Note 1). The beam stays NON-headshot:
+  // this only picks a target; damage is uniform, applied by the caller with no headshot multiplier.
+  function _pbSelectBeamTarget(origin, dir, beamRange, hitCandidates, solids) {
+    var bestHit = null;
+    var bestDist = beamRange + 1;
+    for (var i = 0; i < hitCandidates.length; i++) {
+      var c = hitCandidates[i].entity;
+      if (!c || !c.alive) continue;
+      var hitTarget = (typeof c.getHitTarget === 'function') ? c.getHitTarget() : null;
+      var targetPos = hitTarget ? hitTarget.position : c.position;
+      var hitRadius = hitTarget ? hitTarget.radius : (c.radius || 1.0);
+      var toC = targetPos.clone().sub(origin);
+      var dot = toC.dot(dir);
+      if (dot < 0 || dot > beamRange) continue;
+      var closest = origin.clone().add(dir.clone().multiplyScalar(dot));
+      var dist = closest.distanceTo(targetPos);
+      if (dist >= hitRadius || dot >= bestDist) continue;
+      // Wall occlusion: the beam must not pass through solid geometry.
+      if (solids && solids.length && typeof window.hasBlockingBetween === 'function' &&
+          window.hasBlockingBetween(origin, targetPos, solids)) continue;
+      bestDist = dot;
+      bestHit = c;
+    }
+    return bestHit;
+  }
+
   // ─── Piercing Blast Effect ───────────────────────────────────────
   // Mage right-click: Hold to charge (drains mana), release to fire beam.
   // Cooldown starts AFTER firing, not on activation.
@@ -1518,39 +1591,15 @@
     var dir = _getFullLookDir(player);
     var origin = player.position.clone();
 
-    // Simple hitscan: check all enemy candidates. Pass the shooter's team so same-team players (and
+    // Nearest non-occluded enemy along the ray. Pass the shooter's team so same-team players (and
     // allied deployables) are skipped in TDM — no friendly fire (task 107; mirrors the drone at 2920).
     var hitCandidates = window.getAllHitCandidates(player, player._team || 0);
-    var bestHit = null;
-    var bestDist = beamRange + 1;
+    var bestHit = _pbSelectBeamTarget(origin, dir, beamRange, hitCandidates, _getActiveSolids());
 
-    for (var i = 0; i < hitCandidates.length; i++) {
-      var c = hitCandidates[i].entity;
-      if (!c.alive) continue;
-
-      // Sphere intersection test — use getHitTarget for accurate bounding if available
-      var hitTarget = (typeof c.getHitTarget === 'function') ? c.getHitTarget() : null;
-      var targetPos = hitTarget ? hitTarget.position : c.position;
-      var hitRadius = hitTarget ? hitTarget.radius : (c.radius || 1.0);
-      var toC = targetPos.clone().sub(origin);
-      var dot = toC.dot(dir);
-      if (dot < 0 || dot > beamRange) continue;
-      var closest = origin.clone().add(dir.clone().multiplyScalar(dot));
-      var dist = closest.distanceTo(targetPos);
-      if (dist < hitRadius && dot < bestDist) {
-        bestDist = dot;
-        bestHit = c;
-      }
-    }
-
-    // Deal damage to first hit (host-authoritative: only host applies damage)
-    var ffaState = window.getFFAState ? window.getFFAState() : null;
-    var isNonHostClient = ffaState && !ffaState.isHost;
-    if (!isNonHostClient && bestHit && typeof bestHit.takeDamage === 'function' && damage > 0) {
-      bestHit._lastDamagedByEntity = player; // for kill attribution in death sweep
-      bestHit.takeDamage(damage);
-      if (player._onDamageDealt) player._onDamageDealt(bestHit, damage);
-    }
+    // Deal damage to first hit through the central combat seam (godmode guard + attribution + lifesteal
+    // in FFA, direct in Training). Host-authoritative and NON-headshot by design (operator Note 1):
+    // uniform damage, no multiplier. The visual beam below still renders on every client.
+    _applyAbilityDamage(player, bestHit, damage, 'ability');
 
     // Visual: beam line from player to hit/max range
     if (typeof THREE !== 'undefined' && window.scene) {
@@ -2001,10 +2050,8 @@
           var poolBottom = pool.pos.y - 0.5;
           var poolTop = pool.pos.y + (pool.height || 3);
           if (horizDist < pool.radius && cy >= poolBottom && cy <= poolTop) {
-            candidate._lastDamagedByEntity = player;
             var fireDmg = pool.dps * (dt / 1000);
-            candidate.takeDamage(fireDmg);
-            if (player._onDamageDealt) player._onDamageDealt(candidate, fireDmg);
+            _applyAbilityDamage(player, candidate, fireDmg, 'ability');
           }
         }
       }
@@ -2348,111 +2395,14 @@
 
   // ── Drone Pilot helpers ───────────────────────────────────────────
 
-  // ── Drone collision ───────────────────────────────────────────────
-  // The drone uses NEITHER physics mover. Not movePlayerWithCollisions — that restores
-  // `position.y = feetY + EYE_HEIGHT`, which would yank a flyer down to standing height
-  // every frame. And not the generic moveWithCollisions either: that one is HORIZONTAL,
-  // and a drone needs to collide with the tops and undersides of geometry it flies over
-  // and under, which is a genuinely 3D question the horizontal mover does not answer.
-  //
-  // So the drone keeps its own 3D push-out. What it was MISSING was never the push-out —
-  // it was the SWEEP. It took the technique (substep by half-radius, resolve every step)
-  // and not the helper. See the call site.
+  // ── Drone body dimensions ─────────────────────────────────────────
+  // The drone's collision lives in physics.js (resolveVolumeCollisions3D / moveVolumeWithCollisions)
+  // — the ONE shared path for any body that owns its own y — NOT in a hand-rolled copy here. The old
+  // copy handled boxes + OBBs but silently omitted cylinders, so the drone flew through Tower.json's
+  // radius-12 pillars (the operator's bug). These are just the drone body's dimensions, handed to the
+  // shared mover at the flight call site.
   var DRONE_RADIUS = 0.5;
   var DRONE_HALF_H = 0.2;
-
-  function _resolveDroneCollisions(droneEnt, drone, colliders) {
-    // Floor clamp
-    var floorY = (window.GROUND_Y || 0) + 0.5;
-    if (droneEnt.position.y < floorY) {
-      droneEnt.position.y = floorY;
-      droneEnt.feetY = floorY - 0.2;
-      if (drone.velocity.y < 0) drone.velocity.y = 0;
-    }
-
-    // Arena colliders (supports OBB and AABB)
-    for (var dci = 0; dci < colliders.length; dci++) {
-      var col = colliders[dci];
-      if (!col) continue;
-
-      if (col.isOBB) {
-        // OBB: transform drone position into collider's local space
-        var odx = droneEnt.position.x - col.centerX;
-        var ody = droneEnt.position.y - col.centerY;
-        var odz = droneEnt.position.z - col.centerZ;
-        var olx = col.cos * odx + col.sin * odz;
-        var olz = -col.sin * odx + col.cos * odz;
-        var olapX = (col.halfW + DRONE_RADIUS) - Math.abs(olx);
-        var olapY = (col.halfH + DRONE_HALF_H) - Math.abs(ody);
-        var olapZ = (col.halfD + DRONE_RADIUS) - Math.abs(olz);
-        if (olapX > 0 && olapY > 0 && olapZ > 0) {
-          var plx = 0, ply = 0, plz = 0;
-          if (olapX <= olapY && olapX <= olapZ) {
-            plx = (olx > 0 ? olapX : -olapX);
-          } else if (olapY <= olapX && olapY <= olapZ) {
-            ply = (ody > 0 ? olapY : -olapY);
-          } else {
-            plz = (olz > 0 ? olapZ : -olapZ);
-          }
-          // Rotate push vector back to world space
-          droneEnt.position.x += col.cos * plx - col.sin * plz;
-          droneEnt.position.y += ply;
-          droneEnt.position.z += col.sin * plx + col.cos * plz;
-          // Zero velocity component along the push direction
-          if (plx !== 0) {
-            // Local X axis in world = (cos, 0, sin)
-            var dot = drone.velocity.x * col.cos + drone.velocity.z * col.sin;
-            drone.velocity.x -= dot * col.cos;
-            drone.velocity.z -= dot * col.sin;
-          }
-          if (ply !== 0) drone.velocity.y = 0;
-          if (plz !== 0) {
-            // Local Z axis in world = (-sin, 0, cos)
-            var dotZ = drone.velocity.x * (-col.sin) + drone.velocity.z * col.cos;
-            drone.velocity.x -= dotZ * (-col.sin);
-            drone.velocity.z -= dotZ * col.cos;
-          }
-        }
-        continue;
-      }
-
-      // Derive center + half-extents from Box3 (.min/.max) or legacy format
-      var cx, cy, cz, chw, chh, chd;
-      if (col.min && col.max) {
-        cx = (col.min.x + col.max.x) / 2;
-        cy = (col.min.y + col.max.y) / 2;
-        cz = (col.min.z + col.max.z) / 2;
-        chw = (col.max.x - col.min.x) / 2;
-        chh = (col.max.y - col.min.y) / 2;
-        chd = (col.max.z - col.min.z) / 2;
-      } else if (col.halfW) {
-        cx = col.x || 0; cy = col.y || 0; cz = col.z || 0;
-        chw = col.halfW; chh = col.halfH; chd = col.halfD;
-      } else {
-        continue;
-      }
-      // Simple AABB push-out
-      var ddx = droneEnt.position.x - cx;
-      var ddy = droneEnt.position.y - cy;
-      var ddz = droneEnt.position.z - cz;
-      var overlapX = (chw + DRONE_RADIUS) - Math.abs(ddx);
-      var overlapY = (chh + DRONE_HALF_H) - Math.abs(ddy);
-      var overlapZ = (chd + DRONE_RADIUS) - Math.abs(ddz);
-      if (overlapX > 0 && overlapY > 0 && overlapZ > 0) {
-        // Push out along smallest overlap axis
-        if (overlapX <= overlapY && overlapX <= overlapZ) {
-          droneEnt.position.x += (ddx > 0 ? overlapX : -overlapX);
-          drone.velocity.x = 0;
-        } else if (overlapY <= overlapX && overlapY <= overlapZ) {
-          droneEnt.position.y += (ddy > 0 ? overlapY : -overlapY);
-          drone.velocity.y = 0;
-        } else {
-          droneEnt.position.z += (ddz > 0 ? overlapZ : -overlapZ);
-          drone.velocity.z = 0;
-        }
-      }
-    }
-  }
 
   // ── CC Mesh Builder ───────────────────────────────────────────────
   // Creates a box-shaped command center mesh with a door opening on one face.
@@ -2959,11 +2909,10 @@
         onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
           var mult = damageMultiplier || 1.0;
           var ent = target.entity || target;
-          // Route the kill through modeFFA's existing death-sweep attribution (modeFFA.js Phase 1d):
-          // tag the victim with the pilot entity as its last attacker so a drone/turret kill is
-          // credited to the pilot and counts toward round-end (task 102). Without this tag the drone
-          // applies damage but the kill is never recorded, so the round can never end.
-          if (typeof ent.takeDamage === 'function') { ent._lastDamagedByEntity = player; ent.takeDamage(damage * mult); }
+          // Damage through the ONE combat seam (godmode guard + attribution + round-end kill
+          // recording in FFA, direct in Training). Keeps the pilot credited for a drone/turret kill
+          // (task 102) via applyCombatHit's own attribution, replacing the hand-tagged death-sweep.
+          _applyAbilityDamage(player, ent, damage * mult, 'ability');
           if (player.cameraAttached) {
             if (typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: mult > 1 });
           }
@@ -3033,11 +2982,10 @@
         onHit: function (target, point, dist, pelletIdx, damageMultiplier) {
           var mult = damageMultiplier || 1.0;
           var ent = target.entity || target;
-          // Route the kill through modeFFA's existing death-sweep attribution (modeFFA.js Phase 1d):
-          // tag the victim with the pilot entity as its last attacker so a drone/turret kill is
-          // credited to the pilot and counts toward round-end (task 102). Without this tag the drone
-          // applies damage but the kill is never recorded, so the round can never end.
-          if (typeof ent.takeDamage === 'function') { ent._lastDamagedByEntity = player; ent.takeDamage(damage * mult); }
+          // Damage through the ONE combat seam (godmode guard + attribution + round-end kill
+          // recording in FFA, direct in Training). Keeps the pilot credited for a drone/turret kill
+          // (task 102) via applyCombatHit's own attribution, replacing the hand-tagged death-sweep.
+          _applyAbilityDamage(player, ent, damage * mult, 'ability');
           if (player.cameraAttached) {
             if (typeof playGameSound === 'function') playGameSound('hit_marker', { headshot: mult > 1 });
           }
@@ -3752,25 +3700,22 @@
               drone.velocity.setLength(droneFlySpeed);
             }
 
-            // Move position — SWEPT, not discrete. A single `position += velocity * dt`
-            // lets the drone jump clean over a wall between frames, and the push-out pass
-            // only ever sees the END point: it finds no overlap and agrees. That is the
-            // same tunnel dash had, in 3D. Sweep in sub-steps no longer than half a drone
-            // radius and resolve after each, so a wall can never be skipped over.
-            //
-            // The step is recomputed from drone.velocity every sub-step (not captured up
-            // front) because _resolveDroneCollisions ZEROES the velocity component it
-            // pushes against — re-reading it means the drone stops on contact instead of
-            // grinding the rest of the frame's motion into the wall.
-            var dColliders = _getActiveColliders();
-            var dSpeed = drone.velocity.length();
-            var dSubSteps = Math.min(32, Math.max(1, Math.ceil((dSpeed * dtSec) / (DRONE_RADIUS * 0.5))));
-            var dSubDt = dtSec / dSubSteps;
-            for (var dsi = 0; dsi < dSubSteps; dsi++) {
-              droneEnt.position.addScaledVector(drone.velocity, dSubDt);
-              droneEnt.feetY = droneEnt.position.y - 0.2;
-              _resolveDroneCollisions(droneEnt, drone, dColliders);
-            }
+            // Move through the ONE shared volumetric mover (physics.js moveVolumeWithCollisions).
+            // It substeps by half the body radius and resolves box / OBB / CYLINDER each step, so
+            // the drone can neither tunnel a wall (the 3D dash tunnel) nor fly through a cylinder
+            // pillar — the operator's bug, which the drone's old hand-rolled push-out caused by
+            // omitting the cylinder case entirely. The drone owns its own y, so it is NOT a player
+            // body; the mover refuses players on purpose (crew Std 8). `dBody` is a thin wrapper over
+            // the drone's live position + velocity (mutated in place); floorY keeps it above the deck.
+            var dBody = {
+              position: droneEnt.position,
+              velocity: drone.velocity,
+              radius: DRONE_RADIUS,
+              halfHeight: DRONE_HALF_H,
+              floorY: (window.GROUND_Y || 0) + 0.5
+            };
+            window.moveVolumeWithCollisions(dBody, dtSec, _getActiveArena());
+            droneEnt.feetY = droneEnt.position.y - DRONE_HALF_H;
 
             // Update drone hitbox yaw from look direction
             var dLookDir = _getHorizontalLookDir(player);
@@ -4341,5 +4286,17 @@
     if (typeof scene !== 'undefined' && scene) scene.add(mesh);
     return mesh;
   };
+
+  // Node test seam (browser: `module` is undefined, so this is a no-op and nothing leaks onto
+  // window). Exposes the PURE decision helpers — beam target selection (wall occlusion) and
+  // ability-damage routing — so they can be exercised head-lessly, the way physics.js exports its
+  // resolver. These are decisions over their inputs; they touch no THREE/DOM.
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      _pbSelectBeamTarget: _pbSelectBeamTarget,
+      _applyAbilityDamage: _applyAbilityDamage,
+      _resolveShooterId: _resolveShooterId
+    };
+  }
 
 })();

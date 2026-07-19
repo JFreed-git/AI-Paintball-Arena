@@ -303,6 +303,36 @@ function applyVerticalPush(state, axis, box) {
   }
 }
 
+// --- Shared per-collider geometry primitives -----------------------------------------
+// The player resolver (a walker) and the volumetric resolver (a flyer) obey DIFFERENT
+// resolution policies — a walker steps up ramps and stands on tops; a flyer collides
+// symmetrically in 3D — but the per-collider GEOMETRY MATH is the SAME for both, and the
+// sign-error-prone parts (the OBB world<->local rotation, the cylinder radial test) must
+// live in ONE place. Both resolvers below consume these; only the push POLICY differs.
+// This is what "the same basic rules from the same source" means: one collider math, not
+// two hand-copied engines (which is exactly how the drone ended up missing cylinders).
+
+// World XZ -> the collider's local (un-yawed) XZ frame.
+function _obbToLocalXZ(x, z, col) {
+  var dx = x - col.centerX;
+  var dz = z - col.centerZ;
+  return { x: col.cos * dx + col.sin * dz, z: -col.sin * dx + col.cos * dz };
+}
+// Apply a local-frame XZ push back out into world XZ on a {x,z} position.
+function _applyOBBWorldPush(pos, localPushX, localPushZ, col) {
+  pos.x += col.cos * localPushX - col.sin * localPushZ;
+  pos.z += col.sin * localPushX + col.cos * localPushZ;
+}
+// Radial (XZ) overlap of a point-with-radius against a cylinder collider.
+// Returns the offset, distance, combined radius and penetration depth; callers decide the push.
+function _cylinderRadialXZ(x, z, col, bodyRadius) {
+  var dx = x - col.centerX;
+  var dz = z - col.centerZ;
+  var dist = Math.sqrt(dx * dx + dz * dz);
+  var minDist = col.radius + bodyRadius;
+  return { dx: dx, dz: dz, dist: dist, minDist: minDist, penetration: minDist - dist };
+}
+
 // Unified 3D AABB collision resolver: handles walls, ceilings, and block-tops using
 // minimum-penetration-axis resolution. Replaces the separate ceiling and XZ resolvers.
 // Blocks are solid volumes — if the player is inside one, push out along whichever
@@ -327,16 +357,12 @@ function resolveCollisions3D(state, colliders) {
       if (box.isCylinder) {
         if (feetY + ySkipTol >= box.max.y) continue;
         if (headY <= box.min.y || feetY >= box.max.y) continue;
-        var cdx = state.position.x - box.centerX;
-        var cdz = state.position.z - box.centerZ;
-        var cdist = Math.sqrt(cdx * cdx + cdz * cdz);
-        var cMinDist = box.radius + radius;
-        if (cdist < cMinDist) {
-          if (cdist < 1e-6) { state.position.x += cMinDist; }
+        var cyl = _cylinderRadialXZ(state.position.x, state.position.z, box, radius);
+        if (cyl.dist < cyl.minDist) {
+          if (cyl.dist < 1e-6) { state.position.x += cyl.minDist; }
           else {
-            var cPush = cMinDist - cdist;
-            state.position.x += (cdx / cdist) * cPush;
-            state.position.z += (cdz / cdist) * cPush;
+            state.position.x += (cyl.dx / cyl.dist) * cyl.penetration;
+            state.position.z += (cyl.dz / cyl.dist) * cyl.penetration;
           }
           resolved = true;
         }
@@ -352,10 +378,9 @@ function resolveCollisions3D(state, colliders) {
         if (headY <= box.min.y || feetY >= box.max.y) continue;
 
         // Transform player position into OBB local space (rotate by -yaw around center)
-        var dx = state.position.x - box.centerX;
-        var dz = state.position.z - box.centerZ;
-        var localX = box.cos * dx + box.sin * dz;   // unrotate: cos(-y)*dx + sin(-y)*dz = cos(y)*dx + sin(y)*dz
-        var localZ = -box.sin * dx + box.cos * dz;
+        var obbLocal = _obbToLocalXZ(state.position.x, state.position.z, box);
+        var localX = obbLocal.x;
+        var localZ = obbLocal.z;
 
         // Expand by player radius in local XZ
         var lMinX = -box.halfW - radius;
@@ -388,8 +413,7 @@ function resolveCollisions3D(state, colliders) {
           else if (obbAxis === 'zPos') { pushLocalZ = penLPosZ + 1e-6; }
           else { pushLocalZ = -(penLNegZ + 1e-6); }
           // Rotate push vector back to world space
-          state.position.x += box.cos * pushLocalX - box.sin * pushLocalZ;
-          state.position.z += box.sin * pushLocalX + box.cos * pushLocalZ;
+          _applyOBBWorldPush(state.position, pushLocalX, pushLocalZ, box);
         }
         resolved = true;
         continue;
@@ -853,6 +877,163 @@ function hasBlockingBetween(origin, target, solids) {
   return hits && hits.length > 0;
 }
 
+// --- Volumetric collision: the ONE resolver for bodies that own their own y -----------
+//
+// The player has resolveCollisions3D (a WALKER: ground detection, step-up ramps, ceiling).
+// A flyer is a different question — it has no feet on the ground and collides with the tops
+// AND undersides of geometry — so it gets its own resolver. But the per-SHAPE push-out geometry
+// (box / OBB / CYLINDER) now lives HERE, in the one collision file, for EVERY movable body.
+//
+// This exists because it DIDN'T: the Drone Pilot's drone hand-rolled its own push-out in
+// abilities.js, and that copy handled boxes and OBBs but silently OMITTED cylinders — so the
+// drone flew straight through Tower.json's radius-12 pillars. A copy doesn't have to drift to be
+// wrong; it can omit a whole collider category the engine already handles (crew Std 6). The fix
+// is not "add a cylinder branch to the copy" — it is to delete the copy and move the drone onto
+// the shared path, so the next flyer cannot be born missing a shape.
+//
+// A volumetric body is an upright box of half-extents (radius, halfHeight, radius) centred on
+// `body.position`. Push-out is pure minimum-penetration in 3D — symmetric in Y, unlike the
+// walker. If `body.velocity` is present the component along each push is zeroed, so the body
+// STOPS on contact instead of grinding the rest of the frame's motion into the wall. An optional
+// `body.floorY` clamps the body above a hover plane (a floor is just a horizontal plane it can't
+// cross) — kept here so a flyer doesn't own a second private copy of the clamp either.
+//
+//   body: { position:{x,y,z}, radius, halfHeight, velocity?:{x,y,z}, floorY?:number }
+function resolveVolumeCollisions3D(body, colliders) {
+  var pos = body.position;
+  var vel = body.velocity || null;
+  var radius = body.radius || PLAYER_RADIUS;
+  var halfH = (typeof body.halfHeight === 'number') ? body.halfHeight : 0.2;
+
+  if (typeof body.floorY === 'number' && pos.y < body.floorY) {
+    pos.y = body.floorY;
+    if (vel && vel.y < 0) vel.y = 0;
+  }
+
+  if (!colliders || colliders.length === 0) return;
+
+  for (var pass = 0; pass < 3; pass++) {
+    var resolved = false;
+    for (var i = 0; i < colliders.length; i++) {
+      var col = colliders[i];
+      if (!col) continue;
+
+      var bodyBottom = pos.y - halfH;
+      var bodyTop = pos.y + halfH;
+
+      // --- Cylinder: radial (XZ) when inside the pillar's height, cap push only over an end ---
+      if (col.isCylinder) {
+        if (bodyTop <= col.min.y || bodyBottom >= col.max.y) continue;
+        var cyl = _cylinderRadialXZ(pos.x, pos.z, col, radius);   // shared radial geometry
+        if (cyl.dist >= cyl.minDist) continue;
+        // Which way out? Push RADIALLY whenever the body's centre is within the pillar's [min.y,max.y]
+        // — a flyer beside a pillar leaves out the side. Only push over a CAP (up/down) once the centre
+        // has cleared the top/bottom (landing on / passing under an end). Pure min-penetration would
+        // shove a mid-height body DOWN through the floor whenever a tall pillar's base is the nearest
+        // face — a nonsense exit a swept flyer never asks for but a deep embed would.
+        if (pos.y >= col.max.y) {
+          pos.y += (col.max.y - bodyBottom); if (vel && vel.y < 0) vel.y = 0;   // rest on the top cap
+        } else if (pos.y <= col.min.y) {
+          pos.y -= (bodyTop - col.min.y); if (vel && vel.y > 0) vel.y = 0;      // clear the bottom cap
+        } else if (cyl.dist < 1e-6) {
+          pos.x += cyl.penetration; if (vel) vel.x = 0;                          // dead-centre degenerate
+        } else {
+          var nx = cyl.dx / cyl.dist, nz = cyl.dz / cyl.dist;
+          pos.x += nx * cyl.penetration;
+          pos.z += nz * cyl.penetration;
+          if (vel) { var vr = vel.x * nx + vel.z * nz; vel.x -= vr * nx; vel.z -= vr * nz; }
+        }
+        resolved = true;
+        continue;
+      }
+
+      // --- OBB: min-penetration in the collider's local frame ---
+      if (col.isOBB) {
+        var oloc = _obbToLocalXZ(pos.x, pos.z, col);   // shared world->local rotation
+        var olx = oloc.x, olz = oloc.z;
+        var ody = pos.y - col.centerY;
+        var olapX = (col.halfW + radius) - Math.abs(olx);
+        var olapY = (col.halfH + halfH) - Math.abs(ody);
+        var olapZ = (col.halfD + radius) - Math.abs(olz);
+        if (olapX <= 0 || olapY <= 0 || olapZ <= 0) continue;
+        if (olapX <= olapY && olapX <= olapZ) {
+          var pushX = (olx > 0 ? olapX : -olapX);
+          _applyOBBWorldPush(pos, pushX, 0, col);      // shared local->world push
+          if (vel) { var dvx = vel.x * col.cos + vel.z * col.sin; vel.x -= dvx * col.cos; vel.z -= dvx * col.sin; }
+        } else if (olapY <= olapX && olapY <= olapZ) {
+          pos.y += (ody > 0 ? olapY : -olapY);
+          if (vel) vel.y = 0;
+        } else {
+          var pushZ = (olz > 0 ? olapZ : -olapZ);
+          _applyOBBWorldPush(pos, 0, pushZ, col);       // shared local->world push
+          if (vel) { var dvz = vel.x * (-col.sin) + vel.z * col.cos; vel.x -= dvz * (-col.sin); vel.z -= dvz * col.cos; }
+        }
+        resolved = true;
+        continue;
+      }
+
+      // --- AABB (Box3 .min/.max, or legacy center+half-extents) ---
+      var cx, cy, cz, chw, chh, chd;
+      if (col.min && col.max && typeof col.min.x === 'number') {
+        cx = (col.min.x + col.max.x) / 2; cy = (col.min.y + col.max.y) / 2; cz = (col.min.z + col.max.z) / 2;
+        chw = (col.max.x - col.min.x) / 2; chh = (col.max.y - col.min.y) / 2; chd = (col.max.z - col.min.z) / 2;
+      } else if (typeof col.halfW === 'number') {
+        cx = col.x || 0; cy = col.y || 0; cz = col.z || 0;
+        chw = col.halfW; chh = col.halfH; chd = col.halfD;
+      } else continue;
+      var ddx = pos.x - cx, ddy = pos.y - cy, ddz = pos.z - cz;
+      var overlapX = (chw + radius) - Math.abs(ddx);
+      var overlapY = (chh + halfH) - Math.abs(ddy);
+      var overlapZ = (chd + radius) - Math.abs(ddz);
+      if (overlapX <= 0 || overlapY <= 0 || overlapZ <= 0) continue;
+      if (overlapX <= overlapY && overlapX <= overlapZ) {
+        pos.x += (ddx > 0 ? overlapX : -overlapX); if (vel) vel.x = 0;
+      } else if (overlapY <= overlapX && overlapY <= overlapZ) {
+        pos.y += (ddy > 0 ? overlapY : -overlapY); if (vel) vel.y = 0;
+      } else {
+        pos.z += (ddz > 0 ? overlapZ : -overlapZ); if (vel) vel.z = 0;
+      }
+      resolved = true;
+    }
+    if (!resolved) break;
+  }
+}
+
+// Substepped mover for a VOLUMETRIC, NON-PLAYER body (the drone; any future flyer / deployable
+// that owns its own y). Integrates body.velocity over dt, sweeping in sub-steps no longer than
+// half the body radius and resolving after each — so a fast flyer cannot tunnel through a wall
+// between frames (the 3D form of the dash tunnel). Re-reads body.velocity every sub-step because
+// the resolver zeroes the component it pushes against: the body stops ON contact, it does not
+// grind the rest of the frame's motion into the wall.
+//
+// REFUSES A PLAYER, mirroring moveWithCollisions / movePlayerWithCollisions. A player walks — it
+// needs ground detection and step-up (updateFullPhysics / movePlayerWithCollisions) — and flying
+// one with this mover would ignore every ground rule. The drone reimplemented collision precisely
+// because a shared flyer path did not exist; now that it does, handing it a player is made
+// unwritable rather than merely discouraged (crew Std 8).
+function moveVolumeWithCollisions(body, dt, arena) {
+  if (body && body.isPlayerBody === true) {
+    throw new Error(
+      'moveVolumeWithCollisions() was handed a player body. A player walks (ground detection, ' +
+      'step-up) and must use movePlayerWithCollisions / updateFullPhysics, not the volumetric flyer mover.'
+    );
+  }
+  var vel = body && body.velocity;
+  if (!vel) return;
+  var colliders = (arena && Array.isArray(arena.colliders)) ? arena.colliders : [];
+  var radius = body.radius || PLAYER_RADIUS;
+  var speed = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
+  var maxStep = Math.max(0.05, radius * 0.5);
+  var steps = Math.min(32, Math.max(1, Math.ceil((speed * dt) / maxStep)));
+  var subDt = dt / steps;
+  for (var i = 0; i < steps; i++) {
+    body.position.x += vel.x * subDt;
+    body.position.y += vel.y * subDt;
+    body.position.z += vel.z * subDt;
+    resolveVolumeCollisions3D(body, colliders);
+  }
+}
+
 // Expose functions and constants globally
 window.GROUND_Y = GROUND_Y;
 window.GRAVITY = GRAVITY;
@@ -882,5 +1063,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = window;
 //   its y yourself. moveWithCollisions will not guess an eye height on your behalf.
 window.movePlayerWithCollisions = movePlayerWithCollisions;
 window.moveWithCollisions = moveWithCollisions;
+// Volumetric flyer/deployable collision — the ONE path for a body that owns its own y
+// (the Drone Pilot's drone; any future flyer). Honours box, OBB AND cylinder colliders,
+// substepped so it cannot tunnel. Moving anything volumetric? -> moveVolumeWithCollisions.
+window.resolveVolumeCollisions3D = resolveVolumeCollisions3D;
+window.moveVolumeWithCollisions = moveVolumeWithCollisions;
 // Exported for tests: the collision decision function, pure over a plain state object.
 window.pickPushAxis = pickPushAxis;

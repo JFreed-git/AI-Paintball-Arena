@@ -1246,7 +1246,10 @@ const TIER1_NET_SUITES = [
   'tools/verify-editor-survivability.js', // worker-6/091 — editor copy/dup/undo/dirty survive (8 scenarios discriminate on the tip)
   'tools/verify-editor-walk-collider.js', // worker-3/129 — editor "walk the map" validates at PLAYER_RADIUS via the engine mover, not legacy r=0.3 2D (RED arm from committed pre-129 fixture)
   'tests/test-scoreboard-team-colors.js', // worker-4/128 — FFA scoreboard + post-match adopt teamColors.js (no team 3/4 fold, no red/blue swap)
-  'tools/verify-kill-unification.js'     // worker-1/130 — F6: all kill bookkeeping unified through applyKill (recordKill + stack-clear have ONE owner)
+  'tools/verify-kill-unification.js',     // worker-1/130 — F6: all kill bookkeeping unified through applyKill (recordKill + stack-clear have ONE owner)
+  // ── task 127 (worker-2, FB-1) — movement SSOT + mage beam occlusion + ability-damage seam:
+  'tests/physics-drone-collision.test.js', // volumetric resolver stops a flyer at box/OBB/CYLINDER (drone-through-pillars fix); negative control = the pre-fix cylinder-less copy
+  'tests/abilities-beam-damage.test.js'    // mage beam wall occlusion (no through-wall damage, non-headshot) + ability damage adopts applyCombatHit (godmode/attribution); both with committed negative controls
 ];
 
 // Tier-2 committed nets: standalone, SELF-BOOTING browser nets (puppeteer + harness-server). Unlike
