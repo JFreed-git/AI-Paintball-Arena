@@ -1243,7 +1243,10 @@ const TIER1_NET_SUITES = [
   'tools/verify-editor-load-guard.js',   // worker-6/111 — editor unsaved-changes load guard (blocks a declined load, no nag when clean)
   'tools/verify-map-geometry-shared.js', // worker-6/064 — one shared shape builder; 3 callers delegate, none re-drifts
   'tools/verify-spawn-primary-team.js',  // worker-6/113 — primary spawn team decided by geometry (same base → same team)
-  'tools/verify-editor-survivability.js' // worker-6/091 — editor copy/dup/undo/dirty survive (8 scenarios discriminate on the tip)
+  'tools/verify-editor-survivability.js', // worker-6/091 — editor copy/dup/undo/dirty survive (8 scenarios discriminate on the tip)
+  // ── task 127 (worker-2, FB-1) — movement SSOT + mage beam occlusion + ability-damage seam:
+  'tests/physics-drone-collision.test.js', // volumetric resolver stops a flyer at box/OBB/CYLINDER (drone-through-pillars fix); negative control = the pre-fix cylinder-less copy
+  'tests/abilities-beam-damage.test.js'    // mage beam wall occlusion (no through-wall damage, non-headshot) + ability damage adopts applyCombatHit (godmode/attribution); both with committed negative controls
 ];
 
 // Tier-2 committed nets: standalone, SELF-BOOTING browser nets (puppeteer + harness-server). Unlike
